@@ -28,13 +28,6 @@ export function marginPhrase(m) {
   const v = Math.round(m);
   return v >= 0 ? `${v} dB above the room noise in its band` : `its test signal is clearly detected, but ${-v} dB below the room noise in its band`;
 }
-/** ux-spec v1.146: the engine's confirmGate (why it isn't confirmed) → 'type' | 'rise' | 'detect'. */
-export function confirmGateKind(g, code = null) {
-  if (code === 'rise' || code === 'detect') return code;   // the engine's stable confirmGateCode
-  const t = String(g || '');
-  if (/level rise/.test(t)) return 'rise';
-  return 'detect';
-}
 
 /**
  * Abort text per ux-spec §5.6 (cause + action). `fail` = the engine's { code, message, channel, levelDbfs, partial };
@@ -56,18 +49,6 @@ export function ladderAbortText(fail, nameOf = (o) => `output ${o + 1}`, { lastL
     case 'ladder-loud':
       text = `✕ Stopped: ${driver} was louder at the mic than expected at ${level} dBFS (${r1(last ? last.rmsDbfs + 25 : NaN)} dB over). Check the amplifier gain before going on.`; break;
     // E-70c, ux-spec v1.47 §5.6 abort texts ({level} = the top hold level, {cap} = the live cap)
-    case 'chain-too-quiet': {
-      // ux-spec v1.146: three texts by the engine's confirmGate; the margin is information only (value line), no 10 dB rule
-      const cr = fail.channels?.[out] || {};
-      const m = cr.marginDb;
-      const kind = confirmGateKind(cr.confirmGate, cr.confirmGateCode);
-      const L = Number.isFinite(fail.levelDbfs) ? r1(fail.levelDbfs) : level;
-      const head = kind === 'rise' ? `✕ Not confirmed: ${driver}'s signal stayed too weak to check that it rises properly with the level.`
-          : `✕ Not confirmed: einmessen couldn't clearly detect ${driver}'s test signal even at its top level (${L} dBFS).`;
-      text = `${head} Allow a higher level (Highest digital level, up to ${Number.isFinite(capDbfs) ? r0(capDbfs) : 'the cap'} dBFS), or try again in a quieter moment. More amplifier gain or a closer mic would also help.`;
-      if (Number.isFinite(m)) valueLine = `${r0(m)} dB relative to the room noise in its band`;
-      break;
-    }
     case 'ladder-no-signal':
       text = `✕ Stopped: no sound from ${driver} reached the mic at −40 dBFS. Check the routing, the amplifier (on, not muted) and the speaker cable, then repeat.`; break;
     case 'ladder-checks-failed':   // ux-spec v1.151 (BUG-102): any other failure of the check stream
@@ -222,7 +203,6 @@ export function createLadderService({ store, audio, getEngine, planFor }) {
       outputEndsS: x.totalS + 1 }, () => myCtl.abort());
     const t0 = Date.now();
     let endsAt = t0 + (x.totalS + 1) * 1000, waitAt = null, remS = 0;   // D-056 chain waits shift the backstop
-    blockText = null;   // a new ladder decides afresh (AE Q1)
     pausedBefore = null;
     setL(() => ({ phase: 'running', invalidated: null, result: null, levels: null, rows: Object.fromEntries(outs.map((o) => [o, { steps: [], status: 'pending' }])), current: { out: outs[0], step: 0 },
       steps: x.steps, error: null, startedAt: Date.now(), totalS: x.totalS, ramp: null, joint: outs.length > 1 ? { status: 'pending' } : null }));
@@ -337,15 +317,14 @@ export function createLadderService({ store, audio, getEngine, planFor }) {
     if (!above) return null;                 // everything already at or below its confirmed level: nothing to set
     const p = confirmedLevelProposal({ levelDbfs: s.setup.levelDbfsRms, channels, confirmed: cn.confirmed, margin: cn.margin });
     if (!p) return null;
-    const { notes, block } = confirmedLevelNotes(p, { channels, confirmed: cn.confirmed, margin: cn.margin });
-    if (!block) audio.applyLadderLevels(p);
-    blockText = block;
+    const { notes } = confirmedLevelNotes(p, { channels, confirmed: cn.confirmed, margin: cn.margin });
+    audio.applyLadderLevels(p);
     // E-94 / ux-spec v1.105: the joint step turned all speakers down together (mic headroom): say so with the levels
     const head = Number.isFinite(cn.headroomDb) && cn.headroomDb > 0.05 ? [micHeadroomText(cn.headroomDb)]
       : Number.isFinite(cn.jointLowerDb) && cn.jointLowerDb > 0.05 ? [jointLowerText(cn.jointLowerDb)] : [];   // never an unexplained lower level
-    return { text: block ? null : ladderLevelsText(p), notes: block ? [] : [...head, ...notes], block };
+    return { text: ladderLevelsText(p), notes: [...head, ...notes] };
   }
-  let blockText = null, pausedBefore = null;
+  let pausedBefore = null;
   /**
    * Architecture §3.1 A, OA-5/OA-6, ux-spec v1.62 §5.6: the ladder's per-program wait in silence. beforeProgram = the
    * operator path (the pause panel; true only after a fresh check + Continue); onWaiting = display, and a GO file that
@@ -365,7 +344,7 @@ export function createLadderService({ store, audio, getEngine, planFor }) {
       },
     };
   }
-  if (audio.setCeilingSource) audio.setCeilingSource(() => { const cn = confirmedNow(); return cn ? { confirmed: cn.confirmed, block: blockText } : null; });
+  if (audio.setCeilingSource) audio.setCeilingSource(() => { const cn = confirmedNow(); return cn ? { confirmed: cn.confirmed } : null; });
 
   function stop() { if (ctl) ctl.abort(); }
 
@@ -534,9 +513,19 @@ export function ladderStopShort(code) {
 }
 
 /** Per-driver result chip per verdict (ux-spec v1.47 §5.6). */
+/**
+ * ux-spec v1.192 (engine-spec v1.137 §0a): an output confirmed at the top level the ramp reached, with a weak check, is
+ * information, never a stop. reasonCode = channels[out].lowConfidence ('detect' | 'rise'), warning 'low-confidence'.
+ */
+export const LOW_CONFIDENCE_CHIP = '✓ confirmed · low confidence';
+export function lowConfidenceText(driver, levelDbfs, reasonCode) {
+  const why = reasonCode === 'rise' ? 'its signal stayed too weak to check that it rises properly with the level' : 'its test signal was only weakly detected';
+  return `ⓘ ${driver || 'A speaker'} is confirmed at ${r1(levelDbfs)} dBFS, with low confidence: ${why}. Measuring works at this level; the result shows how clean it is. A quieter moment, more amplifier gain or a closer mic would give a clearer check.`;
+}
+
 export const LADDER_VERDICT_SHORT = {
   'programme-input-lost': 'input lost',   // ux-spec v1.181 (the aborted sources keep 'stopped')
-  'chain-too-quiet': 'too quiet', 'ladder-no-signal': 'no sound', 'ladder-peak': 'peak too high',
+  'ladder-no-signal': 'no sound', 'ladder-peak': 'peak too high',
   'ladder-loud': 'louder than expected', 'watchdog-tripped': 'stopped by watchdog',
 };
 
@@ -545,6 +534,7 @@ export function ladderVerdictText(v) {
   if (!v || !v.verdict) return null;
   // ux-spec v1.145: a negative margin is normal (detected by correlation below the room noise)
   const mTxt = !Number.isFinite(v.marginDb) ? '' : Math.round(v.marginDb) >= 0 ? ` · ${r0(v.marginDb)} dB above room noise` : ` · detected ${r0(-v.marginDb)} dB below room noise`;
+  if (v.confirmed && (v.lowConfidence === 'rise' || v.lowConfidence === 'detect')) return { ok: true, text: LOW_CONFIDENCE_CHIP };   // ux-spec v1.192
   if (v.verdict === 'ok' && v.confirmed) return { ok: true, text: `✓ confirmed${Number.isFinite(v.confirmedDbfs) ? ` at ${r0(v.confirmedDbfs)} dBFS` : ''}${mTxt}` };
   return { ok: false, text: `✕ ${ladderStopShort(v.verdict)}` };
 }
@@ -562,10 +552,9 @@ export function levelAboveConfirmedText({ levelDbfs, driver, confirmedDbfs, marg
  * AE (QE Q1, step (c)): after a ladder that stopped below the planned level, set each channel's confirmed level via trims.
  * common = min(max confirmed, min confirmed + 20) (trims are limited to 20 dB); trim_c = min(confirmed_c, the user's
  * current effective level) − common (≤ 0: a lower level the user set stays). All rounding floors to 0.1 dB (never louder). A channel that plays below its confirmed
- * level because of the 20 dB limit is listed in `below` ({ name, db }); if that costs a channel its last 10 dB of margin
- * above the room noise (margin_c − db < 10), `blocked` lists the speakers and nothing may start.
+ * level because of the 20 dB limit is listed in `below` ({ name, db }): a note, never a block (ux-spec v1.191).
  * channels: [{ out, name, trimDb }], confirmed: { [out]: dBFS }, margin: { [out]: dB } (optional).
- * → null (nothing confirmed) or { levelDbfs, trims, lines, changed, below, blocked, kept }.
+ * → null (nothing confirmed) or { levelDbfs, trims, lines, changed, below, kept }.
  */
 export function confirmedLevelProposal({ levelDbfs, channels, confirmed, margin = {} }) {
   const rows = (channels || []).filter((c) => Number.isFinite(confirmed?.[c.out]));
@@ -586,25 +575,22 @@ export function confirmedLevelProposal({ levelDbfs, channels, confirmed, margin 
     if (want === confirmed[c.out] && db > 0.25) below.push({ name: c.name, out: c.out, db: Math.round(db * 10) / 10 });   // > rounding (≤ 0.2 dB)
     lines.push({ out: c.out, name: c.name, levelDbfs: Math.round(plays * 10) / 10 });
   }
-  const blocked = below.filter((b) => Number.isFinite(margin[b.out]) && margin[b.out] - b.db < 10).map((b) => b.name);
   const changed = Math.abs(common - levelDbfs) > 1e-9 || rows.some((c) => Math.abs(trims[c.out] - (c.trimDb || 0)) > 1e-9);
-  return { levelDbfs: common, trims, changed, below, blocked, kept, lines };
+  return { levelDbfs: common, trims, changed, below, kept, lines };
 }
 
 /** ux-spec v1.65 §5.6 texts for confirmedLevelProposal (p) with confirmed { out: dBFS } and margin { out: dB } (optional). */
 export function confirmedLevelNotes(p, { channels = [], confirmed = {}, margin = {} } = {}) {
-  if (!p) return { notes: [], block: null };
+  if (!p) return { notes: [] };
   const nm = (o) => (channels.find((c) => c.out === o) || {}).name || `output ${Number(o) + 1}`;
   const outs = Object.keys(p.trims).map(Number);
-  const quietOut = outs.reduce((a, b) => (confirmed[b] < confirmed[a] ? b : a), outs[0]);
+  // ux-spec v1.191 (engine-spec v1.137 §0a): more than 20 dB apart is a note, never a block
+  const list = `${outs.map((o) => `${nm(o)} ${r1(confirmed[o])}`).join(', ')} dBFS`;
   const notes = p.below.map((b) => {
     const m = Number.isFinite(margin[b.out]) ? margin[b.out] - b.db : null;
-    return `${b.name} plays ${r1(b.db)} dB below its confirmed level, because the trims only reach 20 dB and ${nm(quietOut)} needs all of it.${m !== null ? ` It's still ${r0(m)} dB above the room noise.` : ''}`;
+    return `ⓘ The speakers differ by more than 20 dB at the mic (${list}); ${b.name} plays ${r1(b.db)} dB below its confirmed level${m === null ? '' : m >= 0 ? `, still ${r0(m)} dB above the room noise` : `, now ${r0(-m)} dB below the room noise`}.`;
   });
-  const block = p.blocked.length
-    ? `✕ The speakers differ by more than 20 dB at the mic (${outs.map((o) => `${nm(o)} ${r1(confirmed[o])}`).join(', ')} dBFS), so ${joinNames(p.blocked)} would be less than 10 dB above the room noise. Check the levels and gains in the chain, then repeat the level ladder.`
-    : null;
-  return { notes, block };
+  return { notes };
 }
 
 /** ux-spec v1.64 §5.6: the line shown after the ladder set the levels (top of the result list, level control value line). */

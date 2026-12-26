@@ -2,29 +2,30 @@
 // step when our speaker is near or below the room noise (rehearsal fault: +12 dB inside the strictRamp, m ≈ 0…+7), so each
 // channel's mic component that is correlated with ITS played stimulus (the ladder's matched filter, presence band, the
 // ladder's window) is compared with the ladder's coherent reference scaled to the played level:
-//  · PS-1, during the ramp preamble: once the channel is present (2 consecutive windows, Z ≥ Z_slope), every 0.5 s check,
-//    coherent level > expected + 10 dB + e(Z) → stop 'position-much-louder';
-//  · the position check, the first window fully at the run level: > +10 dB (Z ≥ Z_slope) → stop 'position-much-louder';
-//    > +6 dB → info 'position-louder'; < −10 dB → info 'position-quieter'; Z < Z_confirm → info 'position-unverified'.
-// A stop goes through the adapter's normal (c) trip path (latched: disarm, every ladder handle stale, the run aborted, the
-// sequence attestation ended). While absent: no judgement (absolute limits only). Display/stop only, never raises anything.
+//  · the position check, the first window fully at the run level: > +6 dB → info 'position-louder'; < −10 dB → info
+//    'position-quieter'; Z < Z_confirm → info 'position-unverified'.
+// Audit set (owner: a warning never blocks): the watch NEVER stops the run — PS-1's ramp stop, the 'position-much-louder'
+// stop, 'position-watch-failed' and its 'checks-stalled' are deleted; a failed or stalled watch ends unevaluated (the take
+// gets the note 'position-check-missing'). The E-14b watchdog stays. Display only, never raises anything.
 
 import { bandPresence, PRESENCE_PEAK_DB } from './presence.js';
 import { envelopeDbAt } from './io/adapter.js';
 import { coherentErrDb, PRESENCE_CONSECUTIVE, streamCapture, LADDER_STALL_INTERVALS } from './ladder.js';
 import { CAPTURE_CHUNK_FRAMES } from './io/gate-constants.js';
+import { fillLayout } from './io/layout-player-core.js';
 
 export const POSITION_STOP_DB = 10, POSITION_LOUDER_DB = 6, POSITION_QUIETER_DB = 10, POSITION_CHECK_S = 0.5;
 const MAX_LAG_S = 1.5, FADE_S = 0.05;
 
 /**
- * startPositionWatch({ adapter, refs (ladder measurementReference), program (programFromPlan, before the governor's
- * preamble), playback (adapter.play's result: envelope, preambleFrames), startFrame, onTrip(reason, message), onEvent? })
+ * startPositionWatch({ adapter, refs (ladder measurementReference), program (BUG-095 (B): the PLAYED view — sampleRate,
+ * periodSamples, playFrames (the plan's, without the preamble), levelDbfsRms, layouts (the governor-checked layouts as
+ * played, preamble included)), playback (adapter.play's result: envelope, preambleFrames), startFrame, onEvent? })
  * → { result: Promise<{ perOut: { [out]: { deltaDb, zDb, verdict } }, infos: [{ code, out, deltaDb }] }>, cancel() }.
  */
-export function startPositionWatch({ adapter, refs, program, playback, startFrame, onTrip, onEvent = () => {}, holdOpenForTest = false }) {
+export function startPositionWatch({ adapter, refs, program, playback, startFrame, onEvent = () => {}, holdOpenForTest = false }) {
   const fs = program.sampleRate, L = program.periodSamples, P = playback.preambleFrames ?? 0, env = playback.envelope ?? null;
-  const outs = [...program.buffers.keys()].filter((o) => refs[o]);
+  const outs = [...program.layouts.keys()].filter((o) => refs[o]);
   const perOut = {}, infos = [];
   if (!outs.length) return { result: Promise.resolve({ perOut, infos, evaluated: false }), cancel() {} };
   const N = P + program.playFrames, F = Math.round(FADE_S * fs), C = Math.round(POSITION_CHECK_S * fs);
@@ -32,14 +33,12 @@ export function startPositionWatch({ adapter, refs, program, playback, startFram
   // the mic until the first full window at the run level has been heard (latest arrival 1.5 s), bounded by the program
   const nFrames = Math.min(N, P + Math.round(MAX_LAG_S * fs) + CWmax + C);
   const st = Object.fromEntries(outs.map((o) => {
-    const b = program.buffers.get(o);
+    const lay = program.layouts.get(o);
     const refAt = { fill(k0, out) {                                     // the PLAYED sample of out at program frame k
+      fillLayout(lay, k0, out);                                          // the layout as played (preamble included), 0 outside [0, N)
       for (let j0 = 0; j0 < out.length; j0 += 64) {
         const kc = k0 + j0, g = kc < 0 || kc >= N ? 0 : Math.pow(10, envelopeDbAt(env, kc) / 20);
-        for (let j = j0; j < Math.min(out.length, j0 + 64); j++) {
-          const k = k0 + j;
-          out[j] = k < 0 || k >= N ? 0 : (k < P ? b[(((k - P) % L) + L) % L] : b[k - P]) * g * (k < F ? k / F : 1);
-        }
+        for (let j = j0; j < Math.min(out.length, j0 + 64); j++) { const k = k0 + j; out[j] = k < 0 || k >= N ? 0 : out[j] * g * (k < F ? k / F : 1); }
       }
     } };
     return [o, { refAt, run: 0, present: false, delay: 0, done: false, CW: Math.round(refs[o].windowS * fs) }];
@@ -59,12 +58,6 @@ export function startPositionWatch({ adapter, refs, program, playback, startFram
     const missing = outs.filter((o) => !st[o].done), complete = !missing.length;
     settle({ perOut, infos, evaluated: !failed && complete, missing: missing.map(Number),
       ...(failed ? { error: failed } : !complete ? { error: `the position check did not finish (it didn't reach output ${missing.map((o) => Number(o) + 1).join(', ')})` } : {}) }); };
-  const trip = (o, dev, z, phase) => {
-    perOut[o] = { deltaDb: dev, zDb: z, verdict: 'much-louder', phase };
-    const msg = `output ${Number(o) + 1} is ${dev.toFixed(1)} dB louder at the mic than the level check predicted (${phase === 'ramp' ? 'during the ramp' : 'at the run level'}): the chain or the mic position changed (E-94)`;
-    try { onTrip('position-much-louder', msg); } catch { /* the trip path is the adapter's */ }
-    finish();
-  };
   // ONE channel per main-thread task (team-lead: no task > 50 ms; a 4 s sub window alone is ≈ 45 ms, a 3-channel check in
   // one task ≈ 100 ms — BUG-094: the sim's interim pass starved, and live it would eat into the gate's 200 ms heartbeat)
   let outIdx = 0;
@@ -84,13 +77,10 @@ export function startPositionWatch({ adapter, refs, program, playback, startFram
       const expected = ref.coherentDbfs + (levelAt(o, Math.round((a + bEnd) / 2) - s.delay) - ref.confirmedDbfs);
       const dev = pr.present ? pr.levelDbfs - expected : null;
       onEvent({ out: Number(o), phase: atLevel ? 'level' : 'ramp', present: s.present, zDb: pr.peakDb, coherentDbfs: pr.present ? pr.levelDbfs : null, expectedDbfs: expected, deltaDb: dev });
-      if (!atLevel) {                                                    // PS-1
-        if (s.present && pr.present && pr.peakDb >= ref.zSlope && dev > POSITION_STOP_DB + coherentErrDb(pr.peakDb)) { trip(o, dev, pr.peakDb, 'ramp'); return true; }
-      } else {
+      if (atLevel) {
         // the position check (first window fully at the run level)
         s.done = true;
         if (!pr.present || pr.peakDb < PRESENCE_PEAK_DB) { perOut[o] = { deltaDb: null, zDb: pr.peakDb, verdict: 'unverified' }; infos.push({ code: 'position-unverified', out: Number(o) }); }
-        else if (pr.peakDb >= ref.zSlope && dev > POSITION_STOP_DB) { trip(o, dev, pr.peakDb, 'level'); return true; }
         else {
           const verdict = dev > POSITION_LOUDER_DB ? 'louder' : dev < -POSITION_QUIETER_DB ? 'quieter' : 'ok';
           perOut[o] = { deltaDb: dev, zDb: pr.peakDb, verdict };
@@ -115,14 +105,13 @@ export function startPositionWatch({ adapter, refs, program, playback, startFram
   };
   // one unit per task; a backlog continues in the next task (setTimeout 0), never in a synchronous loop
   // a throwing check must never leave `result` unsettled (runMeasurement awaits it): any error ends the watch, recorded
-  // AD §106 WS-A (fail closed): while the program still PLAYS, a failed check stops it through the normal latched path
-  // ('position-watch-failed'); after the recording the result settles with evaluated: false (the take is then unverified)
+  // a failed check ends the watch unevaluated (the take gets the note 'position-check-missing'); the run plays on
   let failed = null, playing = true;
   Promise.resolve(playback.done).then(() => { playing = false; }, () => { playing = false; });
   const safeStep = (x, filled) => {
     try { return step(x, filled); } catch (e) {
       failed = e?.message ?? String(e);
-      if (playing && !over) { try { onTrip('position-watch-failed', `the position check failed while playing (${failed}): stopped to be safe (E-94)`); } catch { /* the trip path is the adapter's */ } }
+      try { console.warn('einmessen position watch: a check failed; the watch ends unevaluated:', failed); } catch { /* no console */ }
       finish(); return false;
     }
   };
@@ -138,28 +127,24 @@ export function startPositionWatch({ adapter, refs, program, playback, startFram
   const expecting = () => !over && playing && !streamEnded && !outs.every((q) => st[q].done);
   unpace = adapter.pace?.(() => (expecting() ? startFrame + nextCheck + CAPTURE_CHUNK_FRAMES + Math.round(0.1 * fs) : Infinity)) ?? (() => {});
   const stream = streamCapture(adapter, startFrame, nFrames, onData);
-  // fail closed (BUG-102): the watch's stream failing while the run plays stops it with the real reason
+  // the watch's stream failing ends the watch unevaluated (a note on the take); the run plays on
   stream.done.then(() => { streamEnded = true; setTimeout(drain, 0); }, (e) => {
     streamEnded = true;
     if (!over && playing && e?.code !== 'aborted') {
       failed = `its recording stream failed: ${e?.message ?? e}`;
-      try { console.error('einmessen position watch: the check stream failed, run stopped:', e); } catch { /* no console */ }
-      try { onTrip('position-watch-failed', `the position check failed while playing (${failed}): stopped to be safe (E-94)`); } catch { /* the trip path is the adapter's */ }
+      try { console.warn('einmessen position watch: the check stream failed; the watch ends unevaluated:', e); } catch { /* no console */ }
     }
     finish();
   });
-  // E-70e v1.114 'checks-stalled' (AD/AE, BUG-102): a measurement programme expects its position checks from the start of
-  // the ramp until every channel's check is done. An independent timer outside the analysis chain: no completed check
-  // within two check intervals (≈ 1 s; the first is due one window after the start) → the latched STOP 'checks-stalled'
-  // (through the coherent trip path; the run then ends unverified and its sequence attestation with it). No resume.
+  // BUG-102 liveness: no completed check within two check intervals (≈ 1 s) → the watch ends unevaluated (a note on the
+  // take; audit set: never a stop). It also releases the sim's pace() so a stalled watch can't hold the virtual clock.
   const STALL_FRAMES = Math.round(LADDER_STALL_INTERVALS * C);
   liveness = setInterval(() => {
     if (!expecting() || typeof adapter.nowFrame !== 'function') { if (over || !playing || streamEnded || outs.every((q) => st[q].done)) clearInterval(liveness); return; }
     const nowF = adapter.nowFrame(), since = lastCheckFrame ?? (startFrame + firstDue);
     if (nowF - since <= STALL_FRAMES) return;
     failed = `no completed position check for ${((nowF - since) / fs).toFixed(1)} s while the run played`;
-    try { console.error(`einmessen position watch: checks stalled (${failed}), run stopped`); } catch { /* no console */ }
-    try { onTrip('checks-stalled', `the position check's analysis stopped (${failed}): stopped to be safe, repeat the run`); } catch { /* the trip path is the adapter's */ }
+    try { console.warn(`einmessen position watch: checks stalled (${failed}); the watch ends unevaluated`); } catch { /* no console */ }
     finish();
   }, 100);
   return { result, cancel: finish };
@@ -171,19 +156,20 @@ export function startPositionWatch({ adapter, refs, program, playback, startFram
  * the reverberant energy) vs the ladder's coherent prediction at the played level. T = 3 dB + e(Z_ladder) + e(Z_meas) at
  * the level-check spot, 10 dB elsewhere. → { perOut: { [out]: { coherentDbfs, zDb, expectedDbfs, deltaDb, toleranceDb,
  * verdict: 'ok'|'louder'|'quieter'|'unverified' } }, louder: [out], quieter: [out] }.
- * recording: the analysed recording (pre-roll, then content frame 0…); program: programFromPlan (no preamble).
+ * recording: the analysed recording (pre-roll, then content frame 0…); program: the played view (startPositionWatch);
+ * content frame k is played frame k + preambleFrames, and before frame 0 the first segment continues (periodic).
  */
 const yieldTask = () => new Promise((r) => setTimeout(r, 0));
 // async: one matched-filter window per main-thread task (BUG-094: 9 windows in one task ≈ 300 ms would starve the gate's
 // 200 ms heartbeat on a live page right after the run)
 export async function chainChangedCheck({ recording, program, refs, prerollFrames, atLadderPosition = true, windows = 3 }) {
-  const fs = program.sampleRate, L = program.periodSamples, n = program.playFrames, M = Math.round(MAX_LAG_S * fs), F = Math.round(FADE_S * fs);
+  const fs = program.sampleRate, n = program.playFrames, P = program.preambleFrames ?? 0, M = Math.round(MAX_LAG_S * fs), F = Math.round(FADE_S * fs);
   const perOut = {}, louder = [], quieter = [];
   for (const [oKey, ref] of Object.entries(refs)) {
-    const o = Number(oKey), b = program.buffers.get(o);
-    if (!b) continue;
+    const o = Number(oKey), lay = program.layouts.get(o);
+    if (!lay) continue;
     const CW = Math.round(ref.windowS * fs);
-    const refAt = { fill(k0, out) { for (let j = 0; j < out.length; j++) { const k = k0 + j; out[j] = k >= n ? 0 : k >= 0 ? b[k] : b[((k % L) + L) % L]; } } };
+    const refAt = { fill(k0, out) { fillLayout(lay, k0 + P, out, { extendBefore: true, stopAt: P + n }); } };
     const first = 0, last = n - F - M - CW;                               // content frames; the mic may lag up to 1.5 s
     if (last < first) { perOut[o] = { verdict: 'unverified' }; continue; }
     const res = [];

@@ -6,7 +6,7 @@ import { plannedPreambleS, runWindow, rearmFromProgress } from './run-window.js'
 import { setIn } from '../state/store.js';
 import { safetyCodeText } from './audio.js';
 import { legacyDriverId } from '../state/topology.js';
-import { nextTakeNumber, rawDropCandidates } from '../state/takes.js';
+import { nextTakeNumber, rawDropCandidates, activeTakeMap } from '../state/takes.js';
 import { newTakeChecks } from '../../contracts/dependencies.js';
 
 /** BUG-114: stops the app makes for safety (not the user's STOP): the run's late engine result still lands as its failure. */
@@ -261,6 +261,8 @@ export function createMeasureService({ store, audio, db, toast, getEngine, getLa
     const outs = s.setup.channels.map((c) => c.out);
     const why = audio.blockReason({ outs, kind: 'measure' });
     if (why) return { ok: false, reason: why };
+    const pend = get().measure.phase === 'review' ? get().measure.pendingResult : null;
+    if (pend) await keep({ pendingHint: true });
     const eng = await getEngine();
     if (!eng || !audio.adapter.raw) return { ok: false, reason: "The measurement engine didn't load. Reload the page (Shift+Reload); if it stays, the banner above says why." };
     let plan;
@@ -333,8 +335,8 @@ export function createMeasureService({ store, audio, db, toast, getEngine, getLa
       return;
     }
     m.id = newId();
-    // D-047: an unverified take (slip check inconclusive) is never auto-kept; the result card proposes Redo
-    const allGood = m.status === 'ok' && !isUnverified(m) && m.channels.every((c) => c.quality?.grade === 'good');
+    // team-lead 2026-12-26: an unverified take is auto-kept like any good one (a warning never stops the next step)
+    const allGood = m.status === 'ok' && m.channels.every((c) => c.quality?.grade === 'good');
     const autoKeepAt = allGood ? Date.now() + AUTO_KEEP_S * 1000 : null;
     setMeasure((x) => ({ ...x, phase: 'review', progress: null, pendingResult: { measurement: m, autoKeepAt } }));
     store.set((st) => setIn(st, ['ui', 'lastDriftPpm'], m.analysis?.driftPpm ?? null));
@@ -360,10 +362,12 @@ export function createMeasureService({ store, audio, db, toast, getEngine, getLa
     setMeasure((x) => (x.pendingResult && x.pendingResult.autoKeepAt ? { ...x, pendingResult: { ...x.pendingResult, autoKeepAt: null } } : x));
   }
 
-  async function keep() {
+  async function keep({ pendingHint = false } = {}) {
     clearTimeout(autoKeepTimer);
     const pr = get().measure.pendingResult;
     if (!pr) return;
+    const record = pr.measurement.status === 'invalid';   // team-lead 2026-12-26: kept as a record only
+    const prevActive = activeTakeMap(get().session, get().measurements)[pr.measurement.positionId] || null;
     // US-011: a re-measure never replaces: the new run becomes take n+1 and the position's active take; older takes stay
     const take = nextTakeNumber(get().measurements, pr.measurement.positionId);
     const m = { ...pr.measurement, take };
@@ -373,7 +377,7 @@ export function createMeasureService({ store, audio, db, toast, getEngine, getLa
     try { const prev = prevId && db ? await db.measurements.get(prevId) : null; checks = prev ? newTakeChecks(m, prev) : []; } catch { checks = []; }
     if (db) await db.measurements.put(m);
     // D-039 §6: the raw recordings of superseded takes go (results stay), unless pinned
-    const dropIds = rawDropCandidates({ ...get().measurements, [m.id]: { ...summarize(m) } }, m.positionId, m.id);
+    const dropIds = record ? [] : rawDropCandidates({ ...get().measurements, [m.id]: { ...summarize(m) } }, m.positionId, m.id);
     const dropped = [];
     for (const id of dropIds) {
       try { const rec = db ? await db.measurements.get(id) : null; if (rec && rec.recording && !rec.pinned) { await db.measurements.put({ ...rec, recording: null }); dropped.push(id); } } catch { /* keep the raw data on any error */ }
@@ -383,12 +387,12 @@ export function createMeasureService({ store, audio, db, toast, getEngine, getLa
       const measurementIds = [...sess.measurementIds.filter((id) => id !== m.id), m.id];
       const measurements = { ...st.measurements, [m.id]: summarize(m) };
       for (const id of dropped) if (measurements[id]) measurements[id] = { ...measurements[id], hasRecording: false };
-      const positions = sess.positions.map((p) => (p.id === m.positionId ? { ...p, activeTakeId: m.id } : p));
+      const positions = sess.positions.map((p) => (p.id !== m.positionId ? p : record ? (prevActive && !p.activeTakeId ? { ...p, activeTakeId: prevActive } : p) : { ...p, activeTakeId: m.id }));
       const nameOf = (c) => (sess.setup.channels.find((x) => x.out === c.out) || {}).name || c.role;
       return { ...st, measurements, measure: { ...st.measure, phase: 'idle', pendingResult: null, monitor: null, lastRun: lastRunSummary(m, nameOf), takeChecks: { ...(st.measure.takeChecks || {}), [m.positionId]: checks }, activePositionId: nextPosition(sess, measurements, m.positionId) },
         session: { ...sess, positions, measurementIds, updatedAt: new Date().toISOString() } };
     });
-    toast(take > 1 ? `Kept ${m.positionId} (take ${take}, now active)` : `Kept ${m.positionId}`);
+    toast(keptToastText(m.positionId, { take, record, pendingHint }));
   }
 
   /** US-011 Pin take: keep (or let go) the raw recording of this take when a newer one replaces it. */
@@ -483,4 +487,11 @@ export function ladderMissingText(names) {
   const n = names.filter(Boolean);
   const list = n.length <= 1 ? (n[0] || 'this speaker') : `${n.slice(0, -1).join(', ')} and ${n[n.length - 1]}`;
   return `Run the level ladder for ${list} first.`;
+}
+
+/** ux-spec v1.194 §10.3.2 / §13: the Keep toast; pendingHint = the next start kept it; record = an invalid run. */
+export function keptToastText(pid, { take = 1, record = false, pendingHint = false } = {}) {
+  if (record) return `Kept ${pid} as a record (invalid, no curves).`;
+  const base = take > 1 ? `Kept ${pid} (take ${take}, now active)` : `Kept ${pid}`;
+  return pendingHint ? `${base}. Delete it in its ⋯ menu if you don't want it.` : base;
 }
