@@ -22,7 +22,9 @@ BASE = os.environ.get("E2E_BASE", "http://127.0.0.1:8766")
 ROOM = os.environ.get("E2E_ROOM", "default")
 AUDIO = os.environ.get("E2E_AUDIO", "sim")                      # 'sim' (SimAdapter) | 'loopback' (the real WebAudio adapter into an in-browser room)
 # E2E_SIMSPEED=1 runs the sim in real time, so the UI's wall-clock timers (backstops) see real durations: BUG-108 hid at 20×
-SIMSPEED = os.environ.get("E2E_SIMSPEED", "20")
+# a Continuous take needs simspeed 1 in the sim: at 20× the live worker starves (BUG-134) and the loop count never moves.
+# So without an explicit E2E_SIMSPEED, Continuous runs at 1× and Blocks at 20× (the CI gate needs no setting of its own).
+SIMSPEED = os.environ.get("E2E_SIMSPEED") or ("1" if os.environ.get("E2E_METHOD", "cont") == "cont" else "20")
 # ux-spec v1.206 (ui-cont): "Method: Continuous · Blocks". E2E_METHOD=cont|blocks picks it when the page offers the choice
 # (default cont, what she'll use); a continuous take runs until "Finish take", pressed after E2E_CONT_LOOPS loops (default 3).
 METHOD = os.environ.get("E2E_METHOD", "cont")
