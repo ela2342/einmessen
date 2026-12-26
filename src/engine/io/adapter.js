@@ -1195,7 +1195,7 @@ export class SafetyGovernor {
       const shapeHit = shapeKey !== null && SHAPE_PASSED.has(shapeKey), shapeT0 = shapeHit ? 0 : (globalThis.performance?.now?.() ?? 0);
       const shape = shapeHit ? [] : signalShapeIssues(period, fs, [16, 21000], hpHz);
       // diagnostic (as primeShapePassed): the key looked up, hit or miss, and the main thread's cost on a miss
-      try { tEvent('shape-check', { kind: ref.provenance.kind, out, key: shapeKey, hit: shapeHit, ms: shapeHit ? 0 : (globalThis.performance?.now?.() ?? 0) - shapeT0 }); } catch { /* telemetry off */ }
+      try { tEvent('shape-check', { programKind: ref.provenance.kind, out, key: shapeKey, hit: shapeHit, ms: shapeHit ? 0 : (globalThis.performance?.now?.() ?? 0) - shapeT0 }); } catch { /* telemetry off */ }
       if (shapeKey !== null && !shape.length) { SHAPE_PASSED.add(shapeKey); if (SHAPE_PASSED.size > 256) SHAPE_PASSED.delete(SHAPE_PASSED.values().next().value); }
       if (shape.length) fail('signal-shape', `buffer ${out + 1}: ${shape.join('; ')}`);
       if (ref.provenance.kind === 'pink' && n - 2 * F < L) {                       // excerpt: crest on the scaled excerpt
