@@ -20,6 +20,12 @@ TAU = {"F": 0.125, "S": 1.0}
 VARIANTS = ("i", "ii", "iii", "nocal")
 
 
+def read_text(path, encoding="latin-1"):
+    """a file's text, closed at once (cal files are latin-1; the py tier fails on unclosed files)."""
+    with open(path, encoding=encoding) as fh:
+        return fh.read()
+
+
 def parse_cal(text):
     """(f, dB) rows of a cal file: every line whose first field is a number; ',', tab or space separated."""
     f, d = [], []

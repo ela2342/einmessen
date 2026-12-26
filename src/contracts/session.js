@@ -118,7 +118,8 @@ export function validateSession(s) {
     if (s.positions.length && mlp !== 1) c.fail('positions', `exactly one isMlp position required, found ${mlp}`);
   }
   for (const k of ['measurementIds', 'designIds']) if (c.arr(s[k], k)) s[k].forEach((id, i) => c.str(id, `${k}[${i}]`));
-  // D-047: per-take override { [measurementId (global)]: { useUnverified: boolean } }, optional and additive
+  // D-047: per-take override { [measurementId (global)]: { useUnverified: boolean } } — no longer written (the override is
+  // deleted); still validated when present so stored sessions stay readable
   if (s.takeOverrides !== undefined && s.takeOverrides !== null && c.obj(s.takeOverrides, 'takeOverrides'))
     for (const [id, v] of Object.entries(s.takeOverrides)) {
       if (!id) c.fail('takeOverrides', 'empty measurement id');

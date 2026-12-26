@@ -237,9 +237,9 @@ test('AE Q1 / ux-spec v1.64 §5.6: raises stop at the ladder-confirmed level; th
   assert.ok(lvl() + trim(0) <= ceiling.confirmed[0] + 1e-9);
   // lowering is always fine
   const l0 = lvl(); svc.setLevel(l0 - 6); assert.equal(lvl(), l0 - 6);
-  // the > 20 dB block blocks starts (not the ladder or identify)
+  // ux-spec v1.191: a > 20 dB spread never blocks a start, even if an old source still reports a block text
   ceiling = { ...ceiling, block: '✕ The speakers differ by more than 20 dB at the mic' };
-  assert.match(svc.blockReason({ outs: [0], kind: 'levelCheck' }), /more than 20 dB/);
+  assert.doesNotMatch(String(svc.blockReason({ outs: [0], kind: 'levelCheck' })), /more than 20 dB/);
   assert.equal(svc.blockReason({ outs: [0, 1, 2], kind: 'ladder' }), null);
   // no valid ladder: no ceiling
   ceiling = null; svc.setLevel(-36); assert.equal(lvl(), -36);

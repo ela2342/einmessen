@@ -10,7 +10,7 @@ const fin = (v) => (Number.isFinite(v) ? v : null);
 export const SUMMARY_BANDS_HZ = Object.freeze([[20, 40], [40, 120], [120, 500], [500, 2000], [2000, 8000]]);
 const median = (a) => { if (!a.length) return null; const s = [...a].sort((p, q) => p - q), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
 
-/** IR peak (index, dB re full scale of |ir|) and the second-highest peak more than 2 ms away from it (a double arrival). */
+/** IR peak (index, dB re full scale of |ir|, sign) and the second-highest peak more than 2 ms away from it (a double arrival), with its sign. */
 function irPeaks(ir, fs) {
   let pi = 0, pv = 0;
   for (let i = 0; i < ir.length; i++) { const a = Math.abs(ir[i]); if (a > pv) { pv = a; pi = i; } }
@@ -21,7 +21,10 @@ function irPeaks(ir, fs) {
     const a = Math.abs(ir[i]);
     if (a > sv && a >= Math.abs(ir[i - 1]) && a >= Math.abs(ir[i + 1])) { sv = a; si = i; }
   }
-  return { peakIdx: pi, peakDb: fin(db20(pv)), secondIdx: si, secondDb: si === null ? null : fin(db20(sv)), secondRelDb: si === null || !pv ? null : fin(db20(sv / pv)) };
+  // AE (via worker-live): the SIGNS of both lobes — two lobes within ~0.5 dB make the reported polarity a coin flip
+  const sign = (i) => (i === null || !ir[i] ? null : ir[i] > 0 ? 1 : -1);
+  return { peakIdx: pi, peakDb: fin(db20(pv)), peakSign: sign(pi), secondIdx: si, secondDb: si === null ? null : fin(db20(sv)), secondSign: sign(si),
+           secondRelDb: si === null || !pv ? null : fin(db20(sv / pv)) };
 }
 
 /** Median per-bin SNR (dB) of |H|² over the block-noise estimate σ²/B in each summary band (from the IR's spectrum). */

@@ -25,9 +25,9 @@ test('setupHash: results-relevant fields only — a rename / group / speaker nam
   assert.equal(fnv('a'), 'e40c292c');
 });
 
-test('takeState: valid; invalid on status/rate/missing driver/moved driver/chain gain change; cal does not invalidate; verify excluded', () => {
+test('takeState: valid; invalid on status/rate/missing driver/moved driver; a chain gain change is a note (audit set); cal does not invalidate; verify excluded', () => {
   const t = topo(), ctx = { topology: t, sampleRate: 48000 };
-  assert.deepEqual(takeState(take(), ctx), { state: 'valid', reasons: [] });
+  assert.deepEqual(takeState(take(), ctx), { state: 'valid', reasons: [], notes: [] });
   assert.equal(takeState(take({ micCalId: 'other' }), ctx).state, 'valid', 'a different cal is a view');
   assert.equal(takeState(take({ kind: 'verify' }), ctx).state, 'excluded');
   assert.match(takeState(take({ status: 'invalid' }), ctx).reasons[0], /status/);
@@ -37,7 +37,7 @@ test('takeState: valid; invalid on status/rate/missing driver/moved driver/chain
   const moved = topo([{ out: 3, role: 'L', kind: 'main', name: 'L' }]); moved.drivers[0].id = 'drv-1';
   assert.match(takeState(take(), { topology: moved, sampleRate: 48000 }).reasons[0], /output 4/);
   const g = take(); g.channels = [{ ...g.channels[0], out: 2, driverId: 'drv-3' }]; g.plan = { ...g.plan, channels: [{ ...g.plan.channels[0], out: 2, chainGainDb: -25 }] };
-  assert.match(takeState(g, ctx).reasons[0], /chain gain of drv-3 changed \(-25 → -27 dB\)/);
+  assert.deepEqual(takeState(g, ctx), { state: 'valid', reasons: [], notes: [{ code: 'chain-gain-changed', driverId: 'drv-3', fromDb: -25, toDb: -27 }] });
   const same = structuredClone(g); same.plan.channels[0].chainGainDb = -27;
   assert.equal(takeState(same, ctx).state, 'valid');
 });

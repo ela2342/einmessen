@@ -20,7 +20,7 @@ import zwide_check as Z  # noqa: E402
 
 FS = 48000
 CALNAME = "7161942.txt"
-CAL = R.parse_cal(open(os.path.join(REPO, "tests", "fixtures", "mic", CALNAME), encoding="latin-1").read())
+CAL = R.parse_cal(R.read_text(os.path.join(REPO, "tests", "fixtures", "mic", CALNAME)))
 
 
 def node():
@@ -67,7 +67,7 @@ class ZwideCheck(unittest.TestCase):
                            stdin=subprocess.DEVNULL)
         if r.returncode:
             raise AssertionError(r.stderr[-2000:])
-        off = json.load(open(cls.out))["offsetDb"]
+        off = json.loads(R.read_text(cls.out, "utf-8"))["offsetDb"]
         # the synthetic REW: exact Slow + cumulative Leq of the wide Z, 0.3 s late, every 0.2 s; wall = audio ms + 1e12
         y = rew_like(x)
         a = 1 - np.exp(-1 / FS)

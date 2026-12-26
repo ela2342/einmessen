@@ -9,6 +9,10 @@ import { createSimAdapter } from '../../../src/engine/io/sim.js';
 import { runMeasurement } from '../../../src/engine/measure.js';
 import { createEngineClient } from '../../../src/engine/client.js';
 import { simpleTopology } from '../../../src/engine/io/topology-guard.js';
+import { freezeLayout } from '../../../src/engine/io/layout-player-core.js';
+// BUG-095 (B): the watch reads the PLAYED view (layouts); a built pink program as one layout (its buffer as the period)
+const played = (p) => ({ sampleRate: p.sampleRate, periodSamples: p.periodSamples, playFrames: p.playFrames, levelDbfsRms: p.levelDbfsRms, preambleFrames: 0,
+  layouts: new Map([...p.buffers].map(([o, b]) => [o, freezeLayout({ period: b, phase: 0, frames: b.length, segments: [{ start: 0, end: b.length, gain: 1 }] })])) });
 import { withLadder, confirmedPlan } from './_ladder.js';
 
 /** a stand-in adapter whose capture streams zeros in 4096-frame chunks */
@@ -22,8 +26,8 @@ function fakeAdapter() {
 test('a throwing check ends the watch: result settles (evaluated false, error recorded), never hangs', async () => {
   const program = pinkProgram({ out: 0, levelDbfsRms: -50, durationS: 6 });
   const refs = { 0: { kind: 'main', bandHz: [200, 5000], windowS: 2, coherentDbfs: -70, coherentZDb: 30, confirmedDbfs: -50, zSlope: 20, zConfirm: 25 } };
-  const w = startPositionWatch({ adapter: fakeAdapter(), refs, program, playback: { preambleFrames: 0, envelope: null }, startFrame: 0,
-    onTrip: () => {}, onEvent: () => { throw new Error('boom'); } });
+  const w = startPositionWatch({ adapter: fakeAdapter(), refs, program: played(program), playback: { preambleFrames: 0, envelope: null }, startFrame: 0,
+    onEvent: () => { throw new Error('boom'); } });
   const r = await Promise.race([w.result, new Promise((res) => setTimeout(() => res('TIMEOUT'), 3000))]);
   assert.notEqual(r, 'TIMEOUT', 'the watch result never settled');
   assert.equal(r.evaluated, false); assert.match(r.error, /boom/);
@@ -46,7 +50,7 @@ test('an abort in the post-take phase (analysis / position watch / chain check) 
   } finally { await adapter.close(); }
 });
 
-test('AD §106 WS-A: a check that throws while the program plays → stopped at once: position-watch-failed, latched', async () => {
+test('audit set (was AD §106 WS-A): a check that throws while the program plays → the run plays on; ok, verified, note position-check-missing', async () => {
   const chans = [{ out: 0, role: 'L' }, { out: 1, role: 'R' }];
   const adapter = createSimAdapter({ room: 'default', speed: 20 });
   try {
@@ -56,14 +60,14 @@ test('AD §106 WS-A: a check that throws while the program plays → stopped at 
     const m = await runMeasurement({ adapter, ladder, client: createEngineClient({ mode: 'inline' }), plan: confirmedPlan(ladder, { channels: chans }), interim: false,
       testHooks: { positionWatchOnEvent: () => { if (++n === 2) { thrownAt = adapter.nowFrame(); throw new Error('injected'); } } } });   // owner: no measurement ramp any more — any watch check
     assert.ok(thrownAt !== null, 'the injected failure happened while the program played');
-    assert.equal(m.status, 'aborted');
-    assert.deepEqual(m.analysis.errors, ['position-watch-failed'], JSON.stringify(m.analysis));
-    assert.equal(adapter.governor.armed, false, 'latched like a watchdog trip');
-    assert.ok(adapter.lastPlayback.stopFrame !== null && adapter.lastPlayback.stopFrame - thrownAt < 0.5 * 48000, `stopped ${((adapter.lastPlayback.stopFrame - thrownAt) / 48000).toFixed(2)} s after the failure`);
+    assert.equal(m.status, 'ok', JSON.stringify(m.analysis?.errors));
+    assert.ok(m.analysis.warnings.includes('position-check-missing'));
+    assert.equal(m.analysis.verification, 'verified');
+    assert.equal(adapter.governor.armed, true, 'nothing latched');
   } finally { await adapter.close(); }
 });
 
-test("AD §106 WS-B: a watch that doesn't finish is cancelled after the bound → take unverified ('position-check-missing'), never 'ok, verified'", async () => {
+test("AD §106 WS-B / audit set: a watch that doesn't finish is cancelled after the bound → the note 'position-check-missing'; the take stays verified", async () => {
   const chans = [{ out: 0, role: 'L' }, { out: 1, role: 'R' }];
   const adapter = createSimAdapter({ room: 'default', speed: 50 });
   try {
@@ -73,8 +77,8 @@ test("AD §106 WS-B: a watch that doesn't finish is cancelled after the bound �
     const m = await runMeasurement({ adapter, ladder, client: createEngineClient({ mode: 'inline' }), plan: confirmedPlan(ladder, { channels: chans }), interim: false,
       testHooks: { positionWatchHoldOpen: true, watchSettleMs: 200 } });
     assert.ok(performance.now() - t0 < 60000);
-    assert.equal(m.analysis.verification, 'unverified');
-    assert.ok(m.analysis.verificationReasons.includes('position-check-missing'), JSON.stringify(m.analysis.verificationReasons));
+    assert.equal(m.analysis.verification, 'verified');
+    assert.ok(!m.analysis.verificationReasons.includes('position-check-missing'), JSON.stringify(m.analysis.verificationReasons));
     assert.ok(m.analysis.warnings.includes('position-check-missing'));
   } finally { await adapter.close(); }
 });
@@ -82,7 +86,7 @@ test("AD §106 WS-B: a watch that doesn't finish is cancelled after the bound �
 test('AD §106 WS-C: a take shorter than one sub window (no full window at the run level) → not evaluated, error names it', async () => {
   const program = pinkProgram({ out: 2, levelDbfsRms: -50, durationS: 3 });          // 3 s < the sub's 4 s window
   const refs = { 2: { kind: 'sub', bandHz: [40, 120], windowS: 4, coherentDbfs: -70, coherentZDb: 20, confirmedDbfs: -50, zSlope: 16.5, zConfirm: 16.5 } };
-  const w = startPositionWatch({ adapter: fakeAdapter(), refs, program, playback: { preambleFrames: 0, envelope: null, done: Promise.resolve() }, startFrame: 0, onTrip: () => {} });
+  const w = startPositionWatch({ adapter: fakeAdapter(), refs, program: played(program), playback: { preambleFrames: 0, envelope: null, done: Promise.resolve() }, startFrame: 0 });
   const r = await Promise.race([w.result, new Promise((res) => setTimeout(() => res('TIMEOUT'), 3000))]);
   assert.notEqual(r, 'TIMEOUT');
   assert.equal(r.evaluated, false, 'a channel without its position check is never evaluated');

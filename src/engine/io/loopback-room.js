@@ -38,12 +38,28 @@ export function biquadOptions(f) {
   throw new Error(`loopback room: unsupported filter type ${f.type}`);
 }
 
-/** The tail IR as channelIR adds it (relative to the direct arrival; the gain is applied by the channel's GainNode). */
-export function tailIr(tail, fs, lengthS, seed) {
-  const n = Math.max(1, Math.round(lengthS * fs)), h = new Float32Array(n);
+/** The same Gaussian stream as sim-room.js's gaussian() (Box–Muller, the spare value kept), so a room has the same tail
+ *  in sim and in loopback mode (AE 2026-12-26: dropping the spare gave 'default' a different Sub tail per mode). */
+function gaussian(seed) {
   const u = mulberry32(seed);
-  const g = () => { let a, b, s; do { a = 2 * u() - 1; b = 2 * u() - 1; s = a * a + b * b; } while (s >= 1 || s === 0); return a * Math.sqrt(-2 * Math.log(s) / s); };
-  const start = Math.round((tail.startMs ?? 2) * fs / 1000), k = Math.log(1000) / (tail.rt60S * fs), lvl = Math.pow(10, tail.levelDb / 20);
+  let spare = null;
+  return () => {
+    if (spare !== null) { const v = spare; spare = null; return v; }
+    let a, b, s;
+    do { a = 2 * u() - 1; b = 2 * u() - 1; s = a * a + b * b; } while (s >= 1 || s === 0);
+    const m = Math.sqrt(-2 * Math.log(s) / s);
+    spare = b * m; return a * m;
+  };
+}
+
+/**
+ * The tail IR as channelIR adds it, relative to the direct arrival. The channel's GainNode (gain · polarity) feeds the
+ * convolver, but channelIR's tail carries the gain only, not the polarity: `polarity` here undoes it (±1 · ±1 = +1).
+ */
+export function tailIr(tail, fs, lengthS, seed, polarity = 1) {
+  const n = Math.max(1, Math.round(lengthS * fs)), h = new Float32Array(n);
+  const g = gaussian(seed);
+  const start = Math.round((tail.startMs ?? 2) * fs / 1000), k = Math.log(1000) / (tail.rt60S * fs), lvl = Math.pow(10, tail.levelDb / 20) * polarity;
   for (let i = start; i < n; i++) h[i] = lvl * g() * Math.exp(-k * (i - start)) * 0.05;
   return h;
 }
@@ -76,7 +92,7 @@ export async function createLoopbackRoom(ctx, name, nOut) {
     if (desc.tail) {
       const lengthS = (desc.lengthS ?? Math.max(0.5, (desc.delayMs ?? 0) / 1000 + 0.25)) - d;
       const buf = new AudioBuffer({ length: Math.max(1, Math.round(lengthS * fs)), numberOfChannels: 1, sampleRate: fs });
-      buf.copyToChannel(tailIr(desc.tail, fs, lengthS, (cfg.seed ?? 1) + out), 0);
+      buf.copyToChannel(tailIr(desc.tail, fs, lengthS, (cfg.seed ?? 1) + out, desc.polarity ?? 1), 0);
       const conv = keep(new ConvolverNode(ctx, { disableNormalization: true, buffer: buf, ...disc(1) }));
       gain.connect(conv); conv.connect(mic);
     }

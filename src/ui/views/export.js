@@ -170,7 +170,7 @@ function ExportMain() {
       ${err ? html`<${Msg} kind="error" text=${err} />` : null}
       <div class="exp-actions">
         <${Button} kind="primary" tip="ctl.export-filters" disabled=${why || (busy ? 'Exporting…' : false)} onClick=${go} testid="download-filters">Download selected (.zip)</${Button}>
-        <${Button} tip="ctl.export-session" disabled=${playing ? 'Stop the output first: exports never run while sound is playing.' : false} onClick=${() => services.session.exportFile()} testid="download-session">Download session file (.einmessen.zip)</${Button}>
+        <${Button} tip="ctl.export-session" onClick=${() => services.session.exportFile()} testid="download-session">Download session file (.einmessen.zip)</${Button}>
       </div>
     </section>
     <section class="card export-right">

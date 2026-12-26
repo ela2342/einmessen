@@ -69,13 +69,14 @@ test('E-70e v1.78 (1): a quiet chain (m ≈ +8 at −35) but clearly present →
   assert.ok(chan(r)?.zDb >= (chan(r)?.zThresholds?.confirm ?? 25), `Z ${chan(r)?.zDb} ≥ Z_confirm`);
 });
 // …and a chain that fails Z (path gain ≈ −60 dB in this room: Z ≈ 24 at −35) is chain-too-quiet with the failed condition named
-test('E-70e v1.78 (1b): a chain too quiet for Z_confirm → chain-too-quiet, confirmGate names the failed condition', { todo: TODO }, async () => {
+test('E-70e v1.78 (1b) / audit set: a chain too quiet for Z_confirm → confirmed with low confidence, confirmGate names the failed condition', { todo: TODO }, async () => {
   const { r } = await ladder({ ...QUIET, channels: { 0: { ...QUIET.channels[0], gain: Math.pow(10, -60 / 20) } } });
-  assert.notEqual(r.ok, true);
-  assert.equal(r.code, 'chain-too-quiet', `${r.code}: ${r.message ?? ''}`);
-  assert.equal(chan(r)?.confirmed, false);
+  assert.ok(r.ok, `${r.code}: ${r.message ?? ''}`);
+  assert.equal(chan(r)?.confirmed, true);
+  assert.ok(['rise', 'detect'].includes(chan(r)?.lowConfidence), `lowConfidence ${chan(r)?.lowConfidence}`);
+  assert.ok((r.warnings ?? []).includes('low-confidence'), `warnings ${r.warnings}`);
   assert.ok(typeof chan(r)?.confirmGate === 'string' && chan(r).confirmGate.length > 0, `confirmGate ${chan(r)?.confirmGate}`);
-  assert.ok(!r.handle, 'no handle');
+  assert.ok(r.handle, 'a handle');
 });
 
 test('E-70e (2): a dead path → ladder-no-signal at −35 (≤ −35 + 0.7 dB)', async () => {   // E-70e supersedes E-70b's −40

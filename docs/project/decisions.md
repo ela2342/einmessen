@@ -664,7 +664,7 @@ course." einmessen offers two Z variants: IEC Z (10 Hz–20 kHz, the default) an
 reading and export names its variant. A and C stay IEC. Built as US-031 (AE spec E-61d, worker-design engine,
 the UX texts, worker-ui UI); not on the critical path to her measurement build. BUG-106 closes with it.
 
-## D-070: Continuous multi-output measurement replaces the Hadamard blocks (2026-12-25)
+## D-070: Continuous multi-output measurement, next to the Hadamard blocks (2026-12-25)
 
 **Context:** the owner, after her first live measurements: "when I suggested the multiple speakers at the same time
 measurement, and the convolution with a known signal to isolate the speakers, I had a continuous model in mind, not a
@@ -679,6 +679,10 @@ the known signals, and (c) circularly time-shifted copies of one periodic sequen
 reaction time, CPU, clock drift and distortion, and the sims are committed as evidence. All speakers play full-band at the
 same time. The take runs until she stops it. Each output's TF and coherence update live (the view draws at display rate).
 There are no new stops, warnings or thresholds, and the safety layers are unchanged.
-**Impact:** the AE (an engine-spec section replacing the Hadamard method of D-006 for measurements), worker-engine (the estimator in the
+**Both methods side by side (team lead, 2026-12-26):** the continuous path (plan.method 'cont') is built next to the
+Hadamard blocks (plan.method 'hadamard'; an absent method means 'hadamard'). Both stay working until the continuous path
+has worked live for her; the Hadamard path is removed only then, and only with her yes (engine-spec v1.140 §14,
+architecture §3.3a). The method chosen from the AE's comparison is (c), shifted copies of one sequence.
+**Impact:** the AE (engine-spec §14, the continuous method next to the Hadamard method of D-006), worker-engine (the estimator in the
 engine worker, after the hotfix and engine-bb/095), worker-ui (the live view, UX design), the QE (rehearsal of a
 stop-ended take). Story US-032.

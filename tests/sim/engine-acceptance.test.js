@@ -169,11 +169,12 @@ test('S6: silent channel (plays 0, analysed) → band-mean 10·log10(⟨|H̄|²�
 
 function code(fn) { try { fn(); } catch (e) { return e.code ?? e.message; } return 'no error'; }
 
-test('S11c: a sample at full scale → input-clipping', () => {
+test('S11c / audit set: a sample at full scale → analysed, warning input-clipping', () => {
   const plan = buildPlan({ channels: [CH3[0]] });
   const { mic } = record(plan, [fracDelayIR(480, 1)]);
   mic[500000] = 1.0;
-  assert.equal(code(() => analyse(mic, plan)), 'input-clipping');
+  const r = analyse(mic, plan);
+  assert.ok(r.warnings.includes('input-clipping'), `warnings ${r.warnings}`);
 });
 
 for (const [at, n] of [[17 * FS, 1], [17 * FS, -1], [9 * FS, 4], [30 * FS, -64]]) {

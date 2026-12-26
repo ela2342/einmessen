@@ -65,24 +65,23 @@ test('E-25/E-26 v1.30 (AE): +5/+10 dB white and pink → analysed with ε ±0.5 
   console.log('E-25/E-26 REPORT\n' + REPORT.join('\n'));
 });
 
-test('E-26 v1.30/v1.31: white +10 dB seed 41 (noisy lags) → analysed, no slip verdict, warning slip-detection-unreliable, verification unverified', () => {
+test('E-26 v1.30/v1.31: white +10 dB seed 41 (noisy lags) → analysed, no slip verdict, warning slip-detection-unreliable, verification verified (hotfix-slip: a note only)', () => {
   const o = outcome(10, 41);
   assert.ok(o.r, o.line);
   assert.match([...(o.r.warnings || [])].join(','), /slip-detection-unreliable/, o.line);
-  assert.equal(o.r.verification, 'unverified', `${o.line}: unverified (D-047)`);
+  assert.equal(o.r.verification, 'verified', `${o.line}: an inconclusive slip test is a note only (hotfix-slip)`);
+  assert.ok(!(o.r.verificationReasons || []).some((x) => /^slip-detection-unreliable/.test(x)), `${o.line}: no slip-detection-unreliable reason`);
   assert.ok(Math.abs(o.r.driftPpm - epsPpm) <= 0.5, `${o.line}: ε`);
 });
 
 const D047 = 'D-047 (E-26c): analysis.verification not implemented yet (worker-engine)';
-test('E-26c / D-047: a REAL 1-sample slip at +5 dB → invalid (clock-discontinuity) OR verification "unverified" with reason slip-detection-unreliable:… — never "verified" with a hidden slip', () => {
+test('E-26c: a REAL 1-sample slip at +5 dB → invalid (clock-discontinuity) OR analysed with the warning slip-detection-unreliable present (hotfix-slip: the warning is a note only)', () => {
   const res = [];
   for (const seed of [36, 37, 38]) {
     const o = outcome(5, seed, 'white', [{ at: Math.round(0.6 * clean.mic.length), samples: 1 }]);
     res.push(o.line);
-    // AE v1.33: at +5 dB this slip comes out 'unverified' (slip-detection-unreliable:E-26b) — not refused, never 'verified'
-    assert.ok(o.r, `${o.line}: expected an unverified result, not a refusal`);
-    assert.equal(o.r.verification, 'unverified', `${o.line}: must not be verified (a hidden slip)`);
-    assert.ok((o.r.verificationReasons || []).includes('slip-detection-unreliable:E-26b'), `${o.line}: reasons ${o.r.verificationReasons}`);
+    if (!o.r) { assert.equal(o.code, 'clock-discontinuity', o.line); continue; }
+    assert.ok((o.r.warnings || []).includes('slip-detection-unreliable'), `${o.line}: the inconclusive slip test is flagged`);
   }
   console.log('E-26c SLIP REPORT\n' + res.join('\n'));
 });
@@ -116,7 +115,7 @@ test('E-26 location (AE): err.slipIntervalS (recording time) contains the inject
   for (const frac of [0.3, 0.6]) for (const [db, seed] of [[-30, 3], [5, 36], [5, 37], [5, 38]]) {
     const at = Math.round(frac * clean.mic.length), tSlip = at / 48000;
     const o = outcome(db, seed, 'white', [{ at, samples: 1 }]);
-    if (o.r) { rows.push(`${o.line}`); assert.equal(o.r.verification, 'unverified', `${o.line}: never verified with a hidden slip`); continue; }
+    if (o.r) { rows.push(`${o.line}`); assert.ok((o.r.warnings || []).includes('slip-detection-unreliable'), `${o.line}: an analysed slipped take carries the warning`); continue; }
     assert.equal(o.code, 'clock-discontinuity', o.line);
     const iv = o.slipIntervalS;
     rows.push(`${db} dB seed ${seed}, slip ${tSlip.toFixed(2)} s → [${iv && iv.map((x) => x.toFixed(2))}] (${iv ? (iv[1] - iv[0]).toFixed(1) : '?'} s wide)`);

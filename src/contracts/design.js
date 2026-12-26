@@ -16,8 +16,9 @@ export const DESIGN_CODES = Object.freeze({
   'alignment-band-empty': 'error: < ½ octave of the alignment band above the valid band and no manual entry',
   // D-047 (AE spec v1.29, worker-design): unverified takes
   'design-uses-unverified-take': 'warning: a design input take is unverified (slip freedom not provable) and used by explicit override',
-  'unverified-takes-excluded': 'warning: unverified takes were excluded from the design',
-  'override-unknown-measurement': 'warning: measurementOverrides names a measurement that is not a design input',
+  // no longer produced (the per-take override is deleted; unverified takes are no longer excluded); kept so stored designs stay readable
+  'unverified-takes-excluded': 'warning (no longer produced): unverified takes were excluded from the design',
+  'override-unknown-measurement': 'warning (no longer produced): measurementOverrides named a measurement that is not a design input',
   'no-usable-take': 'error: no usable (verified or explicitly allowed) take for a required position/driver; also when all takes are invalid',
   // worker-design 2026-12-24: invalid takes and the phase correction without a low driver
   'invalid-takes-excluded': "warning: takes with status ≠ 'ok' were left out of the design",
@@ -45,7 +46,8 @@ export function validateDesignParams(p) {
   c.oneOf(p.preset, DESIGN_PRESETS, 'preset');
   c.str(p.name, 'name');
   if (c.arr(p.measurementIds, 'measurementIds')) p.measurementIds.forEach((id, i) => c.str(id, `measurementIds[${i}]`));
-  // D-047: per-take override { [measurementId (global)]: { useUnverified: boolean } }, optional
+  // D-047: per-take override { [measurementId (global)]: { useUnverified: boolean } } — no longer written (the override is
+  // deleted); still validated when present so stored params stay readable
   if (p.measurementOverrides !== undefined && p.measurementOverrides !== null && c.obj(p.measurementOverrides, 'measurementOverrides'))
     for (const [id, v] of Object.entries(p.measurementOverrides)) {
       if (!id) c.fail('measurementOverrides', 'empty measurement id');
@@ -153,7 +155,8 @@ export function validateDesignResult(r) {
   });
   roleMap(c, r.latencyMs, 'latencyMs', (v, p) => c.num(v, p, { min: 0 }));
   c.num(r.latencyMaxMs, 'latencyMaxMs', { min: 0 });
-  if (c.obj(r.alignment, 'alignment')) {
+  // alignment: null when the design has no aligned pair (team-lead (c))
+  if (r.alignment !== null && c.obj(r.alignment, 'alignment')) {
     c.num(r.alignment.subDelaySamples, 'alignment.subDelaySamples', { int: true, nullable: true });
     if (r.alignment.polarity !== null && r.alignment.polarity !== 1 && r.alignment.polarity !== -1) c.fail('alignment.polarity', '1, −1 or null');
   }
@@ -177,7 +180,8 @@ export function validateDesignResult(r) {
   if (r.curves !== null && c.obj(r.curves, 'curves') && nGrid !== undefined) {
     const walk = (v, path) => {
       if (v === null) return;
-      if (ArrayBuffer.isView(v)) { c.f32(v, path, { length: nGrid }); return; }
+      // an empty rolloffModel = no roll-off model (the D-065 full-range design; team-lead (c)); every other curve is on the grid
+      if (ArrayBuffer.isView(v)) { if (v.length === 0 && /(^|\.)rolloffModel$/.test(path)) { c.f32(v, path); return; } c.f32(v, path, { length: nGrid }); return; }
       if (v && typeof v === 'object' && !Array.isArray(v)) for (const [k, x] of Object.entries(v)) walk(x, `${path}.${k}`);
     };
     walk(r.curves, 'curves');

@@ -24,7 +24,9 @@ DF = np.gradient(F)
 
 def parse_cal(path):
     rows = []
-    for line in open(path, encoding="latin-1"):
+    with open(path, encoding="latin-1") as fh:
+        lines = fh.read().splitlines()
+    for line in lines:
         p = line.replace(",", " ").split()
         try:
             rows.append((float(p[0]), float(p[1])))

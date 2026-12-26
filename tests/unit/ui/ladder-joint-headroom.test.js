@@ -22,7 +22,7 @@ test('E-94: the proposal then puts every run level at or below the set level (pl
   const channels = [0, 1, 2].map((out) => ({ out, name: `D${out}`, trimDb: 0 }));
   const p = confirmedLevelProposal({ levelDbfs: -50, channels, confirmed: c.confirmed, margin: c.margin });
   for (const l of p.lines) assert.ok(l.levelDbfs <= -51.6 + 1e-9, `${l.name} plays ${l.levelDbfs}`);
-  assert.equal(p.blocked.length, 0);
+  assert.equal(p.blocked, undefined, 'ux-spec v1.191: nothing ever blocks');
 });
 
 test('E-94: single-output sets and sets at or above the own confirmed level change nothing; no sets → as before', () => {

@@ -10,7 +10,7 @@ import { useLoudness } from './loudness.js';   // D-063
 import { ladderTargetLabel } from '../state/loudness.js';
 import { num, hhmm, clock } from '../format.js';
 import { chClass } from '../state/selectors.js';
-import { ladderStopShort, ladderVerdictText, ladderWarningText, ladderDriverNotes, DRIVER_NOTE_CODES, ladderLimitedText, ladderStopText, ladderOuts, LADDER_NONE_CHOSEN, LADDER_FOR_TIP, ladderReplacesText } from '../services/ladder.js';
+import { ladderStopShort, ladderVerdictText, ladderWarningText, ladderDriverNotes, DRIVER_NOTE_CODES, ladderLimitedText, ladderStopText, ladderOuts, LADDER_NONE_CHOSEN, LADDER_FOR_TIP, ladderReplacesText, lowConfidenceText } from '../services/ladder.js';
 
 /** Ladder validity for the current setup (async engine check), re-evaluated when anything it depends on changes. */
 export function useLadderStatus() {
@@ -137,7 +137,7 @@ export function LadderBlock({ compact = false } = {}) {
     </div>`; })() : null}
     ${lad.phase === 'running' && lad.micCheck && !(lad.result && (lad.result.warnings.includes('mic-implausibly-quiet') || lad.result.warnings.includes('mic-reads-low'))) ? html`<div class="small warn-text" role="status" data-testid="ladder-mic-check">${ladderWarningText('mic-implausibly-quiet', [], { ...lad.micCheck, micLabel: micName })}</div>` : null}
     ${lad.phase === 'running' && lad.chainWait ? html`<div class="small warn-text" role="status" data-testid="ladder-chain-wait">Waiting in silence for the test rig's chain check before ${lad.chainWait.driver} (output ${lad.chainWait.outs.map((o) => o + 1).join(', ')}, up to ${num(lad.chainWait.levelDbfs, 1)} dBFS). Nothing plays. You can also check it yourself.</div>` : null}
-    ${ended && lad.levels && (lad.levels.text || lad.levels.block) ? html`<div class=${`small ladder-levels${lad.levels.block ? ' warn-text' : ''}`} data-testid="ladder-levels" role="status">${lad.levels.block || lad.levels.text}
+    ${ended && lad.levels && lad.levels.text ? html`<div class="small ladder-levels" data-testid="ladder-levels" role="status">${lad.levels.text}
       ${(lad.levels.notes || []).map((n) => html`<div class="dim">${n}</div>`)}</div>` : null}
     ${ended && lad.result && Object.keys(lad.result.channels || {}).length ? html`<ul class="ladder-results small" data-testid="ladder-results" aria-label="Level ladder result per driver">
       ${chans.filter((c) => lad.result.channels[c.out]).map((c) => {
@@ -150,7 +150,9 @@ export function LadderBlock({ compact = false } = {}) {
           ${stopLine ? html`<span class="ok" data-tip="term.level-ladder" tabindex="0" data-testid=${`ladder-stop-${c.out}`}>${stopLine}</span>` : null}
           ${v ? html`<span class=${v.ok ? 'ok' : 'err'} data-tip="term.expected-level" tabindex="0" data-tip-value=${sourceLine('ladderVerdict', { value: full })} data-testid=${`ladder-verdict-${c.out}`}>${v.text}</span>` : null}</li>`;
       })}</ul>` : null}
-    ${ended && lad.result && lad.result.warnings.length ? html`<div class="ladder-notes small" data-testid="ladder-warnings">${lad.result.warnings.map((w) => DRIVER_NOTE_CODES.includes(w)
+    ${ended && lad.result && lad.result.warnings.length ? html`<div class="ladder-notes small" data-testid="ladder-warnings">${lad.result.warnings.map((w) => w === 'low-confidence'
+      ? (lad.result.warningOuts?.[w] || []).map((o) => { const vr = lad.result.channels?.[o] || {}; return html`<div key=${`lc-${o}`} class="dim" data-tip="term.level-ladder" tabindex="0" data-code=${w}>${lowConfidenceText((chans.find((c) => c.out === o) || {}).name || `output ${o + 1}`, vr.confirmedDbfs, vr.lowConfidence)}</div>`; })
+      : DRIVER_NOTE_CODES.includes(w)
       // ux-spec v1.145: per-driver notes with that driver's numbers (never the raw code)
       ? ladderDriverNotes(w, lad.result.warningOuts?.[w] || [], lad.result.channels, (o) => (chans.find((c) => c.out === o) || {}).name || `output ${o + 1}`).map((n) => html`<div key=${`${w}-${n.out}`} class=${n.sev === 'info' ? 'dim' : 'warn'} data-tip="term.level-ladder" tabindex="0" data-code=${w}>${n.text}</div>`)
       : html`<div key=${w} class=${w === 'silent-at-start' ? 'dim' : 'warn'}

@@ -457,7 +457,8 @@ export function analyse(recording, plan, opts = {}) {
   let peak = 0;
   for (let i = 0; i < recording.length; i++) { const a = Math.abs(recording[i]); if (a > peak) peak = a; }
   const peakDbfs = db20(peak);
-  if (peak >= 0.99) throw new AnalysisError('input-clipping', `input peak ${peakDbfs.toFixed(2)} dBFS (≥ 0.99 FS)`);
+  // audit set (owner: a warning never blocks): a clipped recording is kept and flagged (the watchdog's overload stop stays)
+  if (peak >= 0.99) warnings.push('input-clipping');
 
   // stimulus references (E-05)
   const stim = plan.channels.map((ch) => channelStimulus({ seed: ch.seed, L, fs, bandHz: plan.stimulusBandHz, hpHz: ch.stimulusHpHz ?? null,
@@ -500,11 +501,19 @@ export function analyse(recording, plan, opts = {}) {
       eps0 += d;
       Yi = segmentSpectra(resampleDrift(recording, eps0, P, kernel), starts, L);
     }
-    if (!converged) throw new AnalysisError('drift-not-determinable', 'drift not determinable with B = 1, use B ≥ 2');
+    // audit set: not converged → the last estimate, with the note 'drift-uncertain' (never a refusal)
+    if (!converged) { est = estimateDrift(Yi, plan, stim, M, kLo, kHi, L, tCentres, validity, false, 'peaks'); if (!warnings.includes('drift-uncertain')) warnings.push('drift-uncertain'); }
     est.eps = eps0 + (est.valid.length ? est.eps : 0);
     for (const d of est.perChannel) d.eps += eps0;
   }
-  if (!est.valid.length) throw new AnalysisError('no-valid-drift-channel', NO_DRIFT_MESSAGE);
+  // audit set: no drift-valid channel → the best estimate (the median over the channels that gave one, else 0) and the
+  // note 'drift-uncertain' (never a refusal; the drift correction then uses that estimate)
+  if (!est.valid.length) {
+    const all = est.perChannel.map((d) => d.eps).filter(Number.isFinite);
+    const m = all.length ? median(all) : 0;
+    est.eps = Math.abs(m) <= 1e-3 ? m : 0;                              // a noise-only fit beyond ±1000 ppm is no estimate: 0
+    if (!warnings.includes('drift-uncertain')) warnings.push('drift-uncertain');
+  }
   // the slip LOCATION as a time range in RECORDING time (sample index / fs, index 0 = recording start): from the start of
   // the earlier bracketing window to the end of the later one (AE / QE: a field, plus the text)
   const intervalOf = (br) => [starts[Math.max(0, br[0])] / fs, (starts[Math.min(S - 1, br[1])] + L) / fs];
@@ -512,10 +521,13 @@ export function analyse(recording, plan, opts = {}) {
     return Object.assign(new AnalysisError('clock-discontinuity', `${what} between t = ${iv[0].toFixed(2)} s and ${iv[1].toFixed(2)} s`), { slipIntervalS: iv }); };
   const slipError = (sl) => slipErr(sl, `clock discontinuity / dropout (${sl.sizeSamples.toFixed(2)} samples)`);
   if (est.slip?.slip) throw slipError(est.slip);
-  if (est.slip?.unreliable) { warnings.push('slip-detection-unreliable'); unverified.add('slip-detection-unreliable:E-26'); }
+  // hotfix-slip (owner at the rig, 2026-12-26: every clean take came out 'clock slip inconclusive'): an inconclusive slip
+  // test is a warning note only; it no longer makes the take unverified (D-047's slip-unverified status is withdrawn).
+  // A detected slip still refuses the take (clock-discontinuity, above and below).
+  if (est.slip?.unreliable) warnings.push('slip-detection-unreliable');
   if (B === 1) unverified.add('single-block');                         // E-26c: slip freedom not provable with one block
   // E-23 v1.6: with B = 1 a disagreement > 0.5 ppm between channels means ε is not determinable — never report a wrong ε
-  if (B === 1 && est.inconsistent) throw new AnalysisError('drift-not-determinable', 'drift not determinable with B = 1, use B ≥ 2');
+  if (B === 1 && est.inconsistent && !warnings.includes('drift-uncertain')) warnings.push('drift-uncertain');   // audit set: a note, the estimate is used
   if (est.inconsistent) warnings.push('drift-inconsistent');
   let eps = est.eps, epsRes = 0, y = recording, iterations = 0;
   let slipStat = est.slip ? { k: est.slip.segment, type: est.slip.type, sizeSamples: est.slip.sizeSamples, sigma: est.slip.sigma, pairRange: null } : null;   // diagnostics (AE bias check)
@@ -531,17 +543,17 @@ export function analyse(recording, plan, opts = {}) {
         // E-26 (v1.2) on the drift-corrected segment lags, without crosstalk removal (a slip corrupts Z̄_d)
         const sl = estimateDrift(Ys, plan, stim, M, kLo, kHi, L, tCentres, validity, false).slip;
         if (sl?.slip) throw slipError(sl);
-        if (sl?.unreliable) { if (!warnings.includes('slip-detection-unreliable')) warnings.push('slip-detection-unreliable'); unverified.add('slip-detection-unreliable:E-26'); }
+        if (sl?.unreliable && !warnings.includes('slip-detection-unreliable')) warnings.push('slip-detection-unreliable');   // a note only (hotfix-slip)
         // BUG-082 sibling (rehearsal 2026-12-24, AE v1.94 drift-band rule): the pair lags are whitened by 1/|X_0|², so the
         // band starts at channel 0's E-03b valid band (≥ hpHz / 1.5) — below it its stop band amplifies the noise
         const ps = pairSlip(Ys, M, { re: stim[0].Xre, im: stim[0].Xim }, driftKLo(plan.channels[0], kLo, L, fs), kHi, L);
-        if (ps.unreliable) { if (!warnings.includes('slip-detection-unreliable')) warnings.push('slip-detection-unreliable'); unverified.add('slip-detection-unreliable:E-26b'); }
+        if (ps.unreliable && !warnings.includes('slip-detection-unreliable')) warnings.push('slip-detection-unreliable');   // a note only (hotfix-slip)
         // E-26b v1.33 (iii): with a reliable E-26, the pair verdict must overlap E-26's best-step range, else no verdict
         if (ps.slip && sl && !sl.unreliable && sl.bracket) {
           const e = intervalOf(sl.bracket), q = intervalOf(ps.bracket);
           if (!(q[0] <= e[1] && e[0] <= q[1])) { ps.slip = false; ps.unreliable = true; }
         }
-        if (ps.unreliable && !ps.slip) { if (!warnings.includes('slip-detection-unreliable')) warnings.push('slip-detection-unreliable'); unverified.add('slip-detection-unreliable:E-26b'); }
+        if (ps.unreliable && !ps.slip && !warnings.includes('slip-detection-unreliable')) warnings.push('slip-detection-unreliable');   // a note only
         if (ps.slip) throw slipErr(ps, `lag step between identical segments: clock slip or mic moved (${ps.stepSamples.toFixed(2)} samples, E-26b)`);
         slipStat = { k: sl?.segment ?? null, type: sl?.type ?? null, sizeSamples: sl?.sizeSamples ?? null, sigma: sl?.sigma ?? null, pairRange: ps.rangeSamples ?? null };
       }
@@ -643,8 +655,8 @@ export function analyse(recording, plan, opts = {}) {
     if (e > Math.max(ch.peakAbs ** 2 * 1e-5, 2 * noiseFloor) && !warnings.includes('decay-longer-than-window')) warnings.push('decay-longer-than-window');
   }
   const onsets = withSignal.map((c) => c.onsetIdx).filter((v) => v != null);
-  if (onsets.length > 1 && Math.max(...onsets) - Math.min(...onsets) > 0.5 * fs)
-    throw new AnalysisError('arrival-spread', 'channel arrivals differ by more than 0.5 s');
+  if (onsets.length > 1 && Math.max(...onsets) - Math.min(...onsets) > 0.5 * fs && !warnings.includes('arrival-spread'))
+    warnings.push('arrival-spread');                                   // audit set: a note on the take, never a refusal
   for (const ch of channels) if (!withSignal.includes(ch) && !warnings.includes('channel-low-level')) warnings.push('channel-low-level');
 
   progress({ phase: 'analysing', pass: 'done' });

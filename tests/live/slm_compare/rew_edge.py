@@ -79,7 +79,7 @@ def fit(jsonl):
     base, meta, recs, idx, audio = A.load(jsonl)
     fs, off = meta["fs"], meta.get("splOffsetDb") or 0.0
     p = os.path.join(REPO, "tests", "fixtures", "mic", meta.get("calName") or "")
-    cal = R.parse_cal(open(p, encoding="latin-1").read()) if meta.get("calName") and os.path.exists(p) else None
+    cal = R.parse_cal(R.read_text(p)) if meta.get("calName") and os.path.exists(p) else None
     frame0, o0, n = max(A.segments(idx), key=lambda s: s[2])                       # the longest contiguous segment
     f, spans, P = window_spectra(audio[o0:o0 + n], fs, cal, frame0)
     tmap = A.clock_map(recs, fs)

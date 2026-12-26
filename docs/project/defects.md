@@ -1551,6 +1551,10 @@ Critical and high defects block DoD.
 
 **Progress (team lead, 2026-12-26): engine-loop `c577572` lands.** The ladder's pink programmes play as one looped, pre-rotated period, and the governor scans them analytically (an equivalence test against a full scan; the AD OK'd it; the loopback capture comparison shows lag, z and the confirmed level unchanged). At 4x CPU the whole ladder now passes, joint step included, for the first time (main stopped on the Sub before). **Still open:** the measurement start (a 559 ms task at 4x CPU: `buildProgram` 134 ms, `scanBuffer` 107 ms, the fft 89 ms, `createChunkNodes` 43 ms) and about 70 ms of the Dock's `programSpectrum` rfft during the ladder. **Owners:** worker-engine, with worker-ui for the Dock.
 
+**See BUG-135 (high):** on a slower machine (the CI runner, no throttling) the measurement start blocks about 300 ms, the gate trips and no take is stored.
+
+**Update (2026-12-26):** on main's `7b4b4c0` code, unthrottled on CI, takes were stored in 2 of 3 runs; run 51955440860 tripped the gate in S1 (345 ms) and S2 (226 ms). The class stays open: see BUG-135 and BUG-136.
+
 ## BUG-096: The first merged-tree sim run on 7335e89 hung (2285 s against about 305 s normally), the rerun was green (2026-12-25)
 
 **Severity:** medium
@@ -2173,3 +2177,52 @@ Critical and high defects block DoD.
 **Fix direction (owners decide; no new behaviour without the owner's say-so):** keep the queue and retry with backoff after a 5xx, and/or say on the page that diagnostics are not being recorded.
 
 **Tests:** a unit test of the poster: after a 507 the queue is kept and a later batch is retried; the page-level status tells that diagnostics are off.
+
+## BUG-134: The live-analysis worker never processes new subscription control messages once it falls behind real time (2026-12-26)
+
+**Severity:** low-medium (the live display stalls; on a slow machine it can happen at 1x; it does not touch measurements or the ladder)
+**Status:** open (worker-engine, low priority, after engine-mstart)
+**Found in:** `src/engine/live/worker.js`: mic and programme chunks are processed inside their MessagePort handlers, so a growing audio backlog queues ahead of the subscribe and update messages
+**Affects:** the live display (RTA, SPL readout, live TF, programme TF) and Setup's room-noise capture; US-007, US-024. Not the measurements or the ladder
+**Found by:** worker-ui (via worker-engine, team-lead)
+**Owner:** worker-engine
+
+**Description:** at sim speed 20x (the worker busy 99 % of wall time) the client posted subscriptions 14, 15 and 16, and the worker logged none of them. On a slow machine the same could happen at 1x.
+
+**Fix:** the handlers only enqueue; one chunk is processed per task, yielding to control messages; the oldest backlog is dropped beyond a bound and counted. While a Setup room-noise capture (`captureAmbient`) runs, nothing is dropped (the capture is short, so the queue may grow), and dropping resumes afterwards (team lead's decision: no 'capture-gap' failure, because a failure she would have to repeat is a new refusal of the kind she has rejected). No new behaviour for the owner.
+
+**Tests:** a worker test with a deliberate backlog: a subscribe posted behind it is handled within one chunk; the dropped count is reported; during a room-noise capture nothing is dropped, and dropping resumes after it.
+
+## BUG-135: On a slower machine (the GitHub runner) main blocks about 300 ms at the measurement start, the gate trips, and no take is stored (2026-12-26)
+
+**Severity:** high (anyone whose computer is about as slow as the runner cannot take a measurement: the ladder passes, then P1 stops every time; her Mac is fast enough, she measured on `8d4722a`, so her live sessions are not affected today)
+**Status:** open (the BUG-095 measurement-start step on `lane/engine-mstart`)
+**Found in:** the CI gate, loopback mode, default room, no CPU throttling: main `0619844` (run 51913794124) and `lane/engine-mstart` `a7d17bf` (run 51913787571)
+**Affects:** US-001, US-005 (multi-position measurement); BUG-095 (the same class: main-thread work at the measurement start)
+**Found by:** worker-live (via team-lead)
+**Owner:** worker-engine (with worker-ui if the fix touches `ui/services/measure.js`)
+
+**Description:** P1 fails in both rehearsals (S1 and S2) on both hashes with "output gate muted: main thread unresponsive (heartbeat missed)", the governor disarmed 'gate-heartbeat-missed', take stored: false, and no measurement-summary. The gate's own trip trace shows the last heartbeat, then 200 ms (the trip), with the trip seen on the main thread 290 to 331 ms after the last beat sent. The blocking task, from the 4x CPU profile: the start (`ui/services/measure.js:259`) calling `runMeasurement` (`engine/measure.js:40`), made up of `programFromPlan` (`io/adapter.js:179`) calling `buildProgram` (`stimulus.js`), which builds the whole measurement buffer; the governor's plan check (`scanBuffer`, or `matchesLayout` on `a7d17bf`); and `createChunkNodes` (`io/webaudio-chunk.js:27`).
+
+**Expected:** no main-thread task of 150 ms or more at the measurement start on the runner without throttling; a take is stored.
+
+**Acceptance (team lead):** a take stored on CI unthrottled in S1 and S2; the capture comparison against her last good live numbers where possible; the paired 4x CPU profile against main.
+
+**Update (2026-12-26):** on main's `7b4b4c0` code, unthrottled on CI, takes were stored in 2 of 3 runs; run 51955440860 tripped the gate in S1 (345 ms) and S2 (226 ms) with 'gate-heartbeat-missed'. Better than before, not fixed: see BUG-136, whose acceptance is 3 of 3 runs.
+
+## BUG-136: The position watch's bandPresence FFTs run on the main thread in a catch-up burst; the 301 ms heartbeat gap trips the gate and S1's take is lost (2026-12-26)
+
+**Severity:** high (a take is lost on the CI runner without throttling; it is also a risk on her page under load)
+**Status:** open
+**Found in:** `7b4b4c0`, S1 unthrottled on CI: the position watch's `bandPresence` FFTs (`position-watch.js:111-122` calling `presence.js:20`) run on the main thread in a catch-up burst, about 78 ms and 206 ms back to back. The 301 ms heartbeat gap trips the gate, and S1's take is lost. Source: worker-live's 1x trace in run 51951102787
+**Affects:** US-001, US-005 (multi-position measurement); related to BUG-095 and BUG-135 (main-thread work against the heartbeat)
+**Found by:** worker-live (via team-lead)
+**Owner:** worker-engine
+
+**Description:** the position watch catches up on several windows at once, and each `bandPresence` FFT runs synchronously on the main thread. Two back-to-back FFTs block the thread for about 280 ms, past the gate's heartbeat limit.
+
+**Fix direction:** move the analysis into the engine worker, or process one window per task, so the main thread never blocks long enough to miss the heartbeat. The safety layers stay unchanged.
+
+**Tests:** a take stored on CI unthrottled in S1 on the fixed hash; a unit test that the watch never runs more than one window's FFT per task; the paired heartbeat-gap profile against main (no gap of 200 ms or more).
+
+**Update (team lead, 2026-12-26): intermittent, about 1 in 3, on main's `7b4b4c0` code, unthrottled on CI.** Takes were stored in 2 of 3 runs. Run 51955440860 tripped the gate in both S1 (345 ms) and S2 (226 ms) with 'gate-heartbeat-missed' and no take stored. It is an improvement over the earlier main, which stored none, but it is not fixed. **The acceptance is now 3 of 3 runs** with a take stored in S1 and S2.

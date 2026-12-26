@@ -68,7 +68,8 @@ class AgainstEinmessenCode(unittest.TestCase):
                 want = 10 * np.log10((p / p.sum() * 0.02 ** 2 * gb).sum())
                 xp = os.path.join(d, f"{key}.f32"); x.astype("<f4").tofile(xp)
                 js = os.path.join(d, "run.mjs")
-                open(js, "w").write(f"""
+                with open(js, "w") as fh:
+                    fh.write(f"""
 import {{ readFileSync }} from 'node:fs';
 import {{ LiveCore }} from '{REPO}/src/engine/live/live.js';
 import {{ parseMicCal }} from '{REPO}/src/engine/cal.js';

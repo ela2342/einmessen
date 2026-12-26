@@ -16,7 +16,7 @@ import rew_edge as E  # noqa: E402
 import reference as R  # noqa: E402
 
 FS = 48000
-CAL = R.parse_cal(open(os.path.join(REPO, "tests", "fixtures", "mic", "7161942.txt"), encoding="latin-1").read())
+CAL = R.parse_cal(R.read_text(os.path.join(REPO, "tests", "fixtures", "mic", "7161942.txt")))
 
 
 def room(seconds=120, seed=4):
