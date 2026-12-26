@@ -1549,6 +1549,8 @@ Critical and high defects block DoD.
 
 **engine-095 lands as an improvement (team lead, 2026-12-26):** at 4x CPU the p99 heartbeat gap is 96.6 ms against the 120 ms target, and the gaps over 120 ms fall from 15 to 6. **Remaining cause:** three gaps over 200 ms remain, all in the governor's `check()` during `play()`: `signalShapeIssues`' rfft (up to 94 ms at 4x CPU), `#withRamp`'s buffer build (101 ms for the joint set) and `scanBuffer` (22 to 65 ms). The next step touches the safety path, so worker-engine brings a proposal to the team lead first. The bug stays open until no gap reaches 200 ms at 4x CPU.
 
+**Progress (team lead, 2026-12-26): engine-loop `c577572` lands.** The ladder's pink programmes play as one looped, pre-rotated period, and the governor scans them analytically (an equivalence test against a full scan; the AD OK'd it; the loopback capture comparison shows lag, z and the confirmed level unchanged). At 4x CPU the whole ladder now passes, joint step included, for the first time (main stopped on the Sub before). **Still open:** the measurement start (a 559 ms task at 4x CPU: `buildProgram` 134 ms, `scanBuffer` 107 ms, the fft 89 ms, `createChunkNodes` 43 ms) and about 70 ms of the Dock's `programSpectrum` rfft during the ladder. **Owners:** worker-engine, with worker-ui for the Dock.
+
 ## BUG-096: The first merged-tree sim run on 7335e89 hung (2285 s against about 305 s normally), the rerun was green (2026-12-25)
 
 **Severity:** medium

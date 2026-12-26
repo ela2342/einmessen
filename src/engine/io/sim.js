@@ -2,7 +2,7 @@
 // time, output through a SimRoom. Pure JS (no DOM/WebAudio); works in Node and the browser. Capture chunks go to a
 // MessagePort exactly like the capture worklet's, so the engine worker path is identical.
 
-import { SafetyGovernor, programGainAt, envelopeGainAt, holdFor, holdExpectDelayS, liveTfProgram, MAX_DURATION_S, LIVE_TF_MIN_S, levelNowOf } from './adapter.js';
+import { SafetyGovernor, programGainAt, envelopeGainAt, holdFor, holdExpectDelayS, liveTfProgram, MAX_DURATION_S, LIVE_TF_MIN_S, levelNowOf, loopBuffer } from './adapter.js';
 import { interpAt, kernelForRate } from '../dsp/resample.js';
 import { fftConvolve, MicStream, LazyConv, burstGainAt } from './sim-room.js';
 import { resolveLadderWatch, ladderConfirmation, ladderStepInfo } from '../ladder.js';
@@ -184,7 +184,8 @@ export function createSimAdapter(opts = {}) {
   /** Schedule one chunk (governor-checked program) at `start` in `chain`; returns the public Playback. */
   function schedule(checked, start, chain, prev = null, ladder = null) {
     // SP-9/SP-11: schedule only private copies of the governor's regenerated buffers
-    const program = { ...checked, buffers: new Map([...checked.buffers].map(([k, v]) => [k, Float32Array.from(v)])) };
+    // (BUG-095: a looped program — one period + its phase — is materialised here; the sim is a test adapter)
+    const program = { ...checked, buffers: new Map([...checked.buffers].map(([k, v]) => [k, checked.periodLoop ? loopBuffer(v, checked.periodLoop.phase, checked.playFrames) : Float32Array.from(v)])) };
     let resolveDone;
     const pb = {
       seq: ++playSeq, startFrame: start, durationFrames: program.playFrames, program, checked, chain, stopFrame: null, finished: false,
