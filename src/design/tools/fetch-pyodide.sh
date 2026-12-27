@@ -57,7 +57,7 @@ check_exact() {
     if [ -L "$entry" ] || [ ! -f "$entry" ] || { [ "$name" != "README.md" ] && ! awk '{print $2}' "$MANIFEST" | grep -qxF -- "$name"; }; then
       [ -n "$quiet" ] || echo "UNLISTED $name"; bad=1
     fi
-  done < <(find "$dir" -mindepth 1 -print0)
+  done < <(find -H "$dir" -mindepth 1 -print0)       # -H: follow DEST itself if it is a symlink, nothing below it
   return "$bad"
 }
 
