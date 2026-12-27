@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync, existsSync, lstatSync } from 'node:fs';
 import { join, dirname, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { execFileSync } from 'node:child_process';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const TESTS = join(ROOT, 'tests');
@@ -26,6 +27,14 @@ function* jsonFiles(dir) {
     else if (name.endsWith('.json')) yield p;
   }
 }
+// AD 2026-12-27: check exactly what is COMMITTED. In a git checkout the files come from `git ls-files` (ignored or local
+// files, linked or not, never count); only in an export without .git does it fall back to the walk above.
+function committedJson() {
+  try {
+    const out = execFileSync('git', ['ls-files', '-z', '--', 'tests'], { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+    return out.split('\0').filter((f) => f.endsWith('.json') && !f.startsWith('tests/fixtures/private/')).map((f) => join(ROOT, f));
+  } catch { return null; }                                         // no git / not a repo: the walk
+}
 function* walk(o, path = '') {
   if (Array.isArray(o)) { for (let i = 0; i < o.length; i++) { yield [null, o[i], `${path}[${i}]`]; yield* walk(o[i], `${path}[${i}]`); } return; }
   if (o && typeof o === 'object') for (const [k, v] of Object.entries(o)) { yield [k, v, `${path}.${k}`]; yield* walk(v, `${path}.${k}`); }
@@ -36,7 +45,7 @@ test('BUG-079: no committed tests/ JSON carries a value on the private rig deny-
   const strings = new Set((deny.strings ?? []).map((s) => String(s).toLowerCase()));
   const numbers = new Map(Object.entries(deny.numbers ?? {}).map(([k, v]) => [k, new Set(v)]));
   const bad = [];
-  for (const f of jsonFiles(TESTS)) {
+  for (const f of committedJson() ?? [...jsonFiles(TESTS)]) {
     let j;
     try { j = JSON.parse(readFileSync(f, 'utf8')); } catch { continue; }   // not JSON data (none today); syntax is the static tier's job
     for (const [k, v, p] of walk(j)) {
