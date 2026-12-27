@@ -474,6 +474,7 @@ export function createSimAdapter(opts = {}) {
     async close() {
       adapter.closeProgrammeInput();
       adapter.stopAll(); governor.disarm('adapter-close'); token = null;
+      governor.endAllOverrides?.('close');                               // D-064 §16.1: an override ends with the audio session
       for (const stop of liveTimers) stop(); liveTimers.clear(); pacers.clear();
       open = null; emit('state', 'closed');
     },

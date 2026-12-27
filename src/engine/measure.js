@@ -47,7 +47,8 @@ export async function runMeasurement({ adapter, client, plan, signal, onProgress
                     baseLatencyS: info.baseLatencyS, outputLatencyS: info.outputLatencyS,
                     browser: typeof navigator !== 'undefined' ? navigator.userAgent : `node ${globalThis.process?.version ?? ''}`,
                     audioSessionId: audioSessionIdOf(adapter.sessionToken) };   // US-011 take info: same audio session?
-  const fullMeta = { ...meta, capture: capMeta, capDbfsRms: adapter.governor.capDbfsRms, policyKind: adapter.governor.policy.kind,
+  // D-064: the effective cap in force and the overrides active for this take (a grant needs silence, so they hold for the run)
+  const fullMeta = { ...meta, capture: capMeta, capDbfsRms: adapter.governor.effectiveCapDbfs(), policyKind: adapter.governor.policy.kind, overrides: adapter.governor.activeOverrides?.() ?? [],
                      source: meta.source ?? (adapter.kind === 'sim' ? 'sim' : 'einmessen') };
   // E-14b / WD-1: refuse before any capture/playback starts (the full check runs in adapter.play on the regenerated plan)
   if (!ladder) throw new SafetyError('ladder-required', 'a measurement needs the level ladder of this audio session (E-14b c)');
@@ -139,8 +140,9 @@ export async function runMeasurement({ adapter, client, plan, signal, onProgress
     }
     clearInterval(progressTimer); progressTimer = null;
     onProgress({ phase: 'analysing', pass: 0 });
+    let summaryParts = null;                                           // worker-live (×4): the summary's heavy parts, from the worker
     const m = await client.analyse(recording, plan, { meta: fullMeta, testHooks, signal,
-      onProgress: (p) => onProgress({ phase: 'analysing', pass: p.pass }) });
+      onProgress: (p) => { if (p?.type === 'measurement-summary-parts') { summaryParts = p.parts; return; } onProgress({ phase: 'analysing', pass: p.pass }); } });
     if (signal?.aborted) return abortedMeasurement(plan, 'aborted', 'stopped during analysis', fullMeta);
     // E-94: the position check's outcome (info codes) and the post-hoc 'chain-changed-since-ladder' check
     // never wait forever on the watch (team-lead 2026-12-25): after the analysis the run is over, so its remaining
@@ -179,7 +181,7 @@ export async function runMeasurement({ adapter, client, plan, signal, onProgress
       m.analysis.warnings.push('mic-resampled');
     if (m.status !== 'ok') adapter.governor.endSequenceAttestation?.(`measurement-${m.status}`);   // AD §85 N1
     // diagnostics for defect reports (worker-live, team-lead OK): one small summary per finished analysis, never shown
-    try { tEvent('measurement-summary', measurementSummary(m, { take: meta.take ?? null })); } catch { /* telemetry never affects the run */ }
+    try { tEvent('measurement-summary', measurementSummary(m, { take: meta.take ?? null, parts: summaryParts })); } catch { /* telemetry never affects the run */ }
     runOver = true;
     onProgress({ phase: 'done' });
     if (interim) onProgress({ type: 'done', measurement: m });

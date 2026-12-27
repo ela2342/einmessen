@@ -80,7 +80,7 @@ export class ContEstimator {
     this.model = { a: 0, b: 0 }; this.kernel = kernelForRate(fs);
     this.dShift = null; this.arrivals = null;
     this.fGrid = logGrid(20, 20000, 48).filter((f) => f < fs / 2);
-    this.warnings = new Set(); this.discarded = 0; this.hops = 0; this.lagLog = []; this.slips = []; this.newHops = [];
+    this.warnings = new Set(); this.discarded = 0; this.hops = 0; this.lagLog = []; this.slips = []; this.slipSteps = []; this.newHops = [];
     this.maxTailS = maxTailS;
     this.resetAverage();
   }
@@ -225,7 +225,7 @@ export class ContEstimator {
     const dev = before + r - (ref.a + ref.b * tc);
     if (this.lags.length >= 10 && Math.abs(dev) > CONT_SLIP_SAMPLES + 1e-9) {
       if (++this.slipCandidate >= 2) {                                  // E-104: the step goes into a; the windows straddling it are dropped
-        this.warnings.add('clock-slip-repaired'); this.slips.push(tc); this.rsTo = null;
+        this.warnings.add('clock-slip-repaired'); this.slips.push(tc); this.slipSteps.push(dev); this.rsTo = null;   // E-104: where, and the measured step
         this.model = { a: before + r - ref.b * tc, b: ref.b };
         this.lags = []; this.slipCandidate = 0;
         this.resetAveraging(); this.nextT = t + this.L;
@@ -339,11 +339,23 @@ export class ContEstimator {
     return (a + b * this.startFrame) - (a + b * this.lagRefT);
   }
 
+  /**
+   * ux-spec v1.211 §10.3.6 (the AE): the complete loops played since the take started — the stored take's own first-window
+   * terms (take.js: first = start + F + D_max + Δ), so it counts as the stored take's P will (apart from periods a repaired
+   * slip drops: a progress count, the AE). 0 until the arrivals are found; monotonic (one per loop of L).
+   */
+  completeLoops() {
+    const v = this.arrivals?.filter((a) => a.valid) ?? [];
+    if (this.dShift === null || !v.length || this.newest === null) return 0;
+    const first = this.startFrame + this.F + Math.max(...v.map((a) => a.lagSamples)) + this.delta;
+    return Math.max(0, Math.floor((this.newest - first) / this.L));
+  }
+
   /** The E-107 feed: per output magDb/phase of H̄_c, γ²_c, latestDb, delayMs, tailDb; lag / ε. */
   read() {
     const fs = this.fs, Ns = this.Ns, dfs = fs / Ns, f = this.fGrid, G = f.length, Ks = Ns / 2 + 1, N = this.nEff;
     const status = this.n === 0 ? 'waiting' : N < 2 ? 'collecting' : 'running';
-    const base = { layer: 'cont', status, hops: this.hops, skippedHops: this.skippedHops ?? 0, frames: this.n, nEff: N, loops: Math.floor(N), periodS: this.L / fs, averaging: this.averaging, warnings: [...this.warnings], discarded: this.discarded,
+    const base = { layer: 'cont', status, hops: this.hops, skippedHops: this.skippedHops ?? 0, frames: this.n, nEff: N, loops: Math.floor(N), completeLoops: this.completeLoops(), periodS: this.L / fs, averaging: this.averaging, warnings: [...this.warnings], discarded: this.discarded,
                    driftPpm: this.lags.length >= 3 || this.warm ? this.model.b * 1e6 : null, lagSamples: this.model.a, fHz: Float32Array.from(f), dShift: this.dShift };
     if (this.n === 0) return { ...base, outputs: this.outs.map((o) => ({ out: o.out, magDb: null, phaseDeg: null, coherence: null, latestDb: null, delayMs: null, tailDb: null })) };
     // the slow parts (each output's IR: its peak refinement, delay, tail, polarity) are refreshed every

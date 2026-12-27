@@ -8,7 +8,25 @@ const db10 = (x) => (x > 0 ? 10 * Math.log10(x) : null);
 const db20 = (x) => (x > 0 ? 20 * Math.log10(x) : null);
 const fin = (v) => (Number.isFinite(v) ? v : null);
 export const SUMMARY_BANDS_HZ = Object.freeze([[20, 40], [40, 120], [120, 500], [500, 2000], [2000, 8000]]);
-const median = (a) => { if (!a.length) return null; const s = [...a].sort((p, q) => p - q), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
+// worker-live (×4: median 25.5 ms of a 134 ms finish task): a selection (quickselect), not a full sort — the same values
+function select(a, k) {
+  let lo = 0, hi = a.length - 1;
+  while (lo < hi) {
+    const pivot = a[(lo + hi) >> 1]; let i = lo, j = hi;
+    while (i <= j) { while (a[i] < pivot) i++; while (a[j] > pivot) j--; if (i <= j) { const t = a[i]; a[i] = a[j]; a[j] = t; i++; j--; } }
+    if (k <= j) hi = j; else if (k >= i) lo = i; else return a[k];
+  }
+  return a[k];
+}
+const median = (v) => {
+  if (!v.length) return null;
+  const a = Float64Array.from(v), m = a.length >> 1;
+  if (a.length % 2) return select(a, m);
+  const hiV = select(a, m); let loV = -Infinity; for (let i = 0; i < m; i++) if (a[i] > loV) loV = a[i];   // after select: a[0..m) ≤ a[m]
+  return (loV + hiV) / 2;
+};
+/** Tests only: the median (selection). */
+export const _median = median;
 
 /** IR peak (index, dB re full scale of |ir|, sign) and the second-highest peak more than 2 ms away from it (a double arrival), with its sign. */
 function irPeaks(ir, fs) {
@@ -43,8 +61,19 @@ function bandSnr(ch, fs) {
   return out;
 }
 
-/** → the 'measurement-summary' telemetry payload of a Measurement (status ok or not). */
-export function measurementSummary(m, { take = null } = {}) {
+/**
+ * worker-live (×4: a 134 ms main-thread task at a take's finish): the IR-derived parts of the summary (the per-band SNR's
+ * FFT and medians, the IR peaks), computed where the Measurement is made (the engine worker's analyse op) and sent
+ * with it. → { [out]: { ir, bandSnrDb } }.
+ */
+export function summaryParts(m) {
+  const fs = m.sampleRate, out = {};
+  for (const ch of m.channels ?? []) out[ch.out] = { ir: ch.ir instanceof Float32Array ? irPeaks(ch.ir, fs) : null, bandSnrDb: bandSnr(ch, fs) };
+  return out;
+}
+
+/** → the 'measurement-summary' telemetry payload of a Measurement (status ok or not). opts.parts: summaryParts(m), precomputed. */
+export function measurementSummary(m, { take = null, parts = null } = {}) {
   const fs = m.sampleRate, a = m.analysis ?? {}, plan = m.plan ?? {};
   const small = (x) => (Array.isArray(x) ? x.slice(0, 64) : x ?? null);
   return {
@@ -63,10 +92,10 @@ export function measurementSummary(m, { take = null } = {}) {
       tPeakS: fin(ch.tPeakS), tOnsetS: fin(ch.tOnsetS), t0S: fin(ch.t0S), polarity: ch.polarity ?? null, polarityConfidence: fin(ch.polarityConfidence),
       lagSpreadSamples: ch.lagSpreadSamples === undefined ? undefined : fin(ch.lagSpreadSamples),
       lagPerBlockSamples: ch.lagPerBlockSamples ? [...ch.lagPerBlockSamples].slice(0, 64).map(fin) : null,
-      ir: ch.ir instanceof Float32Array ? irPeaks(ch.ir, fs) : null,
+      ir: parts?.[ch.out] ? parts[ch.out].ir : ch.ir instanceof Float32Array ? irPeaks(ch.ir, fs) : null,
       quality: ch.quality ? { usefulBandLoHz: fin(ch.quality.usefulBandHz?.[0]), usefulBandHiHz: fin(ch.quality.usefulBandHz?.[1]), q10Db: fin(ch.quality.q10Db), q50Db: fin(ch.quality.q50Db), coverage: fin(ch.quality.coverage),
         irPeakToNoiseDb: fin(ch.quality.irPeakToNoiseDb), grade: ch.quality.grade ?? null, arrival: ch.quality.arrival ?? null, arrivalPeakToRmsDb: fin(ch.quality.arrivalPeakToRmsDb) } : null,
-      bandSnrDb: bandSnr(ch, fs),
+      bandSnrDb: parts?.[ch.out] ? parts[ch.out].bandSnrDb : bandSnr(ch, fs),
     })),
   };
 }

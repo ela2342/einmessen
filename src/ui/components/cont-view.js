@@ -52,7 +52,8 @@ export function ContLive() {
   const panels = useMemo(() => contPanels(feed || placeholder, outs, { phase, stripPx: fit.stripPx }), [feed, placeholder, phase, chans, fit.stripPx]);
   const rows = contRows(feed, name);
   const avg = c.averaging ?? CONT_DEFAULT_AVERAGING;
-  const loops = feed && Number.isFinite(feed.loops) ? feed.loops : feed && Number.isFinite(feed.nEff) ? Math.floor(feed.nEff) : 0;
+  // ux-spec v1.211: {k} = the complete loops played since the start (the engine's completeLoops; counts up), never nEff
+  const loops = feed && Number.isFinite(feed.completeLoops) ? feed.completeLoops : 0;
   const loopS = feed && Number.isFinite(feed.periodS) ? feed.periodS : c.loopS;
   const elapsedS = c.startedAt ? (Date.now() - c.startedAt) / 1000 : 0;
   const settle = settleText(avg, loopS);
