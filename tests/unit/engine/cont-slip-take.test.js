@@ -13,13 +13,13 @@ import { SimRoom, ROOMS } from '../../../src/engine/io/sim-room.js';
 import { createEngineCore } from '../../../src/engine/rpc-core.js';
 
 const fs = 48000;
-async function take(roomCfg, seconds = 30) {
+async function take(roomCfg, seconds = 30, { quiet = false } = {}) {
   const cp = buildContPlan({ channels: [{ out: 0, kind: 'main', levelDbfsRms: -35 }, { out: 1, kind: 'main', levelDbfsRms: -35 }, { out: 2, kind: 'sub', levelDbfsRms: -35 }] });
   const plan = measurementPlanOfCont(cp, { roles: { 0: 'L', 1: 'R', 2: 'Sub' }, timingRefOut: 0, tPrerollS: 0.5 });
   const P0 = Math.round(0.5 * fs), N = Math.round(seconds * fs), F = Math.round(0.05 * fs);
   const lay = contLayouts(cp, N), prog = new Map([...lay].map(([o, l]) => [o, renderLayout(l)]));
   const fadeAt = (i) => (i < F ? i / F : i >= N - F ? (N - 1 - i) / F : 1);
-  const rec = new SimRoom({ ...roomCfg, noise: { rmsDbfs: -90, color: 'pink', seed: 5 } }).render(prog, -P0, P0 + N + Math.round(0.2 * fs), fadeAt);
+  const rec = new SimRoom(quiet ? roomCfg : { ...roomCfg, noise: { rmsDbfs: -90, color: 'pink', seed: 5 } }).render(prog, -P0, P0 + N + Math.round(0.2 * fs), fadeAt);
   const m = await createEngineCore().ops.analyse(1, { recording: Float32Array.from(rec), plan, meta: { source: 'sim' } }, () => {});
   return m;
 }
@@ -111,4 +111,18 @@ test('E-104 (the AE): the step is measured LOCALLY — a residual ε error befor
   const sc = slipScan(resampleDrift(y, 8.5e-6, P0, kernelForRate(fs)), e, first, y.length - F, cp.L);
   assert.deepEqual(sc.steps, [-1], `the step stays a whole −1 (${sc.steps})`);
   assert.equal(sc.unmeasured, false);
+});
+
+test('E-104 (the AE\'s check): with no room noise the repair is exact — |H| of the slip take equals the slip-free take\'s within 0.01 dB in every band, arrivals within 0.005 ms (so the 0.5 dB tolerance above is the noise of one period fewer, not a misalignment)', { timeout: 300000 }, async () => {
+  const { rfft } = await import('../../../src/engine/dsp/fft.js');
+  const quiet = { ...ROOMS.slip }; delete quiet.noise;
+  const a = await take({ ...quiet, insertions: [] }, 30, { quiet: true }), b = await take(quiet, 30, { quiet: true });
+  assert.deepEqual(b.analysis.cont.slipStepsSamples, [-1]);
+  for (const ca of a.channels) {
+    const cb = b.channels.find((c) => c.out === ca.out), Ns = ca.ir.length, A = rfft(ca.ir, Ns), B = rfft(cb.ir, Ns);
+    assert.ok(Math.abs(cb.tPeakS - ca.tPeakS) <= 5e-6, `out ${ca.out}: tPeakS ${cb.tPeakS} vs ${ca.tPeakS}`);
+    const [lo, hi] = ca.kind === 'sub' ? [25, 200] : [50, 20000];
+    let worst = 0; for (let k = Math.ceil(lo * Ns / fs); k <= Math.floor(hi * Ns / fs); k++) worst = Math.max(worst, Math.abs(10 * Math.log10((B.re[k] ** 2 + B.im[k] ** 2) / (A.re[k] ** 2 + A.im[k] ** 2))));
+    assert.ok(worst <= 0.01, `out ${ca.out}: max |Δ|H|| ${worst.toFixed(4)} dB in ${lo}–${hi} Hz`);
+  }
 });
