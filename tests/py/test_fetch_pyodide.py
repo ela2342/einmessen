@@ -8,9 +8,10 @@ SCRIPT = os.path.join(ROOT, "src", "design", "tools", "fetch-pyodide.sh")
 
 
 def version():
-    for line in open(SCRIPT, encoding="utf-8"):
-        if line.startswith("VERSION="):
-            return line.split("=", 1)[1].strip().strip('"')
+    with open(SCRIPT, encoding="utf-8") as fh:
+        for line in fh:
+            if line.startswith("VERSION="):
+                return line.split("=", 1)[1].strip().strip('"')
     raise AssertionError("no VERSION= in fetch-pyodide.sh")
 
 
