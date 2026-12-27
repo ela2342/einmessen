@@ -50,7 +50,7 @@ async function take(materialiseLayouts, firstS) {
     const ladder = await withLadder(a, chans);
     const plan = contPlanFromLadder(ladder, [0, 1, 2]);
     const s = startContinuous({ adapter: a, ladder, plan, durationS: firstS });
-    const played = a._lastPlayedBuffers();
+    const played = a._lastPlayed()?.buffers;
     const filledAtStart = played ? Math.max(...[...played.values()].map(filledFrames)) : null;
     const s0 = s.reference.startFrame, chunkEnd = s0 + Math.round(firstS * fs);   // content starts at s0; the first chunk ends near s0 + firstS
     const wins = [[s0 + Math.round(0.2 * fs), Math.round(1.5 * fs)], [chunkEnd - fs, 2 * fs]];
@@ -94,3 +94,25 @@ for (const firstS of [CONT_FIRST_CHUNK_MIN_S, CONT_FIRST_CHUNK_MIN_S + 2.5]) {
     assert.ok(peak > 0 && worst <= 5e-3 * peak, `live: max |Δ| ${worst.toExponential(2)} re peak ${peak.toExponential(2)}`);
   });
 }
+
+test('the sim watchdog fills what it judges itself: a Continuous take with no capture and no live stream is filled up to the judged frame', { timeout: 120000 }, async () => {
+  const a = createSimAdapter({ room: 'ideal', speed: 20 });
+  await a.open();
+  const chans = [{ out: 0, kind: 'main' }, { out: 1, kind: 'main' }];
+  a.governor.arm(a.deviceKey(), { topology: simpleTopology(chans) });
+  try {
+    const ladder = await withLadder(a, chans);
+    const s = startContinuous({ adapter: a, ladder, plan: contPlanFromLadder(ladder, [0, 1]), durationS: 60 });
+    try {
+      const until = s.reference.startFrame + 3 * fs;
+      await new Promise((r) => { const t = () => (a.nowFrame() >= until ? r() : setTimeout(t, 10)); t(); });
+      const p = a._lastPlayed();
+      const judged = p.judgedFrame - p.startFrame;
+      assert.ok(judged > 2 * fs, `the watchdog judged ${judged} frames`);
+      for (const b of p.buffers.values()) {
+        assert.ok(filledFrames(b) >= judged, `filled ${filledFrames(b)} ≥ judged ${judged} (only the watchdog reads this chunk)`);
+        assert.ok(filledFrames(b) < b.length, `and not the whole 60 s chunk (${filledFrames(b)} of ${b.length})`);
+      }
+    } finally { s.stop(); }
+  } finally { await a.close(); }
+});

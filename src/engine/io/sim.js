@@ -438,8 +438,8 @@ export function createSimAdapter(opts = {}) {
     get isPlaying() { return !!playback && !playback.chain.finished; },
     /** Tests only: the sim's gain functions (steadyGain's invariant against the per-sample gain). */
     _gainHooks() { return { steadyGain, pbGainAt, pathGainAt }; },
-    /** Tests only (BUG-095/147): the played buffers of the latest scheduled chunk (to see how far a lazy one is filled). */
-    _lastPlayedBuffers() { return history[history.length - 1]?.program.buffers ?? null; },
+    /** Tests only (BUG-095/147): the latest scheduled chunk's played buffers, its start and how far the watchdog has judged its chain. */
+    _lastPlayed() { const pb = history[history.length - 1]; return pb ? { buffers: pb.program.buffers, startFrame: pb.startFrame, judgedFrame: pb.chain.wdFrame ?? null } : null; },
     /** US-023 (display only): { [out]: dBFS } played now (declared level + the governor's envelope), or null. */
     outputLevelNow() { return playback && !playback.chain.finished && !playback.chain.stopped ? levelNowOf(playback.program, playback.startFrame, nowFrame()) : null; },
     /**
