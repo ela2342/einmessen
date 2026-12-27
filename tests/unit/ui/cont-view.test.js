@@ -172,3 +172,12 @@ test('BUG-141 (×4 on 3231793, a viewport change while the take runs): the re-la
   assert.match(v, /window\.addEventListener\('resize', later\);/);
   assert.match(v, /new ResizeObserver\(later\)/);
 });
+
+test('ux-spec v1.211: the status line counts completeLoops (loops played, counts up), never nEff or loops', async () => {
+  const { readFileSync } = await import('node:fs');
+  const v = readFileSync(new URL('../../../src/ui/components/cont-view.js', import.meta.url), 'utf8');
+  assert.match(v, /const loops = feed && Number\.isFinite\(feed\.completeLoops\) \? feed\.completeLoops : 0;/);
+  assert.doesNotMatch(v, /feed\.nEff\)|feed\.loops\b/, 'no averaging count in the status line');
+  // a saturated averaging count with more loops played shows the loops played
+  assert.equal(contStatusText({ loops: 12, elapsedS: 44, loopS: 2.73 }), 'Continuous · 12 loops · 00:44 · changes show within 2.7 s');
+});
