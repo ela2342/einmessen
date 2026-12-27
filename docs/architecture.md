@@ -297,11 +297,13 @@ required HP 0 and SAFE-2 n/a, full-band pink could reach −20 dBFS into an unde
   ladder result; it stops nothing.
 - **BB-3 (AD §97, fail-safe default):** "black-box" is the **default**, not a flag the caller must remember. An output counts
   as *described* (`topologyDescribed()`, `src/contracts/session.js`) only if the topology carries a valid `described`
-  marker `{ at: ISO time, by: non-empty string }` (topology-wide; no editor writes it today, only test fixtures), or one of
+  marker `{ at: ISO time, by: non-empty string }` (topology-wide; on main no editor writes it, only test fixtures — a
+  lane/ui build where the routing editor wrote it never reached main, challenges.md §108), or one of
   its drivers has a protection or power-data confirmation valid for the current output identity (IC-1…IC-4). In practice
   an output becomes described only through such a confirmation. Every other output — including topologies built without
   `blackBoxTopology()`, imported or old sessions — is black-box and capped at ≤ −35; the `blackBox: true` flag of
-  `blackBoxTopology()` is informational only. An imported session file's `described` marker is stripped on import (IC-1).
+  `blackBoxTopology()` is informational only. An imported session file's `described` marker must be stripped on import (IC-1; item 16, not yet built:
+  `stripConfirmations` keeps it today).
   Test: full-range drivers with no marker and no confirmation → −35.
 - **BUG-033 / US-025 reading (confirmed):** the governor keeps requiring a topology object at `arm()`; under D-065 the UI
   supplies the black-box topology when the user hasn't described speakers.
