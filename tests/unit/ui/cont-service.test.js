@@ -144,3 +144,15 @@ test('BUG-141: the live view is shown (phase preparing) before the take starts; 
   assert.equal(res.ok, false); assert.equal(bad.store.get().cont.phase, 'idle');
   void svcFail; void n;
 });
+
+test('gate 52051864738: when the live view appears (preparing), the previous take\'s feed is already gone', async () => {
+  const r = rig(); await r.svc.start('P1');
+  r.session0.feed({ n: 1, loops: 3 }); r.frames.shift()();
+  assert.equal(r.svc.latest().loops, 3);
+  await r.svc.finish();
+  let atPreparing = 'unset';
+  const off = r.store.subscribe((s) => { if (s.cont && s.cont.phase === 'preparing' && atPreparing === 'unset') atPreparing = r.svc.latest(); });
+  await r.svc.start('P2');
+  off && off();
+  assert.equal(atPreparing, null, 'the feed is cleared before the phase turns preparing (the view mounts then)');
+});

@@ -58,6 +58,7 @@ export function createContService({ store, audio, getEngine, getLadder, getLive,
     const gen = audio.stopGeneration;   // a STOP while the start is being prepared cancels it (the existing rule, as the live TF)
     // BUG-141: the live view (and its plot) is laid out while the take is prepared, before any sound; any early return
     // below goes back to idle
+    publish(null);   // QE + gate 52051864738: cleared before the live view appears, so its very first frame reads 0 loops
     setC((c) => ({ ...c, phase: 'preparing', positionId, startedAt: null, stopReason: null, stopMessage: null }));
     const r = await startPrepared(positionId, outs, gen);
     if (!r.ok) setC((c) => (c.phase === 'preparing' ? { ...c, phase: 'idle' } : c));
