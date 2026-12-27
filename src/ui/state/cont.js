@@ -2,6 +2,7 @@
 // event (live layer 'cont', ≤ 10 Hz); nothing here stops, warns, refuses or holds anything (E-108): quality is shown only.
 
 import { num } from '../format.js';
+import { REPORT_TARGET } from '../report.js';   // ux-spec §3.10 (10)
 
 /** E-101: the loop (period) length L/fs in seconds, from the plan or the feed. */
 export function loopSeconds(planOrFeed) {
@@ -156,4 +157,19 @@ export function placeholderFeed(outs, n = 256) {
   const fHz = Float32Array.from({ length: n }, (_, i) => 20 * Math.pow(1000, i / (n - 1)));
   const nan = () => new Float32Array(n).fill(NaN);
   return { status: 'waiting', placeholder: true, fHz, outputs: outs.map((o) => ({ out: o.out, magDb: nan(), latestDb: nan(), phaseDeg: nan(), coherence: null, delayMs: null, tailDb: null, polarity: null })) };
+}
+
+/**
+ * ux-spec v1.210 §10.3.6 cont-finish-failed / cont-ended-error (defect, team-lead 2026-12-27): a continuous take that ended in an error is shown, never lost
+ * silently. → the line for store.cont (phase idle, stopReason 'error'), else null. Display only.
+ */
+export function contFailedText(c) {
+  if (!c || c.phase !== 'idle' || c.stopReason !== 'error') return null;
+  // ux-spec v1.210: a code text's own "✕ Not started:" / "✕ Stopped:" head is dropped (one ✕ per line)
+  let why = typeof c.stopMessage === 'string' && c.stopMessage.trim() ? c.stopMessage.trim() : 'the engine gave no reason.';
+  why = why.replace(/^✕\s*(Not started|Stopped)\s*:\s*/, '');
+  const reason = /[.!?]$/.test(why) ? why : `${why}.`;
+  return c.stopWhere === 'finish'
+    ? `✕ The continuous take couldn't be analysed, so nothing was saved: ${reason} Start a new take to measure again. If it happens again, keep the session file and report it to ${REPORT_TARGET}.`   // cont-finish-failed
+    : `✕ The continuous take stopped, so nothing was saved: ${reason} Start a new take to measure again.`;   // cont-ended-error
 }
