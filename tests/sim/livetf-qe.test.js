@@ -10,7 +10,7 @@ import { runLevelLadder } from '../../src/engine/ladder.js';
 import { createEngineClient } from '../../src/engine/client.js';
 import { buildPlan } from '../../src/engine/plan.js';
 import { armQe } from '../lib/topology.js';
-import { attestedGovernor } from '../lib/attest.js';
+import { attestedGovernor } from './_attest-qe.js';
 import { RAMP_ROOM } from '../unit/engine/_ladder.js';
 
 const opened = [];

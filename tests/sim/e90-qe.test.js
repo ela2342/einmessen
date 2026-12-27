@@ -12,7 +12,7 @@ import { RAMP_ROOM } from '../unit/engine/_ladder.js';
 import { armQe } from '../lib/topology.js';
 import { ownerRigTopology } from '../lib/topology.js';
 import { bindTopology, attachQe, QE_OUTPUT } from '../lib/confirm.js';
-import { safe2Governor as refGainGovernor } from '../lib/attest.js';
+import { safe2Governor as refGainGovernor } from './_attest-qe.js';
 import { rspectrum } from '../lib/signal.js';
 
 const TODO = false;   // E-90 / v1.48 owner-rig rulings landed 2026-12-24 (worker-engine, step c)
@@ -106,7 +106,7 @@ test('SAFE-2 oracle: the AE\'s numbers (owner tops −15.1 dBFS; chain gain +30 
   assert.ok(Math.abs(lMax(7, 3.2, 30) - (-22.5)) < 0.05, lMax(7, 3.2, 30).toFixed(2));
 });
 // SAFE-2 at the governor (check). architecture §3.1 / §19.4: the trusted chain gain is the user's topology.outChainGainDb
-// (tests/lib/attest.js safe2Governor puts it there); the governor attests each start itself (no GO file)
+// (tests/sim/_attest-qe.js safe2Governor puts it there); the governor attests each start itself (no GO file)
 function safe2Governor({ confirmed = true, chainGainDb = 30 } = {}) {
   const g = refGainGovernor({ 0: chainGainDb, 1: chainGainDb });
   const t = ownerRigTopology();

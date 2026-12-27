@@ -1,5 +1,7 @@
 // QE helper (D-056 step (c)): a governor whose chain attestation behaves like the live harness did — every start above the
-// attestation level is freshly attested. Sim/Node only.
+// attestation level is freshly attested. Sim/Node only — it lives in tests/sim (moved from tests/lib/attest.js with §19.4):
+// it now calls attestChain, and tests/lib is imported by e2e/live, where no operator attestation may ever happen (AD PG-1,
+// tests/unit/qe-strictramp-static.test.js NEVER_ALLOWED_DIRS). Same exports and signatures as before.
 // §19.4 (D-068): the chain-check GO file is deleted, so the fresh attestation is now the operator's GO, given right before
 // each check() (single use, as the GO file's nonce was). The signatures stay (the QE's rule 4), so the callers don't change.
 // qe-allow-operator-attest: the harness helper's own operator GO (sim/governor only, never live)

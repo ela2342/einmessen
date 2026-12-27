@@ -14,7 +14,7 @@ import { createEngineClient } from '../../src/engine/client.js';
 import { createSafetyPolicy, parseSafetyUnlock } from '../../src/engine/io/safety-policy.js';
 import { SAFETY_ERROR_CODES } from '../../src/contracts/safety.js';
 import { armQe } from '../lib/topology.js';
-import { attestedGovernor } from '../lib/attest.js';
+import { attestedGovernor } from './_attest-qe.js';
 import { RAMP_ROOM } from '../unit/engine/_ladder.js';
 
 const LOCAL = fileURLToPath(new URL('../../local/', import.meta.url));
@@ -51,7 +51,7 @@ test('level: above the cap (−20) is rejected, never clamped (E-11); above −3
   for (const lv of [-19.99, -10, 0]) rejects(() => plan3({ levelDbfsRms: lv }), 'level-above-cap', `plan at ${lv}`);
   for (const lv of [-20, -36, -50]) assert.equal(plan3({ levelDbfsRms: lv }).levelDbfsRms, lv, `plan at ${lv} kept exactly (no clamp)`);
   // the cap is the reason even WITH a valid attestation (so the attestation can never lift it)
-  const ga = attestedGovernor(); armQe(ga, CTX.deviceKey);   // §19.4: attested per check (tests/lib/attest.js), no GO file to pull
+  const ga = attestedGovernor(); armQe(ga, CTX.deviceKey);   // §19.4: attested per check (tests/sim/_attest-qe.js), no GO file to pull
   rejects(() => pinkProgram({ out: 0, levelDbfsRms: -19.99, durationS: 2 }) && ga.check(pinkProgram({ out: 0, levelDbfsRms: -19.99, durationS: 2 }), CTX),
     'level-above-cap', 'pink at −19.99 with an attestation');
   // between −35 and −20: refused without an attestation, accepted with one

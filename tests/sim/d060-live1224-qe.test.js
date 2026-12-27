@@ -9,7 +9,7 @@ import { runLevelLadder } from '../../src/engine/ladder.js';
 import { createEngineClient } from '../../src/engine/client.js';
 import { buildPlan } from '../../src/engine/index.js';
 import { armQe } from '../lib/topology.js';
-import { attestedGovernor } from '../lib/attest.js';
+import { attestedGovernor } from './_attest-qe.js';
 
 // Live numbers (Main L, UMIK-1 at ≈ 3 m, amp about half):
 //   coherent in-band ≈ −81 at −35 output (coherentGainDb −46.0); ≈ −92 … −96 at −50 (below the noise);

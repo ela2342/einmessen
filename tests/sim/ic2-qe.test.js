@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { SafetyGovernor, pinkProgram, STRICT_POLICY } from '../../src/engine/index.js';
-import { safe2Governor } from '../lib/attest.js';
+import { safe2Governor } from './_attest-qe.js';
 import { bindConfirmation, confirmationValid, confirmationOutputKey, confirmationValue, driverConfirmed } from '../../src/contracts/session.js';
 
 const FS = 48000;

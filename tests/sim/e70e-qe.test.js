@@ -10,7 +10,7 @@ import { runLevelLadder } from '../../src/engine/ladder.js';
 import { createEngineClient } from '../../src/engine/client.js';
 import { buildPlan } from '../../src/engine/index.js';
 import { armQe } from '../lib/topology.js';
-import { attestedGovernor } from '../lib/attest.js';
+import { attestedGovernor } from './_attest-qe.js';
 
 const TODO_E70E = 'E-70e (D-060) + sim hooks (rumble/floor/burst noise, standby, gainStep, compressor, gainLfo, presenceZ) — worker-engine';
 const T = { todo: TODO_E70E };

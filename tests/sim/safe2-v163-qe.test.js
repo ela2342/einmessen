@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { SafetyGovernor, pinkProgram, STRICT_POLICY } from '../../src/engine/index.js';
 import { bindConfirmation, validateTopology } from '../../src/contracts/session.js';
 import { qeTopology } from '../lib/topology.js';
-import { safe2Governor } from '../lib/attest.js';
+import { safe2Governor } from './_attest-qe.js';
 
 const FS = 48000;
 const ID = Object.freeze({ deviceId: 'qe-dev-safe2', label: 'Example Interface 16ch' });
@@ -44,7 +44,7 @@ test('v1.63 plausibility: zMin < 2 or > 16 Ω, peMax < 1 W, peMax > 2000 W on mi
 });
 
 // ---- governor: a driver on out 0 (way full, so no protection HP needed) with optional power data; the trusted gain is the
-// topology's outChainGainDb (tests/lib/attest.js safe2Governor puts it there; §19.4); out 1 has no power data
+// topology's outChainGainDb (tests/sim/_attest-qe.js safe2Governor puts it there; §19.4); out 1 has no power data
 function gov({ pe, z, confirm = true, gain = 22.56, ref, edit } = {}) {
   const g = safe2Governor(ref !== undefined ? ref : { 0: gain, 1: gain });
   g.attachOutputIdentity(() => ID);
