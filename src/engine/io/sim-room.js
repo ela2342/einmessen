@@ -9,6 +9,34 @@
 import { fft, nextPow2 } from '../dsp/fft.js';
 import { mulberry32 } from '../dsp/prng.js';
 import { interpAt, kaiserSinc, kernelForRate } from '../dsp/resample.js';
+import { fillLayout } from './layout-player-core.js';
+
+/**
+ * BUG-095/147 (team-lead: the sim's Continuous start materialised the whole 120 s chunk, ≈ 100–125 ms of main thread in
+ * the sim gates): a played LAYOUT output as a buffer that is filled on demand, front to back, in blocks of ≥ LAZY_FILL_FRAMES.
+ * The array has the full length from the start (zero-filled pages, committed as they are written); needFrames(b, end)
+ * makes b[0 … end) valid. fillLayout writes each sample from its own frame index alone, so the filled values are the
+ * whole render's, bit-identically. Every reader of the sim's played buffers calls needFrames for the range it reads
+ * before reading it; a plain (materialised) buffer is a no-op.
+ */
+export const LAZY_FILL_FRAMES = 65536;
+const lazyFill = new WeakMap();                                         // buffer → { lay, done }
+export function lazyLayoutBuffer(lay) {
+  const b = new Float32Array(lay.frames);
+  if (lay.frames > 0) lazyFill.set(b, { lay, done: 0 });
+  return b;
+}
+/** b[0 … end) valid (a lazy layout buffer is filled up to there; anything else is already complete). */
+export function needFrames(b, end) {
+  const st = lazyFill.get(b);
+  if (!st || end <= st.done) return;
+  const e = Math.min(st.lay.frames, Math.max(end, st.done + LAZY_FILL_FRAMES));
+  fillLayout(st.lay, st.done, b.subarray(st.done, e));
+  st.done = e;
+  if (e >= st.lay.frames) lazyFill.delete(b);
+}
+/** Tests: how far b is valid (a plain buffer: its length). */
+export function filledFrames(b) { return lazyFill.get(b)?.done ?? b.length; }
 
 function gaussian(seed) {
   const u = mulberry32(seed);
@@ -161,6 +189,7 @@ export class SimRoom {
       const h = this.irs.get(out);
       if (!h) continue;                                                 // unconnected output: silent
       const x = new Float64Array(total);
+      needFrames(buf, buf.length);
       for (let i = 0; i < buf.length; i++) x[i] = buf[i] * gainAt(i);
       const y = fftConvolve(x, h);
       if (!acoustic) acoustic = y;
@@ -301,7 +330,7 @@ export class MicStream {
         if (!h || !total) continue;
         // p.gainConst(o, m) (sim.js steadyGain): the block's gain when provably constant — the same products, without the
         // per-sample gain evaluation (the render tick's hotspot); null → per sample, as before
-        convs.push(new LazyConv((o, m) => { const x = new Float64Array(m), g = legacy ? null : p.gainConst?.(o, m) ?? null;
+        convs.push(new LazyConv((o, m) => { needFrames(buf, o + m); const x = new Float64Array(m), g = legacy ? null : p.gainConst?.(o, m) ?? null;
           if (g !== null) { for (let i = 0; i < m; i++) { const k = o + i; x[i] = k < buf.length ? buf[k] * g : 0; } }
           else for (let i = 0; i < m; i++) { const k = o + i; x[i] = k < buf.length ? buf[k] * p.gainAt(k) : 0; }
           return x; }, total, h, legacy ? {} : { window: [from, to] }));

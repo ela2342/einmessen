@@ -1,0 +1,95 @@
+// BUG-095/147 (team-lead, the sim gates: cont-start 73–124 ms, the Continuous start's long task, was the SIM adapter
+// materialising the whole 120 s first chunk in schedule()): the sim fills a layout program's played outputs on demand
+// (sim-room.js lazyLayoutBuffer / needFrames). Pinned: (1) the lazily filled buffer equals renderLayout bit for bit, for
+// reads in any window — across fill blocks, segment (gain) boundaries and the period's wrap; (2) a sim Continuous take
+// renders exactly as with the old whole materialisation (opts.materialiseLayouts) — recorder captures at the take's start
+// and across the first chunk's end (the continuation), the output samples there, and the live stream — for two first-chunk
+// lengths; (3) the start no longer renders the chunk: right after startContinuous almost nothing is filled.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { lazyLayoutBuffer, needFrames, filledFrames, LAZY_FILL_FRAMES, ROOMS } from '../../../src/engine/io/sim-room.js';
+import { renderLayout, freezeLayout } from '../../../src/engine/io/layout-player-core.js';
+import { createSimAdapter } from '../../../src/engine/io/sim.js';
+import { simpleTopology } from '../../../src/engine/io/topology-guard.js';
+import { contPlanFromLadder, startContinuous, CONT_FIRST_CHUNK_MIN_S } from '../../../src/engine/cont/session.js';
+import { withLadder } from './_ladder.js';
+
+const fs = 48000;
+const bytes = (x) => Buffer.from(x.buffer, x.byteOffset, x.byteLength);
+
+test('lazyLayoutBuffer: filled on demand, bit-identical to renderLayout for windows across fill blocks, segments and the period wrap', () => {
+  let x = 12345; const per = new Float32Array(4099).map(() => { x = (x * 1103515245 + 12345) & 0x7fffffff; return x / 0x7fffffff - 0.5; });
+  for (const frames of [1, 4098, 4099 + 7, 3 * LAZY_FILL_FRAMES + 5]) {
+    const cuts = [0, Math.floor(frames / 5), Math.floor(frames / 2), Math.floor(frames * 0.8), frames].filter((v, i, a) => i === 0 || v > a[i - 1]);
+    const gains = [0.25, 1, -1, 0.7071];
+    const lay = freezeLayout({ period: per, phase: 1234 % per.length, frames, segments: cuts.slice(1).map((end, i) => ({ start: cuts[i], end, gain: gains[i % gains.length] })) });
+    const ref = renderLayout(lay), b = lazyLayoutBuffer(lay);
+    assert.equal(b.length, frames);
+    assert.equal(filledFrames(b), 0, 'nothing rendered at creation');
+    // reads in growing windows that start and end inside fill blocks and segments (each reader asks for what it reads)
+    for (const end of [1, 129, LAZY_FILL_FRAMES - 3, LAZY_FILL_FRAMES + 1, Math.floor(frames / 2) + 17, frames - 1, frames, frames + 1000]) {
+      const e = Math.min(end, frames);
+      needFrames(b, end);
+      assert.ok(filledFrames(b) >= e, `filled to ${filledFrames(b)} ≥ ${e}`);
+      assert.ok(bytes(b.subarray(0, e)).equals(bytes(ref.subarray(0, e))), `frames ${frames}: [0, ${e}) bit-identical`);
+    }
+    assert.ok(bytes(b).equals(bytes(ref)), `frames ${frames}: the whole buffer bit-identical`);
+    needFrames(new Float32Array(3), 99);                                 // a plain buffer: a no-op
+  }
+});
+
+async function take(materialiseLayouts, firstS) {
+  const a = createSimAdapter({ room: 'ideal', speed: 20, liveStream: 'audio', materialiseLayouts });
+  await a.open();
+  const chans = [{ out: 0, kind: 'main' }, { out: 1, kind: 'main' }, { out: 2, kind: 'sub' }];
+  a.governor.arm(a.deviceKey(), { topology: simpleTopology(chans) });
+  const ports = [];
+  try {
+    const live = new Map();
+    const lp = a.livePort(); ports.push(lp); lp.onmessage = ({ data }) => { if (data?.type === 'chunk') live.set(data.frame, data.data); }; lp.start?.();
+    const ladder = await withLadder(a, chans);
+    const plan = contPlanFromLadder(ladder, [0, 1, 2]);
+    const s = startContinuous({ adapter: a, ladder, plan, durationS: firstS });
+    const played = a._lastPlayedBuffers();
+    const filledAtStart = played ? Math.max(...[...played.values()].map(filledFrames)) : null;
+    const s0 = s.reference.startFrame, chunkEnd = s0 + Math.round(firstS * fs);   // content starts at s0; the first chunk ends near s0 + firstS
+    const wins = [[s0 + Math.round(0.2 * fs), Math.round(1.5 * fs)], [chunkEnd - fs, 2 * fs]];
+    const caps = wins.map(([c0, n]) => {
+      const { port1, port2 } = new MessageChannel(); ports.push(port1, port2);
+      const got = new Float32Array(n); let have = 0, gap = null;
+      port1.onmessage = ({ data }) => { if (data?.type === 'chunk') { got.set(data.data, data.frame - c0); have += data.data.length; } else if (data?.type === 'gap') gap = data; }; port1.start?.();
+      a.capture(c0, n, port2);
+      return { c0, n, got, done: () => have >= n || gap, gap: () => gap };
+    });
+    const until = chunkEnd + 2 * fs;
+    await new Promise((r) => { const t = () => (a.nowFrame() >= until && caps.every((c) => c.done()) ? r() : setTimeout(t, 10)); t(); });
+    const samples = [];
+    for (const f of [s0 + 100, s0 + LAZY_FILL_FRAMES + 3, chunkEnd - 1, chunkEnd, chunkEnd + 1, chunkEnd + 777]) for (const o of [0, 1, 2]) samples.push(a.outputSample(o, f));
+    s.stop();
+    for (const c of caps) assert.equal(c.gap(), null, `capture at ${c.c0}: no gap`);
+    return { s0, caps: caps.map((c) => c.got), samples, live, filledAtStart };
+  } finally { for (const p of ports) p.close?.(); await a.close(); }
+}
+
+for (const firstS of [CONT_FIRST_CHUNK_MIN_S, CONT_FIRST_CHUNK_MIN_S + 2.5]) {
+  test(`sim Continuous take, first chunk ${firstS} s: lazy layout buffers render exactly as the old whole materialisation (captures, output samples across the continuation, live stream)`, { timeout: 120000 }, async () => {
+    const neu = await take(false, firstS), old = await take(true, firstS);
+    assert.ok(neu.filledAtStart !== null && neu.filledAtStart <= LAZY_FILL_FRAMES, `lazy: ${neu.filledAtStart} frames filled right after the start (not the chunk)`);
+    assert.ok(old.filledAtStart >= firstS * fs, `materialised: the whole chunk (${old.filledAtStart} frames)`);
+    neu.caps.forEach((c, i) => assert.ok(bytes(c).equals(bytes(old.caps[i])), `capture window ${i}: bit-identical`));
+    assert.deepEqual(neu.samples, old.samples, 'output samples around the fill blocks and the chunk end: identical');
+    assert.ok(neu.samples.some((v) => v !== 0), 'the samples carry signal');
+    // the live stream starts at a wall-clock-dependent frame and adds its own noise: compared where both delivered, to a
+    // tolerance far below the signal (a frame read before it was filled would be ≈ the whole signal off)
+    const rel = (m, f, i) => m.get(f)?.[i];
+    let worst = 0, peak = 0, n = 0;
+    for (const [f, d] of neu.live) for (let i = 0; i < d.length; i++) {
+      if (f + i < neu.s0) continue;
+      const k = f + i - neu.s0 + old.s0, fo = [...old.live.keys()].find((g) => g <= k && k < g + old.live.get(g).length);
+      if (fo === undefined) continue;
+      const v = rel(old.live, fo, k - fo); worst = Math.max(worst, Math.abs(d[i] - v)); peak = Math.max(peak, Math.abs(v)); n++;
+    }
+    assert.ok(n > fs, `live frames compared: ${n}`);
+    assert.ok(peak > 0 && worst <= 1e-3 * peak, `live: max |Δ| ${worst.toExponential(2)} re peak ${peak.toExponential(2)}`);
+  });
+}
