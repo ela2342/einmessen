@@ -75,11 +75,14 @@ export const CONT_SLIP_INTEGER_TOL = 0.2;
  * is the first one (it holds the take's r = 0, E-27), so the stored arrival times keep the live delay's axis (BUG-137).
  * Without a slip → takeSlope exactly (bit-identical). → { b, bounds: [tc…], offsets: [0, A1, A2…] (cumulative, samples) }.
  */
-export function takeLagModel(est) {
+export function takeLagModel(est, { L = est.L, hop = est.hop } = {}) {
   if (!est.slips.length) return { b: takeSlope(est).b, bounds: [], offsets: [0] };
   const S = est.slips, segOf = (t) => { let k = 0; while (k < S.length && t >= S[k]) k++; return k; };
+  // a lag whose window can hold the slip is part old, part new delay (below the slip threshold it was still used): the
+  // slip lies in [tc − L/2 − 2·hop, tc + L/2], so every window centre within L/2 of that is left out of the fit
+  const near = (t) => S.some((tc) => t > tc - L - 2 * hop && t < tc + L);
   const groups = S.map(() => []).concat([[]]);
-  for (const q of est.lagLog) if (q.used && Number.isFinite(q.lag)) groups[segOf(q.tc)].push(q);
+  for (const q of est.lagLog) if (q.used && Number.isFinite(q.lag) && !near(q.tc)) groups[segOf(q.tc)].push(q);
   let sxy = 0, sxx = 0;
   const means = groups.map((g) => { if (!g.length) return null; let mt = 0, my = 0; for (const q of g) { mt += q.tc; my += q.lag; } return { mt: mt / g.length, my: my / g.length }; });
   groups.forEach((g, k) => { const m = means[k]; if (!m) return; for (const q of g) { sxy += (q.tc - m.mt) * (q.lag - m.my); sxx += (q.tc - m.mt) ** 2; } });
