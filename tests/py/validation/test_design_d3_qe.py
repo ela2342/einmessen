@@ -2,7 +2,7 @@
 D-016 cal refusal). Independent of worker-design's tests: makeup is recomputed with the rew-api oracle's fr()/smooth(), pre-ringing
 with scipy.signal.hilbert on the exported float32 taps, the trim with our own zero-padded DFT.
 """
-import copy, functools, importlib.util, os, sys, unittest, warnings
+import functools, importlib.util, os, sys, unittest, warnings
 import numpy as np
 import helpers
 import test_rew_regression as R
@@ -53,6 +53,7 @@ class Makeup(unittest.TestCase):
     """F-50: makeupDb from smooth(|X·Hw|²)/smooth(|X|²) on FL 500–2000 Hz, mains, all positions; rounded to 0.5 dB; not in the taps."""
 
     def test_makeup_recomputed_with_oracle(self):
+        helpers.require_rew("new", "manifest.json")      # BUG-145: skip, not error, without the generated REW fixtures
         D = oracle()
         z = {it["key"]: it for it in helpers.read_json(helpers.rew_path("new", "manifest.json"))["items"]}
         for v in R.VARIANTS:
@@ -170,6 +171,7 @@ class CutOnlyTrim(unittest.TestCase):
 
     def test_flat_room(self):
         """Every IR a unit impulse at t = 0: no correction needed; whatever the trim, the set ends ≤ 0 dB."""
+        helpers.require_rew("new", "manifest.json")      # BUG-145
         m = {}
         for it in helpers.read_json(helpers.rew_path("new", "manifest.json"))["items"]:
             x = np.zeros(it["n"], dtype=np.float32); x[int(round(-it["t0"] * SR))] = 1.0
@@ -184,6 +186,7 @@ class CutOnlyTrim(unittest.TestCase):
     def target_room():
         """Every IR = minimum-phase realisation of the target shape S (shelf 5 dB): M − S is constant, so C = 0 everywhere
         (the real "needs no correction" case; a unit impulse is not, because the target is tilted)."""
+        helpers.require_rew("new", "manifest.json")      # BUG-145 (both callers skip; a SkipTest is not cached by lru_cache)
         D = oracle()
         with np.errstate(divide="ignore"):         # D.shape evaluates log2(0) at DC (rew-api code); DC is masked by np.where
             S = D.shape(D.f, 5.0)

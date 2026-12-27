@@ -120,6 +120,24 @@ export function watchdogText(reason, driver, levelDbfs = null) {
 }
 
 /**
+ * BUG-064 (ux-spec v1.209 §5.6 `watchdog-after-end`): a trip while nothing plays, right after an Identify or level check
+ * ended (remembered until the next start, no timer). {middle}/{action} from the §5.6 reason table, without the driver.
+ */
+const AFTER_END = {
+  'mic-peak': ['the mic peaked near full scale.', 'Lower the amplifier gain or move the mic, then repeat the level ladder.'],
+  'mic-rms-abs': ['it got too loud at the mic (above the safety limit).', 'Check the amplifier gain, then repeat the level ladder.'],
+  'mic-rms-expected': ['the mic heard much more than expected.', 'Something in the chain changed (amplifier gain, routing); check it, then repeat the level ladder.'],
+  'mic-lost': ['the mic input disappeared.', 'Reconnect the mic and reopen audio.'],
+  'mic-silent': ['the mic went silent.', 'Check the mic and its cable, then repeat.'],
+};
+export function watchdogAfterEndText(reason, { kind, driver, levelDbfs = null }) {
+  const [middle, action] = AFTER_END[reason] || ['the mic level was out of range.', 'Check the chain, then repeat the level ladder.'];
+  const program = kind === 'levelCheck' ? 'the level check' : 'Identify';
+  const lv = Number.isFinite(levelDbfs) ? ` (${r1(levelDbfs)} dBFS)` : '';
+  return `! The acoustic watchdog tripped just after ${program}${driver ? ` on ${driver}` : ''} ended${lv}: ${middle} The output was already silent, so nothing more played. ${action}`;
+}
+
+/**
  * createLadderService({ store, audio, getEngine, planFor }) → { run(), stop(), durationS(eng) }.
  * State in store.ladder: { phase: 'idle'|'running'|'done'|'failed', rows: { [out]: { steps: [], status } }, current, error, startedAt, totalS }.
  */
@@ -529,15 +547,20 @@ export const LADDER_VERDICT_SHORT = {
   'ladder-loud': 'louder than expected', 'watchdog-tripped': 'stopped by watchdog',
 };
 
-/** "✓ confirmed · 18 dB above room noise" / "✓ confirmed · low confidence" / "✕ {stop}" from r.channels[out] ({ verdict, marginDb, confirmed }); else null. */
-export function ladderVerdictText(v) {
+/** "✓ confirmed · 18 dB above room noise" / "✓ confirmed · low confidence" / "— not confirmed" / "✕ {stop}" from r.channels[out] ({ verdict, marginDb, confirmed }); else null. */
+export function ladderVerdictText(v, { stopCode = null } = {}) {
   if (!v || !v.verdict) return null;
   // ux-spec v1.145: a negative margin is normal (detected by correlation below the room noise)
   const mTxt = !Number.isFinite(v.marginDb) ? '' : Math.round(v.marginDb) >= 0 ? ` · ${r0(v.marginDb)} dB above room noise` : ` · detected ${r0(-v.marginDb)} dB below room noise`;
   if (v.confirmed && (v.lowConfidence === 'rise' || v.lowConfidence === 'detect')) return { ok: true, text: LOW_CONFIDENCE_CHIP };   // ux-spec v1.192
   if (v.verdict === 'ok' && v.confirmed) return { ok: true, text: `✓ confirmed${Number.isFinite(v.confirmedDbfs) ? ` at ${r0(v.confirmedDbfs)} dBFS` : ''}${mTxt}` };
+  // BUG-128 (ux-spec v1.214): its own steps passed but it isn't confirmed. The ladder's own stop on this driver (stopCode:
+  // lad.error.code when lad.error.channel is this out) stays a ✕ with that stop; a stop that names no driver → not confirmed
+  if (v.verdict === 'ok' && !v.confirmed) return stopCode ? { ok: false, text: `✕ ${ladderStopShort(stopCode)}` } : { ok: false, notConfirmed: true, text: NOT_CONFIRMED_CHIP };
   return { ok: false, text: `✕ ${ladderStopShort(v.verdict)}` };
 }
+export const NOT_CONFIRMED_CHIP = '— not confirmed';
+export const notConfirmedTip = (driver) => `${driver} passed its own steps, but the level ladder stopped later, so ${driver} isn't confirmed. The reason is in the ladder's stop line.`;
 
 
 /**
