@@ -71,6 +71,10 @@ test('prepareContinuous: a hung, missing or broken worker falls back to building
     nan: fakeClient((r) => { r.seq.x[77] = NaN; return r; }),
     failedShape: fakeClient((r) => { r.shapes = r.shapes.map((s) => ({ ...s, issues: ['crest 15 dB'] })); return r; }),
     otherSeed: fakeClient((r) => { r.seq.seed += 1; return r; }),
+    otherRotation: fakeClient((r) => { r.seq.rotation = (r.seq.rotation + 1) % r.seq.x.length; return r; }),
+    rotatedData: fakeClient((r) => { const x = r.seq.x, y = new Float64Array(x.length); for (let i = 0; i < x.length; i++) y[i] = x[(i + 1) % x.length]; r.seq.x = y; return r; }),
+    scaledCopy: fakeClient((r) => { r.seq.shaped = r.seq.shaped.map(([h, y]) => [h, y.map((v) => v * 1.001)]); return r; }),
+    wrongHp: fakeClient((r) => { r.seq.shaped = r.seq.shaped.map(([h]) => [h, r.seq.x.slice()]); return r; }),
   };
   for (const [name, client] of Object.entries(cases)) {
     _clearContSequences(); _clearShapePassed();
@@ -80,7 +84,7 @@ test('prepareContinuous: a hung, missing or broken worker falls back to building
     assert.deepEqual(plan, plan0, `${name}: the same plan`);
     sameSeq(contSequence(paramsOf(chans)), refCopy);
     if (name === 'failedShape') assert.equal(_shapePassedCount(), 0, 'a failed verdict is never primed');
-    if (name === 'otherSeed') assert.equal(_shapePassedCount(), 0, 'a verdict for another sequence is never primed');
+    if (name !== 'failedShape' && name !== 'hung' && name !== 'none' && name !== 'rejects') assert.equal(_shapePassedCount(), 0, `${name}: a sequence that fails the spot check is not primed, nor its verdicts`);
   }
   // one key → one sequence: a second prime under a cached key is refused
   assert.equal(primeContSequence(paramsOf(chans), { ...refCopy, shaped: [...refCopy.shaped] }), false);

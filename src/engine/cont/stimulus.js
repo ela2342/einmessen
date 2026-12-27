@@ -59,12 +59,51 @@ export const contShapeKey = ({ seed, rotation, L, fs, hpHz }) => `cont|${seed}|$
  * scans on the PLAYED content. One key → one sequence, forever (a passed shape verdict is cached per seed/rotation).
  * value: { seed, rotation, scale, x: Float64Array(L), shaped: [[hpHz, Float64Array(L)], …] } → true when primed.
  */
+// The spot check of a primed sequence (≈ 1 ms, no FFT): a few DFT bins of each array against the sequence its seed and
+// rotation define — X_rot[k] / (S_seed[k] · HP(k) · e^{+j2πk·rotation/L}) is one real positive constant for every bin and
+// copy (the scale g·norm, the same for the base and every copy). A wrong seed, rotation, HP shaping or scale fails it.
+const SPOT_HZ = [500, 1000, 3000, 7000, 13000, 20000], SPOT_TOL = 1e-6;
+function dftBin(v, k) {                                                 // Σ v[i] e^{−j2πki/L}, by a renormalised recurrence
+  const L = v.length, a = -2 * Math.PI * k / L, cr = Math.cos(a), ci = Math.sin(a);
+  let wr = 1, wi = 0, sr = 0, si = 0;
+  for (let i = 0; i < L; i++) {
+    sr += v[i] * wr; si += v[i] * wi;
+    const t = wr * cr - wi * ci; wi = wr * ci + wi * cr; wr = t;
+    if ((i & 1023) === 1023) { const m = Math.hypot(wr, wi); wr /= m; wi /= m; }
+  }
+  return [sr, si];
+}
+function spotMatches({ L, fs, seed0 = CONT_SEED, bandHz = CONT_BAND_HZ }, seed, rotation, x, shaped) {
+  if (!(Number.isInteger(seed) && seed >= seed0 && seed < seed0 + 1000 && Number.isInteger(rotation) && rotation >= 0 && rotation < L)) return false;
+  const { kLo, kHi } = stimulusBins(L, fs, bandHz), df = fs / L, rnd = mulberry32(seed), ph = new Float64Array(kHi + 1);
+  for (let k = kLo; k <= kHi; k++) ph[k] = 2 * Math.PI * rnd();
+  const bins = SPOT_HZ.map((f) => Math.round(f / df)).filter((k) => k >= kLo && k <= kHi);
+  let c0 = null;
+  const ok = (v, hp) => {
+    let n = 0;
+    for (const k of bins) {
+      const h = hp == null ? 1 : lr4HpMag(k * df, hp);
+      if (h < 0.5) continue;
+      const [yr, yi] = dftBin(v, k), m = h / Math.sqrt(k * df), th = ph[k] + 2 * Math.PI * ((k * rotation) % L) / L;
+      const er = m * Math.cos(th), ei = m * Math.sin(th), d = er * er + ei * ei;
+      const qr = (yr * er + yi * ei) / d, qi = (yi * er - yr * ei) / d;   // y / expected
+      if (!(qr > 0)) return false;
+      c0 ??= qr;
+      if (Math.abs(qr - c0) > SPOT_TOL * c0 || Math.abs(qi) > SPOT_TOL * c0) return false;
+      n++;
+    }
+    return n >= 2;
+  };
+  return ok(x, null) && [...shaped].every(([h, y]) => ok(y, h));
+}
+
 export function primeContSequence(params, value) {
   const key = contSeqKey(params), L = params.L, hpList = hpListOf(params.hps);
   if (seqCache.has(key) || !value || !Number.isInteger(value.seed) || !Number.isInteger(value.rotation) || !(value.scale > 0 && value.scale <= 1)) return false;
   const full = (a) => a instanceof Float64Array && a.length === L && a.every(Number.isFinite);
   const shaped = new Map(Array.isArray(value.shaped) ? value.shaped : []);
   if (!full(value.x) || shaped.size !== hpList.length || !hpList.every((h) => full(shaped.get(h)))) return false;
+  if (!spotMatches(params, value.seed, value.rotation, value.x, shaped)) return false;
   seqCache.set(key, Object.freeze({ seed: value.seed, rotation: value.rotation, scale: value.scale, x: value.x, shaped }));
   if (seqCache.size > 16) seqCache.delete(seqCache.keys().next().value);
   return true;
