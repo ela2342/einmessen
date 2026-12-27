@@ -63,14 +63,15 @@ export function createContService({ store, audio, getEngine, getLadder, getLive,
     let plan;
     try { plan = await planFor(eng, outs); } catch (e) { return { ok: false, reason: safetyCodeText(e.code, e) || e.message, code: e.code }; }
     if (!plan) return { ok: false, reason: ENGINE_MISSING };
+    const setup = get().session.setup;   // the last await (the client) comes before the re-checks below
+    const record = { client: await getClient(), roles: Object.fromEntries(setup.channels.filter((c) => outs.includes(c.out)).map((c) => [c.out, c.role])),
+      timingRefOut: setup.timingRefOut ?? setup.channels.find((c) => c.kind === 'main')?.out ?? outs[0],
+      driverIds: Object.fromEntries(setup.channels.filter((c) => outs.includes(c.out) && c.driverId).map((c) => [c.out, c.driverId])) };
+    // from here to startContinuous nothing awaits (AD): the re-checks hold when the take starts
     if (gen !== undefined && gen !== audio.stopGeneration) return { ok: false, reason: 'Stopped before it started.' };
     const again = blockReason(outs);   // the same start rules, re-checked after the asynchronous preparation
     if (again) return { ok: false, reason: again };
     if (sess) return { ok: false, reason: 'A continuous take is already running.' };
-    const setup = get().session.setup;
-    const record = { client: await getClient(), roles: Object.fromEntries(setup.channels.filter((c) => outs.includes(c.out)).map((c) => [c.out, c.role])),
-      timingRefOut: setup.timingRefOut ?? setup.channels.find((c) => c.kind === 'main')?.out ?? outs[0],
-      driverIds: Object.fromEntries(setup.channels.filter((c) => outs.includes(c.out) && c.driverId).map((c) => [c.out, c.driverId])) };
     try { sess = eng.startContinuous({ adapter: audio.adapter.raw, ladder: getLadder().handle, plan, durationS: CONT_FIRST_CHUNK_S, record }); }
     catch (e) { sess = null; return { ok: false, reason: safetyCodeText(e.code, e) || e.message, code: e.code }; }
     const my = sess, names = new Map(get().session.setup.channels.map((c) => [c.out, c.name]));
