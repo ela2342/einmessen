@@ -138,7 +138,8 @@ jobs:
             fi
             echo "=== $f"; python3 -I -B $run 2>&1 | tee -a "../gate-$MODE.log" || rc=1
           done
-          if [ "$MODE" = sim ]; then
+          # profile dispatches (cpu_throttle set, ×1 included: that is what turns on profile_wrap) are timing pairs: no noisy pass
+          if [ "$MODE" = sim ] && [ -z "$E2E_CPU_THROTTLE" ]; then
             # the QE's noisy-room pass (clean_gate.sh NOISY_PASS, would have caught BUG-144), SIM MODE ONLY: E2E_ABOVE_ATTEST
             # is for the simulated rig, never for loopback or live. The owner-like room with a neutral PROTECTED fixture
             # (generic protection HPs the pass confirms in the simulator via the page's own buttons; no rig values, no
