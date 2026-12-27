@@ -59,7 +59,7 @@ export const contShapeKey = ({ seed, rotation, L, fs, hpHz }) => `cont|${seed}|$
  * scans on the PLAYED content. One key → one sequence, forever (a passed shape verdict is cached per seed/rotation).
  * value: { seed, rotation, scale, x: Float64Array(L), shaped: [[hpHz, Float64Array(L)], …] } → true when primed.
  */
-// The spot check of a primed sequence (≈ 1 ms, no FFT): a few DFT bins of each array against the sequence its seed and
+// The spot check of a primed sequence (no FFT: ≤ 6 bins × (1 + the HP copies) × L multiply-adds — measured in Node at L = 131072: primeContSequence 2.4 ms warm / 4.1 ms first with no copy, 5.5 / 5.9 ms with two; ×4 throttled ≈ 4× that, in prepareContinuous's async step, never in the click): a few DFT bins of each array against the sequence its seed and
 // rotation define — X_rot[k] / (S_seed[k] · HP(k) · e^{+j2πk·rotation/L}) is one real positive constant for every bin and
 // copy (the scale g·norm, the same for the base and every copy). A wrong seed, rotation, HP shaping or scale fails it.
 const SPOT_HZ = [500, 1000, 3000, 7000, 13000, 20000], SPOT_TOL = 1e-6;
