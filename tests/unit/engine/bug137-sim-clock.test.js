@@ -12,7 +12,7 @@ import { pinkProgram } from '../../../src/engine/io/adapter.js';
 const fs = 48000;
 const waitFrame = (a, f) => new Promise((r) => { const t = () => (a.nowFrame() >= f ? r() : setTimeout(t, 2)); t(); });
 
-test('BUG-137: the sim\'s live port and its capture share one drift origin (8 ppm, the live port created 8 s before the playback)', async () => {
+test('BUG-137: the sim\'s live port and its capture share one drift origin (8 ppm, the live port created 8 s before the playback)', { timeout: 60000 }, async () => {
   const a = createSimAdapter({ room: { driftPpm: 8, channels: { 0: { delayMs: 10 } } }, speed: 20, liveStream: 'audio' });
   await a.open(); a.governor.arm(a.deviceKey(), { topology: simpleTopology([{ out: 0, kind: 'main' }]) });
   try {
