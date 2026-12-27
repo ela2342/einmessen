@@ -2444,3 +2444,18 @@ Critical and high defects block DoD.
 **Fix direction:** the sequence attestation covers the 'cont' program kind the way it covers 'plan' (the same rule, no new refusal); the owner's rule is one attestation for the sequence.
 
 **Tests:** the QE adds a sim room whose ladder confirms above -35 dBFS; a Continuous take after one sequence attestation in that room starts and is stored; Blocks in the same room still passes.
+
+## BUG-145: CI has no Python test job: `tests/py` (the filter design and `serve.py`'s telemetry tests) never runs in CI (2026-12-27)
+
+**Severity:** medium (the filter design's tests and the server's telemetry tests are covered only by workers' local runs; a red there is invisible to the lane reports and the CM)
+**Status:** open (worker-live adds a py job)
+**Found in:** `.github/workflows/ci.yml`: there is no job for the Python tier (`tests/py`); found in the AD's review of the BUG-132 fix
+**Affects:** US-003 (the filter design in Pyodide); BUG-132 (`serve.py`'s telemetry cap); US-030 (the CI follow-up already named there: "the CI also runs the Python design tier"); BUG-109
+**Found by:** the AD (via team-lead)
+**Owner:** worker-live
+
+**Description:** the Python tests, covering the filter design and `serve.py`'s telemetry tests, never run in CI. Only workers' local runs cover them. The py tier needs numpy and scipy and some git-ignored generated fixtures (the older note in US-030: "today it does not, because of git-ignored generated fixtures"), so the job has to skip or build those fixtures deliberately.
+
+**Fix:** add a py job to `ci.yml` (numpy and scipy installed; the tests that need git-ignored fixtures skip cleanly, as they do locally), sharded like the other tiers if it takes long.
+
+**Tests:** a CI run shows the py job green on a lane hash, with the count of tests run and skipped named in its log.
