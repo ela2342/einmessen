@@ -1,5 +1,5 @@
 {
-  "_source": "QE 2026-12-27: a neutral DESCRIBED topology (generic names, made-up protection values, no rig values) so CI can run a pass whose ladder confirms above the -35 dBFS attestation level; the black-box rew-reference-topology.json stays capped at -35",
+  "_source": "QE 2026-12-27: a neutral topology WITH PROTECTION DATA (generic names, made-up protection HPs, no rig values; no described marker: the harness confirms each driver through the page) so CI can run a pass whose ladder confirms above the -35 dBFS attestation level; the black-box rew-reference-topology.json stays capped at -35",
   "topology": {
     "inputs": [
       { "id": "in-l", "name": "Input L", "refDriver": "drv-left" },
