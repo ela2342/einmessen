@@ -674,7 +674,7 @@ exclude option covers unrelated outputs such as a monitor. **Makeup common** (F-
 correction and level bands from F-81c; AP/roll-off **off** (F-86, even if f6_lo < 60 Hz); stimulus HP only where a
 protection is confirmed. Stored legacy designs keep running (snapshot
 params). The owner's rig
-lives only in her session topology and, for A8, in the committed regression fixture `tests/fixtures/rew-reference-topology.json` (§19); the contract golden uses a neutral example (`src/contracts/golden/topology-example.json`).
+lives only in her session topology and, for A8, in the git-ignored `tests/fixtures/private/` (`rew-reference-topology.json`, `rew_reference_params.json`; local only, A8 skips without them, §19); the contract golden uses a neutral example (`src/contracts/golden/topology-example.json`).
 Presets (design-spec v1.1, AE; D-003): **`dj` = rew-api EA** (field values below); **`dj-lowlatency` = EA0**
 (`phaseCorrection.enabled=false`, `subHighpass.phase='minimum'`, `fir.preS=0.05`); **`live`** = new: everything minimum phase
 (`crossover.phase='minimum'`, `subHighpass.phase='minimum'`), phase correction off, `fir.preS=0.002`, `fir.fadeInS=0.001`, `alignment.delayRangeMs=[-8, 8]`, latency per filter
@@ -2085,15 +2085,20 @@ The owner's data stays only where it is test-profile data: the A8 reproduction (
 
 ### 19.2 Dependents to update (same package, by their owners)
 - worker-engine: `tests/unit/engine/{topology,preview,playing-event,cal}.test.js` → `topology-example.json`, `synthetic-mic`.
-- worker-design (in flight, lane/design): the A8 seat topology moves to the **committed** regression fixture
-  `tests/fixtures/rew-reference-topology.json` (neutral name, plus worker-design's guard); `test_design_topology.py`'s A8
-  gate reads it (A8 still needs the uncommitted REW data and skips without it); its non-A8 tests use the example topology.
+- worker-design / QE: A8's inputs carry rig values, so they live only in the **git-ignored**
+  `tests/fixtures/private/` (`rew-reference-topology.json`, `rew_reference_params.json`); `test_design_topology.py` and
+  `test_rew_regression` read them there and skip ("private A8 fixture missing") where they're absent, so A8 is local
+  only (CI skips it, as it already lacked the REW data). The synthetic design tests run everywhere on the neutral public
+  `tests/py/unit/neutral_params.json`; the non-A8 tests use the example topology. The committed
+  `tests/fixtures/rew-reference-topology.json` of the same name carries only neutral example values (used by preview and
+  rehearsal tests), never A8's.
   `make_cal_golden.py` → `synthetic-mic`.
 - QE: `tests/sim/preview-qe.test.js`, `tests/browser/preview_equiv.html` → `topology-example.json`.
 
 ### 19.3 What stays bit-exact
-- **A8 (EA / EA0 vs rew-api):** unchanged numbers — it runs on the owner's seat data and `rew-reference-topology.json`,
-  exactly the values the old golden had (moved, not changed).
+- **A8 (EA / EA0 vs rew-api):** unchanged numbers — it runs locally on the owner's seat data and the private
+  `tests/fixtures/private/rew-reference-topology.json` / `rew_reference_params.json`, exactly the values the old golden
+  had (moved, not changed); it skips where the private files are absent (CI).
 - **A19 / A21 cross-language checks:** JS and Python validate/compute the **same regenerated** goldens → still equal; the
   values change once.
 - Everything else asserting golden *values* (not shapes) gets the new values in the same commit; a grep of `src/contracts/golden/` against the QE's private deny-list (`tests/fixtures/private/`) must come back empty

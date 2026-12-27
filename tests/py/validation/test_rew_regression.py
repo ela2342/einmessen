@@ -20,7 +20,9 @@ def ed():
     return einmessen_design
 
 
-REFERENCE_PARAMS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "unit", "rew_reference_params.json")
+# her rig's reference parameter set: private and git-ignored (team lead 2026-12-27); absent → SKIP, like the REW fixtures
+REFERENCE_PARAMS = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "fixtures", "private",
+                                "rew_reference_params.json")
 
 
 def _merge(base, over):
@@ -32,9 +34,12 @@ def _merge(base, over):
 
 
 def reference_preset(name):
-    """A preset with the rew-api reference parameter set overlaid (tests/py/unit/rew_reference_params.json, test data only): since BUG-081 /
-    D-065 the product presets carry no rig values (CLAUDE.md)."""
+    """A preset with the rew-api reference parameter set overlaid (tests/fixtures/private/rew_reference_params.json, private test
+    data only): since BUG-081 / D-065 the product presets carry no rig values (CLAUDE.md). SKIP when it's absent."""
     import copy
+    if not os.path.exists(REFERENCE_PARAMS):
+        raise unittest.SkipTest("private A8 fixture missing (git-ignored, local only; CI skips it): "
+                                "tests/fixtures/private/rew_reference_params.json")
     with open(REFERENCE_PARAMS, encoding="utf-8") as fh:
         prof = json.load(fh)
     return copy.deepcopy(_merge(ed().preset(name), prof))

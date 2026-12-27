@@ -23,9 +23,9 @@ function lp(n, fc, fs) { const h = new Float64Array(n), m = (n - 1) / 2, w = kai
 function scaled(h, peakDb = -0.3) { const S = rspectrum(h, 1 << 18); let mx = 0; for (let k = 0; k < S.re.length; k++) mx = Math.max(mx, S.re[k] ** 2 + S.im[k] ** 2); const g = Math.pow(10, (peakDb - db10(mx)) / 20); return Float32Array.from(h, (v) => v * g); }
 // very different tap lengths per output: 1 (a pure gain), 257 (short LP), 65537 (long sub LP)
 function design(fs) {
-  const T = { 0: scaled(Float64Array.of(1)), 1: scaled(lp(257, 0.4 * fs, fs)), 2: scaled(lp(65537, 200, fs)) };
+  const T = { 0: scaled(Float64Array.of(1)), 1: scaled(lp(257, 0.4 * fs, fs)), 2: scaled(lp(65537, 120, fs)) };   // the neutral fixture's crossover (BUG-079)
   const f = (out, role, driver) => ({ out, role, driver, taps: T[out], sampleRate: fs, preDelaySamples: (T[out].length - 1) / 2, lengthSamples: T[out].length });
-  return { filters: [f(0, 'L', 'drv-tops-l'), f(1, 'R', 'drv-tops-r'), f(2, 'Sub', 'drv-sub')], checks: { cutOnlyPass: true } };
+  return { filters: [f(0, 'L', 'drv-left'), f(1, 'R', 'drv-right'), f(2, 'Sub', 'drv-sub')], checks: { cutOnlyPass: true } };
 }
 const res = { ok: true, rows: [], offlineAvailable: typeof OfflineAudioContext === 'function' };
 try {

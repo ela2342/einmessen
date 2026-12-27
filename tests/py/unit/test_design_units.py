@@ -155,21 +155,23 @@ class Cal(unittest.TestCase):
 
 class Blocks(unittest.TestCase):
     def setUp(self):
-        self.grid = make_grid(c.reference_preset("dj"), 48000)
+        self.grid = make_grid(c.neutral_preset("dj"), 48000)              # synthetic: neutral parameters (BUG-079)
 
     def test_cut_only_never_boosts(self):
         rng = np.random.default_rng(1)
         fl = self.grid.fl
         T = np.zeros_like(fl); M = rng.normal(0, 6, len(fl))
-        C = correction.cut_only(T, M, fl, (150, 12000), 9)
+        lo = c.neutral_preset("dj")["correction"]["bandsHz"]["main"][0]   # 90 Hz
+        C = correction.cut_only(T, M, fl, (lo, 12000), 9)
         self.assertLessEqual(C.max(), 0.0)
-        below = fl < 150 * 2 ** (-5 / 96)                             # beyond the boxcar's reach of the band edge
+        below = fl < lo * 2 ** (-5 / 96)                              # beyond the boxcar's reach of the band edge
         np.testing.assert_array_equal(C[below], C[0])                 # held below the band
 
     def test_lr_sums_to_one(self):
-        hp, lp = crossover.lr_zero_phase(self.grid.f, 200.0, 4)
+        fc = float(c.neutral_preset("dj")["crossover"]["fcHz"])           # 120 Hz; LR4 is −6.02 dB at any fc
+        hp, lp = crossover.lr_zero_phase(self.grid.f, fc, 4)
         np.testing.assert_allclose(hp + lp, 1.0, atol=1e-12)
-        i = np.argmin(abs(self.grid.f - 200))
+        i = np.argmin(abs(self.grid.f - fc))
         self.assertAlmostEqual(20 * np.log10(hp[i]), -6.02, delta=0.05)
 
     def test_minphase_is_minimum_phase_with_same_magnitude(self):
@@ -181,7 +183,7 @@ class Blocks(unittest.TestCase):
         self.assertLess(np.sum(h[n // 2:] ** 2) / np.sum(h ** 2), 1e-8)   # causal
 
     def test_shape(self):
-        t = c.reference_preset("dj")["target"]
+        t = c.neutral_preset("dj")["target"]                           # the preset's target (not overlaid)
         s = target.shape(np.array([20.0, 40.0, 69.282, 120.0, 200.0, 400.0]), t)
         np.testing.assert_allclose(s, [5, 5, 2.5, 0, 0, -1], atol=1e-3)
 
