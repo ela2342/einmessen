@@ -28,16 +28,16 @@ test('chainHooks: beforeProgram opens the pause naming driver, outputs and level
   assert.equal(await q, false); assert.equal(paused, 'R');
 });
 
-test('chainHooks: a chain-check GO file that arrives first closes the operator panel; waiting state for display', async () => {
+test('chainHooks (D-068): the silent wait before a program above −35 only feeds the backstop; nothing but the operator closes the pause', async () => {
   const audio = fakeAudio();
   const lad = createLadderService({ store: createStore(initialState()), audio, getEngine: async () => null, planFor: () => null });
   const waits = [];
   const h = lad.chainHooks((o) => `out${o}`, (w) => waits.push(w));
   h.onWaiting({ state: 'waiting-chain', outs: [0], levelDbfs: -30, index: 1, joint: false });
-  const p = h.beforeProgram({ outs: [0], levelDbfs: -30, index: 1, joint: false });
-  h.onWaiting({ state: 'resumed', by: 'file', outs: [0], levelDbfs: -30 });
-  assert.equal(audio.calls.cancel, 1); assert.equal(await p, false);
-  assert.deepEqual(waits, [{ outs: [0], levelDbfs: -30, driver: 'out0' }, null]);
+  h.beforeProgram({ outs: [0], levelDbfs: -30, index: 1, joint: false });
+  h.onWaiting({ state: 'resumed', by: 'operator', outs: [0], levelDbfs: -30 });
+  assert.equal(audio.calls.cancel || 0, 0, 'no file closes the operator panel any more');
+  assert.deepEqual(waits, [{ outs: [0], levelDbfs: -30 }, null]);
 });
 
 test('ladderHandleFor (E-90 option (a)): a changed trim keeps the handle; HP, kind, session or invalidation drop it', async () => {
@@ -118,4 +118,12 @@ test('ux-spec v1.126: a new ladder that drops speakers of the current valid one 
   assert.equal(ladderReplacesText(cur, [0, 1, 2], nameOf), null, 'nothing dropped');
   assert.equal(ladderReplacesText({ ...cur, invalidatedBy: 'watchdog' }, [2], nameOf), null, 'no valid earlier ladder');
   assert.equal(ladderReplacesText(null, [0], nameOf), null);
+});
+
+test('ux-spec v1.215 §5.6: an engine timeout on the operator pause (chain-wait-timeout) reads like an unused ask, ladder and verify run', async () => {
+  const { readFileSync } = await import('node:fs');
+  const l = readFileSync(new URL('../../../src/ui/services/ladder.js', import.meta.url), 'utf8');
+  assert.match(l, /if \(\(res\.code === 'aborted' && pausedBefore\) \|\| res\.code === 'chain-wait-timeout'\) \{[\s\S]{0,300}const text = `Ladder ended before \$\{drv\}: no chain check\. Start the ladder again to continue\.`;/);
+  const v = readFileSync(new URL('../../../src/ui/services/verify.js', import.meta.url), 'utf8');
+  assert.match(v, /\(\(lad\.code === 'aborted' && pausedBefore\) \|\| lad\.code === 'chain-wait-timeout'\)\)[\s\S]{0,200}`Run ended before \$\{pausedBefore \|\| names\}: no chain check\. Nothing was saved\.`/);
 });

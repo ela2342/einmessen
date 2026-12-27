@@ -197,38 +197,23 @@ test('OA (static): src/ui calls attestChain in exactly one place — the operato
   }
 });
 
-test('OA-4 (static): chain-go.json is written only by tests/live/chain_snapshot.py; no other code writes it', () => {
-  const WRITER = join('tests', 'live', 'chain_snapshot.py');
+test('OA-4 (static): no code writes chain-go.json (the GO file and its one writer are deleted, §19.4 / D-068)', () => {
   const files = ['tests', 'tools', 'src'].filter((d) => existsSync(join(ROOT, d))).flatMap((d) => walk(join(ROOT, d))).map((p) => relative(ROOT, p));
   const write = /(writeFile|writeFileSync|createWriteStream|appendFile|json\.dump|os\.replace|\.write\(|open\([^)]*['"][wa]['"]|>\s*\S*chain-go)/;
   const hits = [];
   for (const f of files) {
-    if (f === WRITER || f === relative(ROOT, SELF)) continue;
+    if (f === relative(ROOT, SELF)) continue;
     readFileSync(join(ROOT, f), 'utf8').split('\n').forEach((l, i) => { if (/chain-go\.json/.test(l) && write.test(l)) hits.push(`${f}:${i + 1} ${l.trim().slice(0, 90)}`); });
   }
-  assert.deepEqual(hits, [], `chain-go.json written outside the harness:\n  ${hits.join('\n  ')}`);
-  assert.match(readFileSync(join(ROOT, WRITER), 'utf8'), /def write_go\(/, 'the one writer exists');
+  assert.deepEqual(hits, [], `chain-go.json written by:\n  ${hits.join('\n  ')}`);
+  assert.ok(!existsSync(join(ROOT, 'tests', 'live', 'chain_snapshot.py')), 'the GO writer is gone');
 });
 
-// AD §36 AT-S1…S3 (challenges.md §60 WS-5: where are they?). AT-S1 = the OA-1/OA-2 test above (src/ui: one attestChain, in the
-// control's onClick, pragma) + the 'operator-attest-control' rule (agent code: only a chained read, PG-3). AT-S2 = the
+// AD §36 AT-S1…S3 (challenges.md §60 WS-5). AT-S1 = the OA-1/OA-2 test above (src/ui: one attestChain, in the control's
+// onClick, pragma) + the 'operator-attest-control' rule (agent code: only a chained read, PG-3). AT-S2 = the
 // 'operator-attest-call' rule, whose pragma is never honoured in tests/e2e|live|browser|lib (NEVER_ALLOWED_DIRS). AT-S3 = OA-4
-// (one writer) + the two checks below. (AT-S3's "no attestChain( at all in agent code" is relaxed for engine unit/sim tests
-// with the reviewed qe-allow-operator-attest pragma, AD §49 OA-3.)
-test('AT-S3 (static): the one writer writes chain-go.json only in write_go (after a parsed full GO, from _check) and write_nogo', () => {
-  const src = readFileSync(join(ROOT, 'tests', 'live', 'chain_snapshot.py'), 'utf8');
-  const code = src.split('\n').filter((l) => !/^\s*#/.test(l)).join('\n');
-  assert.equal([...code.matchAll(/os\.replace\(tmp, GO_FILE\)/g)].length, 2, 'exactly two atomic writes of GO_FILE');
-  const fnOf = (idx) => { const before = code.slice(0, idx); const m = [...before.matchAll(/^def (\w+)\(/gm)].pop(); return m && m[1]; };
-  for (const m of code.matchAll(/os\.replace\(tmp, GO_FILE\)/g)) assert.ok(['write_go', 'write_nogo'].includes(fnOf(m.index)), `GO_FILE written in ${fnOf(m.index)}`);
-  const goCalls = [...code.matchAll(/(?<!def )\bwrite_go\(/g)];
-  assert.equal(goCalls.length, 1, 'write_go has one call site');
-  assert.equal(fnOf(goCalls[0].index), '_check', 'write_go is called from _check');
-  const before = code.slice(code.indexOf('def _check('), goCalls[0].index);
-  for (const gate of ['diff(', 'routing_issue(', 'approved_reference_sha()', 'approved != have']) assert.ok(before.includes(gate), `write_go comes after ${gate}`);
-  for (const m of code.matchAll(/(?<!def )\bwrite_nogo\(/g)) assert.ok(['run_check', 'watch'].includes(fnOf(m.index)), `write_nogo called from ${fnOf(m.index)}`);
-});
-
+// (no writer of the deleted GO file, §19.4) + the check below. (AT-S3's "no attestChain( at all in agent code" is relaxed
+// for engine unit/sim tests with the reviewed qe-allow-operator-attest pragma, AD §49 OA-3.)
 const HEX_SHA = /\bsnapshotSha['"]?\s*[:=]\s*['"][0-9a-f]{40}(?:[0-9a-f]{24})?['"]/;
 test('AT-S3 (static): no hex sha literal (40/64 chars) as snapshotSha in tests/** outside fixtures', () => {
   const FIXTURE_DIRS = [join('tests', 'fixtures'), join('tests', 'live', 'reference')];

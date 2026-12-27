@@ -1,5 +1,5 @@
 // QE D-059 / AD §67 TL-4 remainder (static): telemetry is write-only for the page and read-only for agents.
-//   - the chain tool (tests/live/chain_snapshot.py, chain_gain.py) and the engine (src/engine/**) never read telemetry-*.jsonl;
+//   - the engine (src/engine/**) never reads telemetry-*.jsonl (the chain tool is deleted with the GO file, §19.4 / D-068);
 //   - tests/live/telemetry_summary.py has no write path (no open for writing, no os.remove/replace/rename/write, no shutil);
 //   - tests/serve.py writes only telemetry files under TELEMETRY_DIR and never names chain-go.json.
 import test from 'node:test';
@@ -13,8 +13,8 @@ const walk = (d) => readdirSync(d).flatMap((n) => { const p = join(d, n); return
 const read = (p) => readFileSync(join(ROOT, p), 'utf8');
 const code = (s) => s.split('\n').filter((l) => !/^\s*(#|\/\/)/.test(l)).join('\n');
 
-test('TL-4: the chain tool and the engine never read the telemetry log', () => {
-  const files = ['tests/live/chain_snapshot.py', 'tests/live/chain_gain.py', ...walk(join(ROOT, 'src', 'engine')).map((p) => relative(ROOT, p))];
+test('TL-4: the engine never reads the telemetry log', () => {
+  const files = walk(join(ROOT, 'src', 'engine')).map((p) => relative(ROOT, p));
   const hits = files.filter((f) => /telemetry-[^'"\s]*\.jsonl|telemetry_summary|tests\/live\/out\/telemetry/.test(code(read(f))));
   assert.deepEqual(hits, []);
 });
