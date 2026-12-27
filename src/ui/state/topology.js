@@ -6,7 +6,22 @@
  * grouping only; routes are the input → driver matrix (a driver with several routes is shared = fed by their sum).
  */
 
-import { driverConfirmed, confirmationValue } from '../../contracts/session.js';
+import { driverConfirmed, confirmationValue, validateTopology } from '../../contracts/session.js';
+
+/**
+ * team-lead (ladder-end main thread): validateTopology memoised per topology object (and options). Topologies in the store
+ * are replaced, never mutated (every writer here returns a new object; tests/unit/ui/topology-immutable.test.js runs them
+ * on deep-frozen input), so one object always has the same issues. The result is frozen: callers share it.
+ */
+const validCache = new WeakMap();
+export function validateTopologyCached(t, opts = {}) {
+  if (!t || typeof t !== 'object') return validateTopology(t, opts);
+  const key = JSON.stringify(opts || {});
+  let m = validCache.get(t);
+  if (!m) { m = new Map(); validCache.set(t, m); }
+  if (!m.has(key)) m.set(key, Object.freeze(validateTopology(t, opts)));
+  return m.get(key);
+}
 
 export const WAYS_BY_KIND = Object.freeze({ full: ['full'], '2way': ['low', 'high'], '3way': ['low', 'mid', 'high'], sub: ['sub'] });
 export const KIND_LABEL = Object.freeze({ full: 'full-range', '2way': '2-way', '3way': '3-way', sub: 'sub' });

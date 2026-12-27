@@ -10,9 +10,8 @@ import { nextLevel, levelOnLoad, effective, LEVEL_DEFAULT } from './level.js';
 import { createMockAdapter } from './mock-adapter.js';
 import { createEngineBridge } from './engine-bridge.js';
 import { watchdogText, watchdogAfterEndText, confirmedCeilingText } from './ladder.js';
-import { outputGuard, topologyFromChannels, driverLimitText } from '../state/topology.js';
+import { outputGuard, topologyFromChannels, driverLimitText, validateTopologyCached } from '../state/topology.js';
 import { hpRule, setupPatchFor } from './routing.js';
-import { validateTopology } from '../../contracts/session.js';
 
 export const DURATION = { levelCheck: 30, identify: 1 };
 export const PRE_LADDER_MAX_DBFS = -50;   // engine ladder.js (AE v1.18)
@@ -337,7 +336,7 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
         }
       } else for (const o of outs) { const g = outputGuard(topo, o, setup.channels.find((c) => c.out === o), hpRule()); if (g) return g; }
       if (kind === 'measure') {
-        const n = validateTopology(topo, { maxOutChannels: a.openInfo ? a.openInfo.maxOutChannels : 32 }).filter((i) => i.severity === 'error').length;
+        const n = validateTopologyCached(topo, { maxOutChannels: a.openInfo ? a.openInfo.maxOutChannels : 32 }).filter((i) => i.severity === 'error').length;
         if (n) return `Fix the routing first: ${n} error${n === 1 ? '' : 's'} in Speakers & routing.`;
       }
     }
@@ -437,8 +436,15 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
    */
   function applyLadderLevels(p) {
     if (!p || !Number.isFinite(p.levelDbfs) || current || get().audio.playing || !get().session) return false;
-    applySetup({ levelDbfsRms: p.levelDbfs });
-    for (const [o, t] of Object.entries(p.trims)) setTrim(Number(o), t);
+    // team-lead (ladder-end main thread): the same final state as applySetup + one setTrim per channel, in ONE store set
+    // (each set re-ran the selectors and the topology sync); nothing plays here, so setTrim's playing branches don't apply
+    let setup = { ...get().session.setup, levelDbfsRms: p.levelDbfs }, flash = null;
+    for (const [o, t] of Object.entries(p.trims)) { const r = trimPatch(setup, Number(o), t); setup = { ...setup, ...r.patch }; if (r.flash) flash = r.flash; }
+    store.set((st) => {
+      if (!st.session) return st;
+      const n = { ...st, session: { ...st.session, updatedAt: new Date().toISOString(), setup } };
+      return flash ? setIn(n, ['ui', 'levelFlash'], flash) : n;
+    });
     return true;
   }
 
@@ -478,23 +484,31 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
     return r;
   }
 
-  function setTrim(out, trimDb) {
+  /** One trim on a setup → { patch, flash } (pure: the store is written by the caller). setTrim and applyLadderLevels. */
+  function trimPatch(setup, out, trimDb) {
     let t = Math.max(-20, Math.min(0, Math.floor(trimDb * 10 + 1e-9) / 10));   // AD RT-6: round toward quieter, never louder
-    const s = get().session;
+    let flash = null;
     // AE Q1 / §5.6 (3): a trim raise stops at that channel's ladder-confirmed level
     const c0 = ceilingSource && ceilingSource();
     const conf = c0 && c0.confirmed ? c0.confirmed[out] : undefined;
-    const was = (s.setup.channels.find((c) => c.out === out) || {}).trimDb || 0;
-    if (Number.isFinite(conf) && t > was && s.setup.levelDbfsRms + t > conf + 1e-9) {
-      t = Math.max(was, Math.max(-20, Math.min(0, floor1(conf - s.setup.levelDbfsRms))));
-      store.set((st) => setIn(st, ['ui', 'levelFlash'], { at: Date.now(), reason: 'confirmed', text: confirmedCeilingText(nameOfOut(out), conf) }));
+    const was = (setup.channels.find((c) => c.out === out) || {}).trimDb || 0;
+    if (Number.isFinite(conf) && t > was && setup.levelDbfsRms + t > conf + 1e-9) {
+      t = Math.max(was, Math.max(-20, Math.min(0, floor1(conf - setup.levelDbfsRms))));
+      flash = { at: Date.now(), reason: 'confirmed', text: confirmedCeilingText(nameOfOut(out), conf) };
     }
     // AD §26 RT-4: with a topology the trim lives in topology.drivers[].trimDb (single source); the channels follow
-    const topo = s.setup.topology;
+    const topo = setup.topology;
     if (topo && topo.drivers.some((d) => d.out === out)) {
       const next = { ...topo, drivers: topo.drivers.map((d) => (d.out === out ? { ...d, trimDb: t } : d)) };
-      applySetup(setupPatchFor(next, s.setup));
-    } else applySetup({ channels: s.setup.channels.map((c) => (c.out === out ? { ...c, trimDb: t } : c)) });
+      return { patch: setupPatchFor(next, setup), flash };
+    }
+    return { patch: { channels: setup.channels.map((c) => (c.out === out ? { ...c, trimDb: t } : c)) }, flash };
+  }
+  function setTrim(out, trimDb) {
+    const s = get().session;
+    const { patch, flash } = trimPatch(s.setup, out, trimDb);
+    if (flash) store.set((st) => setIn(st, ['ui', 'levelFlash'], flash));
+    applySetup(patch);
     if (current && current.kind === 'liveTf') { stopAll('level-change'); return; }
     if (current && current.kind === 'levelCheck') {
       try { current.playback.setLevels(channelLevels(get().audio.playing.outs)); }

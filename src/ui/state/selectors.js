@@ -7,8 +7,7 @@ export function allowedRatesText(rates) {
   if (!k.length) return 'no rate';
   return `${k.length > 1 ? `${k.slice(0, -1).join(', ')} and ${k[k.length - 1]}` : k[0]} kHz`;
 }
-import { validateTopology } from '../../contracts/session.js';
-import { topologyIssueText, topologyFromChannels, checkProgress } from './topology.js';
+import { topologyIssueText, topologyFromChannels, checkProgress, validateTopologyCached } from './topology.js';
 import { num, int, ms as fmtMs } from '../format.js';
 import { comparableTakes } from '../analyze/compare.js';
 // Derived state (architecture §5.2: never stored). Pure functions of the app state, unit-tested in Node.
@@ -60,7 +59,7 @@ export function channelProblems(session) {
   const topo = session?.setup?.topology;
   if (topo) {   // Speakers & routing (ux-spec §9.4): validation errors block; warnings are shown in the editor only
     if (!topo.drivers || !topo.drivers.length) out.push({ text: 'No speaker set up.', fix: 'Add a speaker or choose a template.' });
-    for (const i of validateTopology(topo)) if (i.severity === 'error') out.push({ code: i.code, text: topologyIssueText(i, topo).text, fix: 'Fix it in Speakers & routing.' });
+    for (const i of validateTopologyCached(topo)) if (i.severity === 'error') out.push({ code: i.code, text: topologyIssueText(i, topo).text, fix: 'Fix it in Speakers & routing.' });
     if (topo.drivers && topo.drivers.length > 7) out.push({ text: `${topo.drivers.length} drivers need several runs per position — not yet supported (one run measures up to 7).`, fix: 'Remove drivers until 7 remain.' });
     return out;
   }
