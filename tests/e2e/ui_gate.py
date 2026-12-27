@@ -7,13 +7,34 @@ screenshot per view at 1440×900 and 1024×768, saved to tests/reports/e2e/scree
 A control spec: (name, locator-fn, expect) with expect 'enabled' (must be clickable now) or 'present' (visible, may be
 disabled by state). `reveal` (optional) runs first to open a menu/section the control lives in, e.g. the SLM unit menu.
 """
-import json, os
+import json, os, time
 
 SIZES = [(1440, 780), (1366, 768), (1440, 900)]   # screenshots: her real viewport first (L-P20)
 
 
+def set_vp(page, step, w, h):
+    """Every viewport change of the gate rehearsals goes through here and logs its wall-clock time (worker-live, BUG-141:
+    the page's Date.now() and the profiler's teardown.json share this clock, so a heavy frame can be pinned to its resize)."""
+    print(f"INFO  shoot {step} {w}x{h} at {time.time() * 1000:.0f}", flush=True)
+    page.set_viewport_size({"width": w, "height": h})
+
+
+def row_name_issues(names_by_out, played, first_lines):
+    """BUG-143 (AD): the continuous live view's per-row name check, pure. names_by_out {out: name} (the session's names),
+    played: the outs the take plays (a list), or None when unknown (then every session output is expected),
+    first_lines {out: the row's first line, '' for no row}. → (expected {out: name}, wrong {out: what the row shows}).
+    Only played outputs need a row; a played output without its own name in its row is wrong."""
+    keep = None if played is None else {int(o) for o in played}
+    expected = {int(o): n for o, n in names_by_out.items() if keep is None or int(o) in keep}
+    wrong = {o: (first_lines.get(o) or "(no row)") for o, n in sorted(expected.items()) if first_lines.get(o, "") != n}
+    return expected, wrong
+
+
 def screens_dir():
     h = os.environ.get("E2E_HASH") or "unknown"
+    # a Blocks run's shots always get their own folder, however it was started (E2E_PART or by hand), so one gate's set is never mixed
+    if os.environ.get("E2E_METHOD") == "blocks" and not h.endswith("-blocks"):
+        h += "-blocks"
     d = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "reports", "e2e", "screens", h)
     os.makedirs(d, exist_ok=True)
     return os.path.abspath(d)
@@ -134,9 +155,9 @@ def check_controls(page, view, specs, check, sizes=None):
     """Run `specs` at each viewport in `sizes` (default GATE_SIZES), then restore 1440×900. → problems (also via `check`)."""
     probs = []
     for w, h in (sizes or GATE_SIZES):
-        page.set_viewport_size({"width": w, "height": h}); page.wait_for_timeout(400)
+        set_vp(page, f"check_controls {view}", w, h); page.wait_for_timeout(400)
         probs += _check_controls_once(page, f"{view} @{w}x{h}", specs, check)
-    page.set_viewport_size({"width": 1440, "height": 900}); page.wait_for_timeout(200)
+    set_vp(page, f"check_controls {view} restore", 1440, 900); page.wait_for_timeout(200)
     return probs
 
 
@@ -196,12 +217,23 @@ def shoot(page, label, view, restore=(1440, 900)):
     """Screenshot `view` at every size in SIZES (full viewport), then restore the viewport. → the file paths."""
     d, out = screens_dir(), []
     for w, h in SIZES:
-        page.set_viewport_size({"width": w, "height": h})
+        set_vp(page, f"{label}-{view}", w, h)
         if not park_mouse(page, w, h):                                   # no hover tooltip left over from the control checks
             print(f"WARN  screenshot {label}-{view} {w}x{h}: a tooltip is still open")
         p = os.path.join(d, f"{label}-{view}-{w}x{h}.png"); page.screenshot(path=p); out.append(p)
-    page.set_viewport_size({"width": restore[0], "height": restore[1]}); page.wait_for_timeout(200)
+    set_vp(page, f"{label}-{view} restore", restore[0], restore[1]); page.wait_for_timeout(200)
     return out
+
+
+def shoot_current(page, label, view):
+    """Screenshot `view` at the CURRENT viewport only, no resize (team-lead 2026-12-27: four relayouts during a playing take
+    tripped S1 at ×4, BUG-141). For views that only exist while a programme plays. → the file path."""
+    vp = page.viewport_size or {"width": 1440, "height": 900}
+    w, h = vp["width"], vp["height"]
+    if not park_mouse(page, w, h):
+        print(f"WARN  screenshot {label}-{view} {w}x{h}: a tooltip is still open")
+    p = os.path.join(screens_dir(), f"{label}-{view}-{w}x{h}.png"); page.screenshot(path=p)
+    return p
 
 
 def hero(page, name):
@@ -211,7 +243,7 @@ def hero(page, name):
     if not d:
         return None
     os.makedirs(d, exist_ok=True)
-    page.set_viewport_size({"width": 1440, "height": 900})
+    set_vp(page, f"hero {name}", 1440, 900)
     # the one-time "session from before speaker descriptions became optional" notice contradicts a described session in
     # builds before worker-ui's banner fix: dismiss it with its own OK, as the user would (team lead: show nothing misleading)
     b = page.locator("[data-testid=banner]", has_text="before speaker descriptions became optional")

@@ -26,6 +26,11 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
+      - name: Pyodide cache (BUG-146; keyed on the pinned manifest + the fetch script)
+        uses: actions/cache@v4
+        with:
+          path: vendor/pyodide
+          key: pyodide-${{ hashFiles('src/design/tools/pyodide-*.sha256', 'src/design/tools/fetch-pyodide.sh') }}
       - name: Fetch and verify Pyodide (pinned manifest)
         run: src/design/tools/fetch-pyodide.sh
       - name: Assemble _site
