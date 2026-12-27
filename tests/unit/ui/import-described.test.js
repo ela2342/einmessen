@@ -21,7 +21,7 @@ test('an import with topology.described ends with every output black-box and cap
   assert.deepEqual(imported.topology.outProtection, { 0: 80 }, 'the protection floor stays (only safer)');
   assert.deepEqual(imported.topology.outChainGainDb, { 0: 20, 1: 20, 2: 20 }, 'the chain gain stays: it only lowers a power limit, which needs a confirmation');
   // the real governor: every output black-box, capped at −35
-  const governor = new SafetyGovernor({ policy: STRICT_POLICY, attestationFetch: async () => null });
+  const governor = new SafetyGovernor({ policy: STRICT_POLICY });
   const a = createSimAdapter({ room: 'ideal', speed: 50, governor });
   await a.open();
   try {
