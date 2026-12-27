@@ -140,7 +140,9 @@ export function startContinuous({ adapter, ladder, plan, durationS, record = nul
     const mplan = measurementPlanOfCont(plan, { tPrerollS: (contentStart - r0) / fs, roles: record.roles, timingRefOut: record.timingRefOut, driverIds: record.driverIds });
     st.stage = 'analyse';
     let parts = null;                                                  // worker-live (×4): the summary's heavy parts come from the worker
-    const m = await record.client.analyse(recording, mplan, { meta, onProgress: (p) => { if (p?.type === 'measurement-summary-parts') parts = p.parts; } });
+    // D-064 §16.3: the cap and overrides the take was checked under (its first chunk; a grant needs silence)
+    const fullMeta = { capDbfsRms: first.capDbfsRms ?? adapter.governor.effectiveCapDbfs(), policyKind: adapter.governor.policy.kind, ...meta, overrides: [...(first.overrides ?? [])] };
+    const m = await record.client.analyse(recording, mplan, { meta: fullMeta, onProgress: (p) => { if (p?.type === 'measurement-summary-parts') parts = p.parts; } });
     // diagnostics for defect reports (worker-live: continuous takes emitted none), as measure.js does for block takes:
     // one small summary per finished analysis, never shown; telemetry never affects the take
     try { tEvent('measurement-summary', measurementSummary(m, { take: meta.take ?? null, parts })); } catch { /* telemetry off */ }

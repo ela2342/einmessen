@@ -58,6 +58,7 @@
  "status": "ok",
  "analysis": {
   "engineVersion": "golden",
+  "overrides": [],
   "stimulus": {
    "perChannel": [
     {

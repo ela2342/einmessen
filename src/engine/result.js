@@ -3,6 +3,8 @@
 // timing-reference channel. Calibration is NOT applied here (engine-spec v1.1 E-42; see contracts).
 
 import { SCHEMA_VERSIONS } from '../contracts/constants.js';
+/** D-064 §16.3: the overrides active at the take's time, as recorded (plain copies; [] when none). */
+const overridesOf = (meta) => (Array.isArray(meta?.overrides) ? meta.overrides.map((o) => ({ rule: o.rule, kind: o.kind, value: o.value, grantedAt: o.grantedAt })) : []);
 
 /**
  * @param {{ result: object|null, error: Error|null, plan, recording: Float32Array|null, meta: object }} a
@@ -24,7 +26,7 @@ export function toMeasurement({ result, error, plan, recording, meta = {} }) {
   };
   if (!result) {
     return { ...base, status: 'invalid', timeRefS: null, channels: [],
-             analysis: { engineVersion: null, warnings: [], errors: [error?.code ?? 'internal'], errorMessages: [String(error?.message ?? error)] } };
+             analysis: { engineVersion: null, warnings: [], errors: [error?.code ?? 'internal'], errorMessages: [String(error?.message ?? error)], overrides: overridesOf(meta) } };
   }
   const r = result, t0S = r.dShiftSamples / fs, cont = plan.method === 'cont';   // §3.3a: a continuous take
   const channels = r.channels.map((c) => ({
@@ -51,6 +53,7 @@ export function toMeasurement({ result, error, plan, recording, meta = {} }) {
     status: 'ok',
     analysis: {
       engineVersion: r.engineVersion,
+      overrides: overridesOf(meta),                                     // D-064 §16.3: the overrides active when it was made
       stimulus: { perChannel: r.stimulus,
                   capDbfsRms: meta.capDbfsRms ?? null, policy: meta.policyKind ?? null },
       dEnvSamples: r.dEnvSamples, dShiftSamples: r.dShiftSamples, ambientDbfs: r.ambientDbfs, peakDbfs: r.peakDbfs, micSnrDb: r.micSnrDb ?? null,

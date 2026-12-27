@@ -47,7 +47,8 @@ export async function runMeasurement({ adapter, client, plan, signal, onProgress
                     baseLatencyS: info.baseLatencyS, outputLatencyS: info.outputLatencyS,
                     browser: typeof navigator !== 'undefined' ? navigator.userAgent : `node ${globalThis.process?.version ?? ''}`,
                     audioSessionId: audioSessionIdOf(adapter.sessionToken) };   // US-011 take info: same audio session?
-  const fullMeta = { ...meta, capture: capMeta, capDbfsRms: adapter.governor.capDbfsRms, policyKind: adapter.governor.policy.kind,
+  // D-064: the effective cap in force and the overrides active for this take (a grant needs silence, so they hold for the run)
+  const fullMeta = { ...meta, capture: capMeta, capDbfsRms: adapter.governor.effectiveCapDbfs(), policyKind: adapter.governor.policy.kind, overrides: adapter.governor.activeOverrides?.() ?? [],
                      source: meta.source ?? (adapter.kind === 'sim' ? 'sim' : 'einmessen') };
   // E-14b / WD-1: refuse before any capture/playback starts (the full check runs in adapter.play on the regenerated plan)
   if (!ladder) throw new SafetyError('ladder-required', 'a measurement needs the level ladder of this audio session (E-14b c)');
