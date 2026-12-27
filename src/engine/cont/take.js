@@ -119,7 +119,7 @@ const CONT_SLIP_PURE_TOL = 0.05;             // samples: a window without a slip
  * first period isn't clean), the steps can't be tied to r = 0: unmeasured (the AD: said so, never guessed).
  * → { bounds, zones, offsets: [0, A1…], steps, unmeasured }.
  */
-function slipScan(y1, est, first, last, L) {
+export function slipScan(y1, est, first, last, L, debug = null) {
   const hop = L / CONT_SLIP_SCAN_DIVISIONS, kLo = est.kLo, kHi = est.kHi, K = L / 2 + 1;
   const H = (s) => { const { Hr, Hi } = est.combinedOf(Float64Array.from(y1.subarray(s, s + L)), s); const re = new Float64Array(K), im = new Float64Array(K);
     for (let j = kLo; j <= kHi; j++) { re[j] = Hr[j]; im[j] = Hi[j]; } return { re, im }; };
@@ -133,6 +133,7 @@ function slipScan(y1, est, first, last, L) {
     else if (pure) plateaus.push({ from: d[i - 1].s, to: d[i].s, sum: d[i - 1].v + d[i].v, n: 2 });
   }
   for (const p of plateaus) p.level = p.sum / p.n;
+  if (debug) { debug.d = d.map((x) => [x.s, +x.v.toFixed(3)]); debug.plateaus = plateaus.map((p) => ({ ...p })); }
   // a window holding part of a slip measures a delay that isn't linear in the shifted fraction (it flattens mid-ramp), so
   // two such windows can look pure: a real plateau is at a whole-sample level against the reference (whole-sample slips),
   // or long (≥ 3 windows: a non-integer step, e.g. a mic move, still holds still for longer than a ramp's middle)
