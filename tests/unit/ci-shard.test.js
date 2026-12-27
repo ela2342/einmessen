@@ -67,7 +67,7 @@ test('BUG-142 ci-shard: all files ok → exit 0, one ▶ and one ■ line per fi
 // BUG-142, second sighting (CI 52156964241: export-filters.test.js passed all 14 tests in ≈ 2 s, then didn't exit for 600 s;
 // neither the inspector nor the report answered): the verdict tells "tests finished, no exit" from a hang inside a test, says
 // "blocked outside JS" only when nothing answered, records the Linux thread states first, and a timeout stays a failure.
-test('BUG-142 ci-shard: a file whose tests finished but whose process blocks in a native call on exit: named as such, blocked outside JS, still a failure, nothing survives', { timeout: 60000 }, async () => {
+test('BUG-142 ci-shard: a file whose tests finished but whose process blocks in a native call on exit: named as such, blocked outside JS, still a failure, nothing survives', { timeout: 60000 }, async (t) => {
   const d = mkdtempSync(join(tmpdir(), 'ci-shard-test-')); mkdirSync(join(d, 'u'));
   // after the runner's summary, --test-force-exit's exit runs this handler: a synchronous native wait (no JS, no event loop)
   // AD: plus a Node child in the same process group that stays alive with a running event loop: it answers SIGUSR2 with its
@@ -91,6 +91,7 @@ test('BUG-142 ci-shard: a file whose tests finished but whose process blocks in 
     assert.match(out, new RegExp(`neither the inspector's pause nor its own diagnostic report answered: the main thread of process ${filePid} was blocked outside JS[^\\n]*; the reports below are from its child processes`));
     assert.match(out, new RegExp(`\\n {2}process ${kidPid} \\(`), 'the child\'s report is listed under its own pid');
     const block = /✖ TIMED OUT: u\/e-exit-block[\s\S]*?\n■ /.exec(out)?.[0] ?? '';
+    t.diagnostic(`the forced case's verdict, as CI prints it (team-lead: real Linux thread states once):\n${block}`);
     assert.doesNotMatch(block, /idle: waiting/, 'no idle text when nothing answered');
     assert.match(out, /✖ TIMED OUT: u\/f-idle\.test\.js did not finish within 3 s, before its test summary[^\n]*\n {2}no JS was running, and its event loop wrote its diagnostic report \(idle/, 'idle only when its own report answered');
     assert.match(out, /■ u\/f-idle\.test\.js: TIMED OUT in /);
