@@ -166,7 +166,8 @@ keep the test signal below the power the driver is rated for.
 
 You know your rig better than einmessen does, so each of these limits will be overridable. That takes a deliberate
 "I understand and accept the risk", and while an override is active it stays clearly visible. The overrides for the
-−20 dBFS level limit and the −35 dBFS limit on undescribed outputs are being built now.
+−20 dBFS level limit and the −35 dBFS limit on undescribed outputs are planned but not built yet; until then both limits
+always apply.
 
 Measurements at sensible levels aren't loud. A mistake somewhere in the playback chain can be, so protect your ears.
 
@@ -265,7 +266,7 @@ Other microphones and gain settings haven't been checked against a reference yet
 estimates.
 
 The live monitor (comparing the programme with what the microphone hears) works in the engine, and its screen is
-still being built, as are the overrides described under [Safety](#safety). Comparing one microphone against another,
+still being built. The overrides described under [Safety](#safety) are planned but not built yet. Comparing one microphone against another,
 saving venue profiles and per-rig speaker profiles are designed but not built yet. The simulated room supports
 44.1, 48 and 96 kHz; live measurement currently runs at 48 kHz.
 
