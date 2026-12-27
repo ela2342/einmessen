@@ -2461,3 +2461,20 @@ Critical and high defects block DoD.
 **Fix:** add a py job to `ci.yml` (numpy and scipy installed; the tests that need git-ignored fixtures skip cleanly, as they do locally), sharded like the other tiers if it takes long.
 
 **Tests:** a CI run shows the py job green on a lane hash, with the count of tests run and skipped named in its log.
+
+## BUG-146: An upstream 503 on one Pyodide file fails a whole CI gate mode (2026-12-27)
+
+**Severity:** low-medium (CI reliability; no product impact)
+**Status:** open (worker-live, as one set together with BUG-145's py job; the AD reviews)
+**Found in:** `.github/workflows/gate.yml` (and `ci.yml`, where it fetches): the step "Pyodide (pinned manifest) into the app" runs `src/design/tools/fetch-pyodide.sh`, which downloads every file from the Pyodide CDN on each run
+**Affects:** the CI gate (loopback and sim modes); BUG-145 (the same CI files)
+**Found by:** worker-live (via team-lead)
+**Owner:** worker-live
+
+**Evidence:** gate run 52101418095 (main `e279a3b`, 4x loopback), job 161103127175: "curl: (22) The requested URL returned error: 503" three times for the Pyodide LICENSE file, then exit code 22. The serve step and the rehearsal were skipped, so the run yielded no data. It was an upstream outage, not the app.
+
+**Impact:** a gate run or pair silently loses its loopback (or sim) result; whoever reads it has to notice that the rehearsal never ran.
+
+**Fix:** cache `vendor/pyodide` in the workflows, keyed on the hash of the pinned manifest; keep the pinned sha256 check on cache hits; retry longer on misses.
+
+**Tests:** a gate run with the cache warm does not call the CDN; a run with a cold cache and a failing CDN file retries and, if it still fails, names the missing file in the job summary so the lost rehearsal is visible.
