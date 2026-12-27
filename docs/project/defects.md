@@ -2320,3 +2320,17 @@ Critical and high defects block DoD.
 **Fix direction:** find the file that never finishes (run shard 4 repeatedly in CI with per-file logging), and make it finish or time out; consider a per-file timeout shorter than the 30-minute job timeout.
 
 **Tests:** shard 4 passes repeatedly in CI (for example 10 runs in a row); a hung file ends with a named timeout and not a silent job.
+
+## BUG-143: The per-row name check in the rehearsal expects a live-view row for every session output, so a partial take would fail falsely (2026-12-27)
+
+**Severity:** low (a harness ToDo; no take is partial today)
+**Status:** open (no hurry; it can ride with the QE's next harness change)
+**Found in:** `tests/e2e/rehearsal_page.py`: the per-row name check expects a live-view row for every output of the session
+**Found by:** the AD, on `lane/qe-harness` `d5bf9be`, via team-lead
+**Owner:** the QE
+
+**Description:** if a rehearsal take ever plays only some outputs, the check would falsely fail the outputs that have no row.
+
+**Fix:** check only the rows that the take shows (the outputs the take plays).
+
+**Tests:** a rehearsal take that plays a subset of the outputs passes the row check; a missing row for an output that the take does play still fails.
