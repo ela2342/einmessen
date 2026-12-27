@@ -77,7 +77,8 @@ export function contPanels(feed, outs, { phase = false, stripPx = 40 } = {}) {
     if (o.latestDb) mag.push({ ...base, id: `cont-l-${o.out}`, role: 'interim', alpha: 0.35, y: o.latestDb, label: `${m.name} · newest loop`, legendGroup: lg, legendHidden: true });
     if (o.magDb) mag.push({ ...base, id: `cont-m-${o.out}`, role: 'average', y: o.magDb, coherence: o.coherence || undefined, label: m.name, legendGroup: lg });
     if (phase && o.phaseDeg) ph.push({ ...base, id: `cont-p-${o.out}`, role: 'average', y: o.phaseDeg, coherence: o.coherence || undefined, label: `${m.name} phase` });
-    if (o.coherence) coh.push({ id: `cont-c-${o.out}`, kind: 'coh', height: 1, minPx: stripPx, unit: m.name, label: m.name, series: [{ ...base, id: `cont-cs-${o.out}`, role: 'average', y: o.coherence, label: `${m.name} coherence`, legendGroup: lg, legendHidden: true }] });
+    const cy = o.coherence || new Float32Array(x.length).fill(NaN);   // 'collecting': the strip is there, empty
+    coh.push({ id: `cont-c-${o.out}`, kind: 'coh', height: 1, minPx: stripPx, unit: m.name, label: m.name, series: [{ ...base, id: `cont-cs-${o.out}`, role: 'average', y: cy, label: `${m.name} coherence`, legendGroup: lg, legendHidden: true }] });
   }
   const panels = [];
   if (mag.length) panels.push({ id: 'cont-mag', kind: 'mag', height: 5, minPx: 180, window: 50, series: mag });
@@ -92,9 +93,9 @@ export const cohCollecting = (feed) => !feed || feed.status !== 'running';
  * ≤ 60 fps, drop frames rather than queue (team-lead): a latest-value latch flushed on the next animation frame.
  * push(ev) never queues; the callback sees only the newest event of each frame.
  */
-export function latestPerFrame(cb, { raf = globalThis.requestAnimationFrame?.bind(globalThis) ?? ((f) => setTimeout(f, 16)), caf = globalThis.cancelAnimationFrame?.bind(globalThis) ?? clearTimeout } = {}) {
-  let pending = null, handle = 0, dropped = 0;
-  const flush = () => { handle = 0; const x = pending; pending = null; if (x !== null) cb(x); };
+export function latestPerFrame(cb, { raf = globalThis.requestAnimationFrame?.bind(globalThis) ?? ((f) => setTimeout(f, 16)), caf = globalThis.cancelAnimationFrame?.bind(globalThis) ?? clearTimeout, minIntervalMs = 0, now = () => (globalThis.performance ? performance.now() : Date.now()) } = {}) {
+  let pending = null, handle = 0, dropped = 0, last = -Infinity;
+  const flush = () => { handle = 0; if (now() - last < minIntervalMs) { handle = raf(flush); return; } const x = pending; pending = null; if (x !== null) { last = now(); cb(x); } };
   return {
     push(ev) { if (pending !== null) dropped++; pending = ev; if (!handle) handle = raf(flush); },
     cancel() { if (handle) caf(handle); handle = 0; pending = null; },
