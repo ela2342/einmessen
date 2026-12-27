@@ -334,6 +334,7 @@ export function createWebAudioAdapter(opts = {}) {
       adapter.closeProgrammeInput();
       adapter.stopAll();
       governor.disarm('adapter-close');
+      governor.endAllOverrides?.('close');                               // D-064 §16.1: an override ends with the audio session
       teardownGlobal();
       s.offGov?.();
       s.capture.port.postMessage({ type: 'end', role: 'live' });

@@ -15,7 +15,7 @@ const GATE = { code: 'gate-tripped', message: 'output gate muted: main thread un
 const WD = { code: 'watchdog-tripped', reason: 'mic-silent', message: 'acoustic watchdog tripped: mic-silent (E-14b)' };
 
 async function ladderWith(errors) {
-  const governor = new SafetyGovernor({ policy: STRICT_POLICY, attestationFetch: async () => null });
+  const governor = new SafetyGovernor({ policy: STRICT_POLICY });
   const a = createSimAdapter({ room: quietRoom(SIM_ROOMS.default), speed: 20, governor });
   await a.open(); armQe(governor, a.deviceKey());
   const on = a.on.bind(a), errCbs = [];

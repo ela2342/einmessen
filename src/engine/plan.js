@@ -28,12 +28,17 @@ export class PlanError extends Error {
 
 /**
  * @param {object} partial  any subset of MeasurementPlan; `channels` required ([{ out, role, kind, seed?, trimDb? }]).
- * @param {object} [opts]   { policy } active SafetyPolicy (default strict); { latencyS } from the Setup level check.
+ * @param {object} [opts]   { policy } active SafetyPolicy (default strict); { capDbfsRms } the governor's effective cap (D-064,
+ *                          default the policy's); { latencyS } from the Setup level check.
  * Level above the active cap → SafetyError('level-above-cap') (engine-spec E-11 v1.1: reject, never clamp).
  */
 export function buildPlan(partial, opts = {}) {
   const policy = opts.policy ?? STRICT_POLICY;
   if (!isPolicy(policy)) throw new SafetyError('invalid-policy', 'buildPlan: policy must come from safety-policy.js');
+  // D-064 (architecture §18.1): the cap in force is the governor's effective cap (governor.effectiveCapDbfs(), a granted
+  // level-cap); without it, the policy's. A convenience check only: the governor re-validates every plan with its own
+  const cap = opts.capDbfsRms ?? policy.capDbfsRms;
+  if (typeof cap !== 'number' || !Number.isFinite(cap) || cap > 0) throw new SafetyError('invalid-policy', 'buildPlan: capDbfsRms must be a number ≤ 0 dBFS');
   const p = { ...PLAN_DEFAULTS, ...partial };
   if (!SAMPLE_RATES.includes(p.sampleRate)) throw new PlanError('sample-rate', `sampleRate must be one of ${SAMPLE_RATES.join('/')} (E-02, D-035), got ${p.sampleRate}`);
   const L0 = PERIOD_SAMPLES_BY_RATE[p.sampleRate];
@@ -87,9 +92,9 @@ export function buildPlan(partial, opts = {}) {
   if (typeof p.levelDbfsRms !== 'number' || !Number.isFinite(p.levelDbfsRms)) throw new PlanError('level', 'levelDbfsRms must be a number');
   for (const c of [{ trimDb: 0 }, ...channels]) {
     const requested = p.levelDbfsRms + c.trimDb;
-    if (requested > policy.capDbfsRms + 1e-9)
-      throw new SafetyError('level-above-cap', `requested ${requested} dBFS RMS exceeds the active cap ${policy.capDbfsRms} dBFS RMS (${policy.kind}); never clamped`,
-                            { requested, cap: policy.capDbfsRms });
+    if (requested > cap + 1e-9)
+      throw new SafetyError('level-above-cap', `requested ${requested} dBFS RMS exceeds the active cap ${cap} dBFS RMS (${policy.kind}); never clamped`,
+                            { requested, cap });
   }
   for (const c of channels) if (!policy.channels.includes(c.out))
     throw new SafetyError('channel-not-allowed', `output channel ${c.out + 1} is not allowed by the ${policy.kind} policy`);

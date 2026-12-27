@@ -13,7 +13,7 @@ import { runLevelLadder } from '../../src/engine/ladder.js';
 import { createEngineClient } from '../../src/engine/client.js';
 import { buildPlan, pinkProgram } from '../../src/engine/index.js';
 import { armQe } from '../lib/topology.js';
-import { attestedGovernor } from '../lib/attest.js';
+import { attestedGovernor } from './_attest-qe.js';
 
 const TODO_E92 = { todo: 'E-92 target design (deferred, v1.83 AD §78; to be revised with R-1…R-4) + the noise burst hook — worker-engine / AE' };
 const FS = 48000;
@@ -32,7 +32,6 @@ async function ladderThenMeasure(rm, { measureS = 20, beforeMeasure = null, leve
     if (lad.ok !== true) return { lad, end: null, errs };
     beforeMeasure?.(rm);
     const lv = lad.channels?.[0]?.confirmedDbfs ?? level;
-    await a.governor.pullChainAttestation?.();
     const pb = a.play(pinkProgram({ out: 0, levelDbfsRms: lv, durationS: measureS, sampleRate: FS, stimulusHpHz: 100 }), { ladder: lad.handle });
     return { lad, end: await pb.done, errs, level: lv };
   } finally { await a.close(); }

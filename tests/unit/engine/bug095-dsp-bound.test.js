@@ -18,7 +18,7 @@ function hangingClient(answered) {
 }
 
 async function ladderWith(client) {
-  const governor = new SafetyGovernor({ policy: STRICT_POLICY, attestationFetch: async () => null });
+  const governor = new SafetyGovernor({ policy: STRICT_POLICY });
   const a = createSimAdapter({ room: quietRoom(SIM_ROOMS.default), speed: 20, governor });
   await a.open(); armQe(governor, a.deviceKey());
   try {

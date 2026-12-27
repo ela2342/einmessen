@@ -91,6 +91,10 @@ test('finish (E-105, §3.3a): a recorded session fades out and analyses into a v
     const sums = tRead(seq0).events.filter((e) => e.kind === 'measurement-summary');
     assert.equal(sums.length, 1, 'one measurement-summary per finished take');
     assert.equal(sums[0].positionId, 'P1'); assert.equal(sums[0].status, m.status); assert.equal(sums[0].sampleRate, fs);
+    // the silent Finish defect: ONE 'cont-finish' event per finish — here ok, stage done
+    const fin = tRead(seq0).events.filter((e) => e.kind === 'cont-finish');
+    assert.equal(fin.length, 1); assert.equal(fin[0].ok, true); assert.equal(fin[0].stage, 'done'); assert.equal(fin[0].code, null); assert.equal(fin[0].status, m.status);
+    assert.ok(sums[0].channels.every((c) => c.bandSnrDb && typeof c.bandSnrDb === 'object'), 'the summary carries the band SNR (computed in the analyse op)');
     const v = validateMeasurement(m); assert.ok(v.ok, v.errors.join('\n'));
     assert.equal(m.status, 'ok', JSON.stringify(m.analysis?.errors)); assert.equal(m.plan.method, 'cont');
     assert.ok(m.analysis.cont.periods >= 2, `periods ${m.analysis.cont.periods}`);

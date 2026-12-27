@@ -78,14 +78,14 @@ export const coherentErrDb = (z) => 20 * Math.log10(1 + 3 * Math.pow(10, -z / 20
 export const TOP_MARGIN_DB = 10, NOISY_SPREAD_DB = 6;
 export const LADDER_AMBIENT_E70C_S = 2, AMBIENT_WINDOW_S = 0.5, AMBIENT_SPREAD_WINDOW_S = 0.1;   // spread on 0.1 s windows: speech/music swing faster than 0.5 s
 export const EARLY_STOP_MARGIN_DB = 30, CHAIN_GAIN_TOL_DB = 3;
-export const CHAIN_WAIT_MAX_MS = 180000, CHAIN_POLL_MS = 2000;       // architect §3.1: the engine-held maximum wait, the file poll        // E-90 v1.52 ("as needed"), v1.48 (acoustic gain cross-check)
+export const CHAIN_WAIT_MAX_MS = 180000, CHAIN_POLL_MS = 2000;       // architect §3.1: the engine-held maximum wait, the wait's tick        // E-90 v1.52 ("as needed"), v1.48 (acoustic gain cross-check)
 export const LADDER_CODES = Object.freeze(['ladder-no-signal', 'watchdog-tripped']);   // audit set: 'chain-too-quiet' is the 'low-confidence' warning now
 /**
  * Display (worker-ui): expected ladder duration (s) for n channels ramping to `plannedTop` (the planned level + trim, clamped
- * to the strict cap; strictRamp; + the joint step if n > 1). An early stop (E-90) only shortens it; chain waits aren't counted.
+ * to capDbfs, the governor's effective cap — default the strict cap; strictRamp; + the joint step if n > 1). An early stop (E-90) only shortens it; chain waits aren't counted.
  */
-export function ladderDurationS(n, plannedTop = LADDER_TOP_DBFS, fs = 48000) {
-  const top = Math.min(plannedTop, STRICT_POLICY.capDbfsRms);
+export function ladderDurationS(n, plannedTop = LADDER_TOP_DBFS, fs = 48000, capDbfs = STRICT_POLICY.capDbfsRms) {   // D-064: pass governor.effectiveCapDbfs()
+  const top = Math.min(plannedTop, capDbfs);
   const step = (sumDbfs) => LADDER_AMBIENT_E70C_S + LADDER_CAPTURE_LEAD_S + strictPreambleS(sumDbfs, fs, LADDER_PRE_HOLD_S) + LADDER_HOLD_S + LADDER_CAPTURE_LEAD_S + LADDER_GAP_S;
   return n * step(top) + (n > 1 ? step(top + 10 * Math.log10(n)) : 0);   // RA-7: the joint step ramps from a −50 dBFS SUM
 }
@@ -253,6 +253,8 @@ async function runLevelLadderOnce({ adapter, client, channels, onStep = () => {}
   // the active E-14b (b) threshold (dBFS): min(−25 − MP-2 tightening, the BS-1 floor) — the governor's, as in the gate
   const micRmsAbs = () => adapter.governor.micRmsAbsDbfs ?? (WATCHDOG_RMS_ABS_DBFS - (adapter.governor.micTighteningDb ?? 0));
   const info = adapter.openInfo, fs = info.sampleRate, policy = adapter.governor.policy, token = adapter.sessionToken;
+  // D-064 (architecture §18.1): the cap in force — the governor's effective cap (a granted level-cap), read once per run
+  const capEff = adapter.governor.effectiveCapDbfs?.() ?? policy.capDbfsRms;
   if (!token) throw new SafetyError('not-open', 'adapter not open');
   // §13.5 verify ladder (channels carry inputId): plausibility against an engine-issued prediction at −50 dBFS, as its own
   // 2 s step BEFORE the ramp starts (AE F-114 / E-70: never above −50 before it passed); tweeter inputs get the probe HP
@@ -268,21 +270,21 @@ async function runLevelLadderOnce({ adapter, client, channels, onStep = () => {}
   // SAFE-2 (architecture §3.1): the ladder caps its own top at the driver limit from the approved reference gain, and a
   // driver the governor would refuse at every level (unknown gain / below the −50 floor) stops the ladder before any sound
   const limitOf = (ch) => adapter.governor.driverLimitEstimate?.(ch.out) ?? null;
-  const topFor = (ch) => { const l = limitOf(ch); return Math.min(levelDbfsRms + (ch.trimDb ?? 0), policy.capDbfsRms, adapter.governor.outputCapDbfs?.(ch.out) ?? Infinity, Number.isFinite(l?.limitDbfs) && !l.refused ? l.limitDbfs : Infinity); };   // BB-1: a black-box output's −35
+  const topFor = (ch) => { const l = limitOf(ch); return Math.min(levelDbfsRms + (ch.trimDb ?? 0), capEff, adapter.governor.outputCapDbfs?.(ch.out) ?? Infinity, Number.isFinite(l?.limitDbfs) && !l.refused ? l.limitDbfs : Infinity); };   // BB-1: a black-box output's −35
   for (const ch of channels) {
     const l = limitOf(ch);
     if (l?.refused) return { ok: false, code: l.refused, message: l.refused === 'driver-limit-unknown-gain'
       ? `output ${ch.out + 1}: its driver has confirmed power data, but the approved reference has no chain gain for this output — it doesn't play (remove the power data, or set the reference)`
       : `output ${ch.out + 1}: the driver's power limit ${l.limitDbfs.toFixed(1)} dBFS is below the −50 dBFS ladder start — it can't be played safely`, channel: ch.out, levelDbfs: null };
   }
-  const top = Math.min(levelDbfsRms, policy.capDbfsRms);                // the verify / display default
+  const top = Math.min(levelDbfsRms, capEff);                // the verify / display default
   const acousticRef = policy.acousticReference ?? null;
   // D-063: the SPL calibration of THIS mic input (E-80 one rule); the target applies only with a plausible cal
   const spl = splCalibration(micCal, { input: { label: info.inputLabel ?? null, channel: info.micChannel ?? 0 } });
   let micCheck = null, calOk = false;                                 // the silent-room plausibility, from the first ambient capture
   const hearingMax = spl.status === 'verified' ? HEARING_MAX_SPL_DB : HEARING_MAX_PROVISIONAL_SPL_DB;
   const targetCapped = Number.isFinite(targetSplDb) ? Math.min(targetSplDb, hearingMax) : Infinity;                 // v1.48 owner-rig acoustic reference (null = not evaluable)
-  const steps = [-50, -45, -40, -35].filter((l) => l <= policy.capDbfsRms + 1e-9);   // verify retry levels (F-114)
+  const steps = [-50, -45, -40, -35].filter((l) => l <= capEff + 1e-9);   // verify retry levels (F-114)
   const ladderId = {}, issued = [];
   const result = { channels: {}, sets: [] };
   let tripped = null;
@@ -395,26 +397,25 @@ async function runLevelLadderOnce({ adapter, client, channels, onStep = () => {}
   const rampStep = async ({ chs, band, amb, verifyCh = null, onHoldStart = null, chanRes = null, top, levels = null }) => {
     if (signal?.aborted) return { failed: fail('aborted', 'ladder stopped', chs[0], null) };
     const joint = chs.length > 1;
-    // architect §3.1 "Waiting in silence": before each program above the attestation level the ladder waits SILENT until a
-    // fresh FULL chain-check GO appears (the engine polls the file every ≤ 2 s — agent runs need no click) or the caller's
-    // beforeProgram resolves true (the operator path, after attestChain('operator')); false → 'aborted'; 180 s →
-    // 'chain-wait-timeout'. Nothing plays while waiting; the GO is re-validated (pull/consume) only at the start itself.
-    if (top > (adapter.governor.attestationAboveDbfsRms ?? Infinity) && (beforeProgram || adapter.governor.chainAttestationUrl)) {
+    // architect §3.1 "Waiting in silence": before each program above the attestation level the ladder waits SILENT until the
+    // caller's beforeProgram resolves true (the operator path, after attestChain('operator')); false → 'aborted'; 180 s →
+    // 'chain-wait-timeout'. Nothing plays while waiting; the governor checks the attestation at the start itself.
+    // (§19.4, D-068: the chain-check GO file the ladder also polled is deleted — operator attestations only.)
+    if (top > (adapter.governor.attestationAboveDbfsRms ?? Infinity) && beforeProgram) {
       // scope: what to pass to attestChain({ source: 'operator', verdict: 'GO', scope }) so ONE attestation covers this
       // ladder and the measurement on the same outputs (team-lead GOAL item 0, AD §85 N1)
       const info = { outs: chs.map((c) => c.out), levelDbfs: top, index: stepIndex + 1, joint, scope: { outs: channels.map((c) => c.out) } };
       // hotfix 2 (live 2026-12-24): the sequence attestation (one per ladder plan + measurement, AD §85) covers this program
-      // → no silent wait (the governor still checks it at the start); otherwise a fresh GO file or the operator's click
-      if (!adapter.governor.sequenceCovers?.(info.outs) && !(await adapter.governor.pullChainAttestation()).ok) {
+      // → no silent wait (the governor still checks it at the start); otherwise the operator's click
+      if (!adapter.governor.sequenceCovers?.(info.outs)) {
         try { onWaiting({ state: 'waiting-chain', ...info }); } catch { /* display only */ }
         let decided = null;
-        if (beforeProgram) Promise.resolve().then(() => beforeProgram(info)).then((v) => { decided ??= v === true ? 'operator' : 'abort'; }, () => { decided ??= 'abort'; });
+        Promise.resolve().then(() => beforeProgram(info)).then((v) => { decided ??= v === true ? 'operator' : 'abort'; }, () => { decided ??= 'abort'; });
         const t0 = Date.now(), wait = Math.min(CHAIN_WAIT_MAX_MS, chainWaitMs ?? CHAIN_WAIT_MAX_MS);
         while (!decided) {
           if (signal?.aborted) return { failed: fail('aborted', 'ladder stopped while waiting for the chain check', joint ? null : chs[0], null) };
-          if (Date.now() - t0 >= wait) return { failed: fail('chain-wait-timeout', `no fresh chain check (GO) within ${(wait / 1000).toFixed(0)} s before the program at ${top.toFixed(1)} dBFS`, joint ? null : chs[0], null) };
+          if (Date.now() - t0 >= wait) return { failed: fail('chain-wait-timeout', `no chain attestation within ${(wait / 1000).toFixed(0)} s before the program at ${top.toFixed(1)} dBFS`, joint ? null : chs[0], null) };
           await new Promise((r) => setTimeout(r, Math.min(CHAIN_POLL_MS, wait / 20)));
-          if (!decided && (await adapter.governor.pullChainAttestation()).ok) decided = 'file';
         }
         if (decided === 'abort') return { failed: fail('aborted', 'the ladder was stopped before a program above the attestation level', joint ? null : chs[0], null) };
         try { onWaiting({ state: 'resumed', by: decided, ...info }); } catch { /* display only */ }
@@ -429,7 +430,6 @@ async function runLevelLadderOnce({ adapter, client, channels, onStep = () => {}
                                        index: stepIndex, verify, probe: false, ramp: true, joint, preHoldS: LADDER_PRE_HOLD_S, expected: null, used: false, dead: false, confirm: result,
                                        ...(joint ? { levels: { ...levels } } : {}) });
     issued.push(stepHandle);
-    if (top > (adapter.governor.attestationAboveDbfsRms ?? Infinity)) await adapter.governor.pullChainAttestation();   // D-056
     const pb = adapter.play(prog, { startFrame: adapter.nowFrame() + Math.round(LADDER_CAPTURE_LEAD_S * fs), ladder: stepHandle });   // BUG-124: the ramp's check stream starts with it
     const env = pb.envelope ?? null, P = pb.preambleFrames ?? 0, N = pb.durationFrames, F = Math.round(0.05 * fs), L = prog.periodSamples;
     const levelAt = (k) => top + envelopeDbAt(env, k);                  // the loudest output's level at program frame k
@@ -854,7 +854,7 @@ async function runLevelLadderOnce({ adapter, client, channels, onStep = () => {}
       const rec = (level, st) => { const step = { levelDbfs: level, rmsDbfs: st.rmsDbfs, peakDbfs: st.peakDbfs, inBandDbfs: db10(Math.max(st.inBand - amb.inBand, 1e-300)) }; r.steps.push(step); onStep({ out: ch.out, ...step }); };
       e70[ch.out] = { verdict: null, marginDb: null, cInDb: null, cOutDb: null, slopeCheck: amb.noisy ? 'correlation' : 'energy', confirmed: false };
       const topC = topFor(ch);
-      { const l = limitOf(ch); if (l && !l.refused && l.limitDbfs < Math.min(levelDbfsRms + (ch.trimDb ?? 0), policy.capDbfsRms) - 1e-9) e70[ch.out].limitedBy = { code: 'driver-limit-estimate', limitDbfs: l.limitDbfs, driverId: l.driverId }; }   // QE 5: never silent
+      { const l = limitOf(ch); if (l && !l.refused && l.limitDbfs < Math.min(levelDbfsRms + (ch.trimDb ?? 0), capEff) - 1e-9) e70[ch.out].limitedBy = { code: 'driver-limit-estimate', limitDbfs: l.limitDbfs, driverId: l.driverId }; }   // QE 5: never silent
       const res = await rampStep({ chs: [ch], band, amb, verifyCh: verify ? ch : null, onHoldStart: rec, chanRes: e70[ch.out], top: topC });   // the start hold: reported when it ends
       if (res.failed) return res.failed;
       const confLevel = res.early ? res.early.lv : topC;                // E-90: the confirmed level = the window centre (early) or the top
@@ -936,7 +936,7 @@ async function runLevelLadderOnce({ adapter, client, channels, onStep = () => {}
                                  positionId: typeof meta?.positionId === 'string' && meta.positionId ? meta.positionId : null });   // expiry: monotonic; display: wall clock; AD §96: where the ladder ran
     for (const h of issued) data.get(h).dead = true;                  // step handles end with the ladder
     tEvent('ladder-done', { outs: channels.map((c) => c.out), warnings });
-    return { ok: true, code: null, handle, summary: ladderSummary(handle), warnings: [...warnings], warningOuts: structuredClone(warningOuts), info: [...infos], infoOuts: structuredClone(infoOuts), micCheck, channels: structuredClone(e70), referenceInvalidated: structuredClone(referenceInvalidated) };
+    return { ok: true, code: null, handle, summary: ladderSummary(handle), overrides: [...adapter.governor.activeOverrides?.() ?? []], warnings: [...warnings], warningOuts: structuredClone(warningOuts), info: [...infos], infoOuts: structuredClone(infoOuts), micCheck, channels: structuredClone(e70), referenceInvalidated: structuredClone(referenceInvalidated) };
    } catch (e) {
     // QE: a capture that fails anywhere (ambient, hold, plausibility) is RETURNED like every ladder failure, never thrown
     if (e?.code === 'capture-late' || e?.code === 'capture-gap' || e?.code === 'ladder-checks-failed') return fail(e.code, e.message, null, null);   // AD: a bounded DSP batch too
