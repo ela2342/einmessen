@@ -5,7 +5,7 @@
 // owner's REW session) and ships everything to the server once a second. PLAYS NOTHING: no source node but the mic, nothing
 // connected to the destination, and the context has no output device (sinkId 'none' where supported).
 // URL parameters: ?mic=<regex on the device label, default umik> &cal=<repo path of the cal file>.
-import { RigCore, SERIES } from './rigcore.js';
+import { RigCore, SERIES, WIDE_SERIES, WindowLeq, rowsHtml } from './rigcore.js';
 import { CAPTURE_PROCESSOR_NAME } from '../../../src/engine/io/gate-constants.js';
 
 const P = new URLSearchParams(location.search);
@@ -57,6 +57,8 @@ async function start() {
   logLine(`${dev.label} @ ${ctx.sampleRate} Hz; cal ${CAL_PATH}; SPL offset ${core.meta.splOffsetDb?.toFixed(2)} dB (${core.meta.splStatus}); output ${sinkNone ? 'none' : 'device (nothing connected)'}`);
 
   let audio = [], audioFrame = null, seq = 0, rew = [], lastLv = {}, lastRew = null, sent = 0;
+  const leqEm = Object.fromEntries([...SERIES, ...WIDE_SERIES].filter((s) => s[s.length - 1] === 'S').map((s) => [s, new WindowLeq()]));
+  const leqRew = new WindowLeq();
   const { port1, port2 } = new MessageChannel();
   cap.port.postMessage({ type: 'port', role: 'live', port: port2 }, [port2]);
   port1.onmessage = ({ data }) => {
@@ -73,6 +75,7 @@ async function start() {
       const r = await (await fetch('/rig/rew', { cache: 'no-store' })).json();
       if (!r.cached) rew.push({ kind: 'rew', wall: r.tMidMs, ok: r.ok, error: r.error, rttMs: r.rttMs, body: r.body, pollMs });
       lastRew = r.ok ? r.body : null;
+      if (lastRew) leqRew.push(r.tMidMs / 1000, lastRew.leq, lastRew.elapsedTime);
       slow = !r.ok || r.rttMs > REW_SLOW_MS;
     } catch (e) { rew.push({ kind: 'rew', wall: wallNow(), ok: false, error: String(e), pollMs }); slow = true; }
     pollMs = slow ? Math.min(REW_MAX_POLL_MS, pollMs * 2) : REW_POLL_MS; // back off, never faster than 5 Hz
@@ -82,7 +85,10 @@ async function start() {
 
   setInterval(async () => {                                          // ship log + raw audio once a second
     const recs = core.drain().concat(rew.splice(0));
-    for (const r of recs) if (r.kind === 'em') lastLv[`${r.s}${r.g}`] = r.level;
+    for (const r of recs) if (r.kind === 'em') {
+      lastLv[`${r.s}${r.g}`] = r.level;
+      if (r.g === 'on' && leqEm[r.s] && r.leq !== null) leqEm[r.s].push(r.at, r.leq, r.n);
+    }
     const chunks = audio.splice(0), n = chunks.reduce((s, c) => s + c.length, 0);
     const buf = new Float32Array(n); let p = 0; for (const c of chunks) { buf.set(c, p); p += c.length; }
     const f0 = audioFrame; audioFrame = null;
@@ -94,7 +100,7 @@ async function start() {
       say(`running · ${(sent / ctx.sampleRate / 60).toFixed(1)} min recorded · REW ${lastRew ? `${lastRew.splWeighting}${lastRew.filter[0]} ${lastRew.spl.toFixed(1)}` : 'not readable'}`, 'ok');
     } catch (e) { say(`could not write the log: ${e.message}`, 'bad'); }
     const tb = $('levels').tBodies[0];
-    tb.innerHTML = SERIES.map((s) => `<tr><th>L${s}</th><td>${lastLv[`${s}on`]?.toFixed(1) ?? '–'}</td><td>${lastLv[`${s}off`]?.toFixed(1) ?? '–'}</td><td>${lastRew && `${lastRew.splWeighting}${lastRew.filter[0]}` === s ? lastRew.spl.toFixed(1) : ''}</td></tr>`).join('');
+    tb.innerHTML = rowsHtml({ lastLv, lastRew, leqEm, leqRew });
   }, SHIP_MS);
   say('running', 'ok');
 }
