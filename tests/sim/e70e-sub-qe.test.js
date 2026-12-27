@@ -10,7 +10,7 @@ import { runLevelLadder } from '../../src/engine/ladder.js';
 import { createEngineClient } from '../../src/engine/client.js';
 import { buildPlan } from '../../src/engine/index.js';
 import { armQe } from '../lib/topology.js';
-import { attestedGovernor } from '../lib/attest.js';
+import { attestedGovernor } from './_attest-qe.js';
 
 const TODO_V180 = { todo: 'engine-spec v1.78–v1.80 sub delta (4 s window, Z 16.5) — worker-engine' };
 const FS = 48000;

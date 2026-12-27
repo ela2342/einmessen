@@ -11,7 +11,7 @@ import { createEngineClient } from '../../src/engine/client.js';
 import { buildPlan, pinkProgram, programFromPlan } from '../../src/engine/index.js';
 import { ladderSummary } from '../../src/engine/ladder.js';
 import { armQe } from '../lib/topology.js';
-import { attestedGovernor } from '../lib/attest.js';
+import { attestedGovernor } from './_attest-qe.js';
 import { RAMP_ROOM, quietRoom } from '../unit/engine/_ladder.js';
 import { ROOMS } from '../../src/engine/io/sim-room.js';
 
