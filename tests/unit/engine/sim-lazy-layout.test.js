@@ -10,6 +10,7 @@ import assert from 'node:assert/strict';
 import { lazyLayoutBuffer, needFrames, filledFrames, LAZY_FILL_FRAMES, ROOMS, SimRoom, MicStream } from '../../../src/engine/io/sim-room.js';
 import { renderLayout, freezeLayout } from '../../../src/engine/io/layout-player-core.js';
 import { contProgram, programFromPlan, pinkProgram, SafetyGovernor } from '../../../src/engine/io/adapter.js';
+import { PERIOD_SAMPLES_BY_RATE } from '../../../src/contracts/constants.js';
 import { buildContPlan, contSequence } from '../../../src/engine/cont/stimulus.js';
 import { periodicPinkUnit } from '../../../src/engine/stimulus.js';
 import { buildPlan } from '../../../src/engine/plan.js';
@@ -183,17 +184,29 @@ test('checked periods are per-check arrays, never the engine\'s cache: a write t
   const g = new SafetyGovernor(); g.arm('k', { topology: simpleTopology([{ out: 0, kind: 'main' }, { out: 1, kind: 'main' }]) });
   const cplan = buildContPlan({ channels: [{ out: 0, levelDbfsRms: -50 }, { out: 1, levelDbfsRms: -50 }], sampleRate: fs });
   const mplan = buildPlan({ channels: [{ out: 0 }, { out: 1 }] });
+  // each case's cache is rebuilt from what its program actually uses (AD: no assumed parameters): pink from the checked
+  // provenance (seed, rate → L, HP → version), plan and cont from their plans; `scale` is the gain the period is that cache
+  // times, so the identity is proven, not assumed: period[i] === fround(cache[i mod L] × scale)
+  const pinkL = (c) => PERIOD_SAMPLES_BY_RATE[c.provenance.sampleRate], db = (x) => Math.pow(10, x / 20);
+  const ch0 = mplan.channels[0];
   const cases = [
     { kind: 'cont', make: () => contProgram({ plan: cplan, durationS: 10 }), period: (c) => c.layouts.get(0).period,
-      caches: () => { const q = contSequence({ L: cplan.L, fs, hps: [null, null] }); return [q.x, ...q.shaped.values()]; } },
+      cache: () => contSequence({ L: cplan.L, fs, hps: cplan.channels.map((c) => c.stimulusHpHz ?? null) }).x, L: () => cplan.L, scale: () => db(cplan.channels[0].levelDbfsRms) },
     { kind: 'plan', make: () => programFromPlan(mplan), period: (c) => c.layouts.get(0).period,
-      caches: () => [periodicPinkUnit({ seed: mplan.channels[0].seed, L: mplan.periodSamples, fs, bandHz: mplan.stimulusBandHz, version: mplan.stimulusVersion, hpHz: mplan.channels[0].stimulusHpHz ?? null }).x] },
+      cache: () => periodicPinkUnit({ seed: ch0.seed, L: mplan.periodSamples, fs: mplan.sampleRate, bandHz: mplan.stimulusBandHz, version: mplan.stimulusVersion, hpHz: ch0.stimulusHpHz ?? null }).x,
+      L: () => mplan.periodSamples, scale: () => db(mplan.levelDbfsRms + (ch0.trimDb ?? 0)) },
     { kind: 'pink', make: () => pinkProgram({ out: 0, levelDbfsRms: -50, durationS: 5 }), period: (c) => c.buffers.get(0),
-      caches: () => [periodicPinkUnit({ seed: 4242, L: mplan.periodSamples, fs, bandHz: [16, 21000], version: 1 }).x] },
+      cache: (c) => { const hp = c.provenance.stimulusHpHz ?? null; return periodicPinkUnit({ seed: c.provenance.seed, L: pinkL(c), fs: c.provenance.sampleRate, bandHz: [16, 21000], version: hp !== null ? 2 : 1, hpHz: hp }).x; },
+      L: (c) => pinkL(c), scale: (c) => db(c.provenance.levelDbfsRms) },
   ];
-  for (const { kind, make, period, caches } of cases) {
+  for (const { kind, make, period, cache: cacheOf, L: Lof, scale } of cases) {
     const c1 = g.check(make(), CTX), p1 = period(c1);
     assert.ok(p1 instanceof Float32Array && p1.length > 0, `${kind}: a period`);
+    const x = cacheOf(c1), L = Lof(c1), k = scale(c1);
+    assert.equal(cacheOf(c1), x, `${kind}: the rebuilt cache is the cached object (a hit, not a new unit)`);
+    let same = 0; for (let i = 0; i < 4096; i++) if (p1[i] === Math.fround(x[i % L] * k)) same++;
+    assert.equal(same, 4096, `${kind}: the checked period is that cache × its gain (the real cache: ${same} of 4096)`);
+    const caches = () => [x];
     const cache = caches(), cacheCopies = cache.map((x) => x.slice()), want = p1.slice();
     for (const x of cache) assert.notEqual(p1.buffer, x.buffer, `${kind}: the checked period is not a cache array`);
     p1.fill(0.9);                                                        // a holder of the checked program scribbles
