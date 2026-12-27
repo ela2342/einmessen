@@ -99,8 +99,8 @@ class Telemetry(unittest.TestCase):
         parts = sorted(f for f in os.listdir(serve.TELEMETRY_DIR) if f.startswith("telemetry-s1.part"))
         self.assertEqual(parts, ["telemetry-s1.part1.jsonl", "telemetry-s1.part2.jsonl", "telemetry-s1.part3.jsonl"], parts)
         self.assertEqual(len(self.lines("s1")), 1)
-        # the total cap (AD TM-2) still bounds the disk, parts included, but BUG-132: at the cap the OLDEST part makes room
-        # (it used to refuse with a 507 for good, silently)
+        # the total cap (AD TM-2) still bounds the live folder, parts included, but BUG-132: at the cap the OLDEST part is
+        # moved into archive/ (it used to refuse with a 507 for good, silently); nothing is deleted
         old = serve.TELEMETRY_MAX_TOTAL
         try:
             used = sum(os.path.getsize(os.path.join(serve.TELEMETRY_DIR, f)) for f in os.listdir(serve.TELEMETRY_DIR))
@@ -109,17 +109,22 @@ class Telemetry(unittest.TestCase):
             with contextlib.redirect_stderr(err):
                 self.assertEqual(self.post(self.batch([{"x": "d" * 400}])), 204, "at the total cap the oldest part makes room")
             left = sorted(f for f in os.listdir(serve.TELEMETRY_DIR) if f.startswith("telemetry-s1.part"))
-            self.assertNotIn("telemetry-s1.part1.jsonl", left, "the oldest part is the one deleted")
-            self.assertLessEqual(sum(os.path.getsize(os.path.join(serve.TELEMETRY_DIR, f)) for f in os.listdir(serve.TELEMETRY_DIR)),
-                                 serve.TELEMETRY_MAX_TOTAL, "the total stays under the cap")
-            self.assertIn("deleted the oldest part telemetry-s1.part1.jsonl", err.getvalue(), "the deletion is logged, not silent")
+            self.assertNotIn("telemetry-s1.part1.jsonl", left, "the oldest part is the one moved out")
+            arch = os.path.join(serve.TELEMETRY_DIR, "archive", "telemetry-s1.part1.jsonl")
+            with open(arch, encoding="utf-8") as fh:
+                self.assertEqual([json.loads(l)["rec"]["x"][:1] for l in fh], ["a"], "archived unchanged, not deleted")
+            top = [f for f in os.listdir(serve.TELEMETRY_DIR) if os.path.isfile(os.path.join(serve.TELEMETRY_DIR, f))]
+            self.assertLessEqual(sum(os.path.getsize(os.path.join(serve.TELEMETRY_DIR, f)) for f in top),
+                                 serve.TELEMETRY_MAX_TOTAL, "the live folder stays under the cap")
+            self.assertIn("moved the oldest part telemetry-s1.part1.jsonl", err.getvalue(), "the move is logged, not silent")
         finally:
             serve.TELEMETRY_MAX_TOTAL = old
 
     def test_bug132_cap_drops_oldest_parts_never_live_files(self):
         # BUG-132 (her live server, 2026-12-25 13:22 UTC): rotated parts summing past the cap stopped all telemetry. Now the
-        # oldest parts of ANY session go first (by mtime), live session files and symlinks are never touched, and the total
-        # stays ≤ the cap; only if the live files alone fill the cap is a batch refused, and that refusal is logged too.
+        # oldest parts of ANY session (by mtime) move into archive/ (team-lead: never delete her diagnostics), live session
+        # files and symlinks are never touched, the live folder stays ≤ the cap; only if the live files alone fill the cap is
+        # a batch refused, and that refusal is logged too.
         os.makedirs(serve.TELEMETRY_DIR, exist_ok=True)
         d = serve.TELEMETRY_DIR
         def mk(name, nbytes, age):
@@ -140,18 +145,31 @@ class Telemetry(unittest.TestCase):
             err = io.StringIO()
             with contextlib.redirect_stderr(err):
                 self.assertEqual(self.post(self.batch([{"x": "n" * 400}], sid="sB")), 204, "a new batch is accepted at the cap")
-            self.assertFalse(os.path.exists(oldest), "the oldest part (any session) is deleted first")
+            self.assertFalse(os.path.exists(oldest), "the oldest part (any session) moves out first")
+            with open(os.path.join(d, "archive", "telemetry-sA.part1.jsonl"), encoding="utf-8") as fh:
+                self.assertEqual(fh.read(), "x" * 1200, "archived byte for byte")
             self.assertTrue(os.path.exists(middle) and os.path.exists(newest), "only as many parts as needed")
             self.assertEqual(os.path.getsize(live_a), 500, "a live session file is never touched")
             self.assertTrue(os.path.islink(os.path.join(d, "telemetry-sZ.part9.jsonl")), "a symlinked part is never removed or followed")
             self.assertIsNotNone(self.lines("sB"), "the batch landed")
-            regular = [f for f in os.listdir(d) if not os.path.islink(os.path.join(d, f))]
+            regular = [f for f in os.listdir(d) if os.path.isfile(os.path.join(d, f)) and not os.path.islink(os.path.join(d, f))]
             self.assertLessEqual(sum(os.path.getsize(os.path.join(d, f)) for f in regular), serve.TELEMETRY_MAX_TOTAL, "≤ cap")
-            self.assertIn("deleted the oldest part telemetry-sA.part1.jsonl (1200 bytes)", err.getvalue())
+            self.assertIn("moved the oldest part telemetry-sA.part1.jsonl (1200 bytes) to archive/", err.getvalue())
+            # a second part with the same name in archive/ never overwrites the first (a .dupN name)
+            mk("telemetry-sA.part1.jsonl", 300, 400)
+            serve.TELEMETRY_MAX_TOTAL = sum(os.path.getsize(os.path.join(d, f)) for f in os.listdir(d)
+                                            if os.path.isfile(os.path.join(d, f)) and not os.path.islink(os.path.join(d, f))) + 100
+            self.assertEqual(self.post(self.batch([{"x": "o" * 400}], sid="sB")), 204)
+            self.assertTrue({"telemetry-sA.part1.dup1.jsonl", "telemetry-sA.part1.jsonl"} <= set(os.listdir(os.path.join(d, "archive"))),
+                            os.listdir(os.path.join(d, "archive")))
+            with open(os.path.join(d, "archive", "telemetry-sA.part1.jsonl"), encoding="utf-8") as fh:
+                self.assertEqual(len(fh.read()), 1200, "the earlier archived part is kept, not overwritten")
             # the live files alone fill the cap: then (and only then) a 507, and it is logged, not silent
             for f in (middle, newest):
-                os.remove(f)
-            live = sum(os.path.getsize(os.path.join(d, f)) for f in os.listdir(d) if not os.path.islink(os.path.join(d, f)))
+                if os.path.exists(f):
+                    os.rename(f, f + ".moved-by-test")
+            live = sum(os.path.getsize(os.path.join(d, f)) for f in os.listdir(d)
+                       if f.endswith(".jsonl") and os.path.isfile(os.path.join(d, f)) and not os.path.islink(os.path.join(d, f)))
             serve.TELEMETRY_MAX_TOTAL = live + 10
             err = io.StringIO()
             with contextlib.redirect_stderr(err):
