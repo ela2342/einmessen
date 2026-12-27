@@ -7,7 +7,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { SimRoom, ROOMS, MicStream } from '../../../src/engine/io/sim-room.js';
-import { pinkProgram } from '../../../src/engine/io/adapter.js';
 import { createSimAdapter } from '../../../src/engine/io/sim.js';
 import { simpleTopology } from '../../../src/engine/io/topology-guard.js';
 import { buildContPlan } from '../../../src/engine/cont/stimulus.js';
@@ -17,13 +16,14 @@ import { withLadder, confirmedOf } from './_ladder.js';
 
 const fs = 48000;
 const bytes = (x) => Buffer.from(x.buffer, x.byteOffset, x.byteLength);
+// a long test signal (the recorder only needs buffers and a gain): white noise at about −40 dBFS RMS, fades of 50 ms
+const noise = (n, seed) => { let x = seed >>> 0; const b = new Float32Array(n); for (let i = 0; i < n; i++) { x ^= x << 13; x ^= x >>> 17; x ^= x << 5; b[i] = ((x >>> 0) / 4294967296 - 0.5) * 0.035; } return b; };
+const fadesOf = (n) => { const F = Math.round(0.05 * fs);
+  return { gainAt: (k) => (k < 0 || k >= n ? 0 : k < F ? k / F : k >= n - F ? (n - 1 - k) / F : 1), gainConst: (o, m) => (o >= F && o + m <= n - F ? 1 : null) }; };
 
 test('the windowed recorder is bit-identical to the old full path — windows at 0, 2 s, 17 s and 37 s of a 40 s program; drift 8 ppm, an insertion, fades', () => {
   const room = new SimRoom({ ...ROOMS.slip, channels: { 0: ROOMS.default.channels[0], 1: ROOMS.default.channels[2] }, noise: { rmsDbfs: -80, color: 'pink', seed: 4 } });
-  const a = pinkProgram({ out: 0, levelDbfsRms: -40, durationS: 40 }), b = pinkProgram({ out: 1, levelDbfsRms: -40, durationS: 40 });
-  const buffers = new Map([[0, a.buffers.get(0)], [1, b.buffers.get(1)]]), fd = a.fade, F = fd.fadeFrames;
-  const gainAt = (k) => (k < 0 || k >= fd.endFrame ? 0 : k < F ? k / F : k >= fd.fadeOutStartFrame ? (fd.endFrame - 1 - k) / F : 1);
-  const gainConst = (o, m) => (o >= F && o + m <= fd.fadeOutStartFrame ? 1 : null);   // as sim.js steadyGain: 1 on the plateau
+  const N = 40 * fs, buffers = new Map([[0, noise(N, 7)], [1, noise(N, 9)]]), { gainAt, gainConst } = fadesOf(N);   // gainConst as sim.js steadyGain: 1 on the plateau
   for (const startS of [0, 2, 17, 37]) {
     const r0 = Math.round(startS * fs) - (startS === 0 ? 24000 : 0), n = 2 * fs;
     const part = { buffers, r0, gainAt, gainConst };
@@ -34,8 +34,8 @@ test('the windowed recorder is bit-identical to the old full path — windows at
 
 test('each window costs about the same early and late in a long program (linear, not quadratic)', () => {
   const room = new SimRoom({ channels: { 0: ROOMS.default.channels[0] }, driftPpm: 8 });
-  const p = pinkProgram({ out: 0, levelDbfsRms: -40, durationS: 100 }), fd = p.fade, F = fd.fadeFrames;
-  const part = (r0) => ({ buffers: p.buffers, r0, gainAt: (k) => (k < 0 || k >= fd.endFrame ? 0 : k < F ? k / F : k >= fd.fadeOutStartFrame ? (fd.endFrame - 1 - k) / F : 1), gainConst: (o, m) => (o >= F && o + m <= fd.fadeOutStartFrame ? 1 : null) });
+  const N = 100 * fs, buffers = new Map([[0, noise(N, 3)]]), g = fadesOf(N);
+  const part = (r0) => ({ buffers, r0, ...g });
   const cost = (startS) => { const t0 = performance.now(); new MicStream(room, [part(startS * fs)], 2 * fs).produce(2 * fs); return performance.now() - t0; };
   cost(5);                                                              // warm
   const early = Math.min(cost(5), cost(6)), late = Math.min(cost(90), cost(91));
