@@ -119,3 +119,11 @@ test('ux-spec v1.126: a new ladder that drops speakers of the current valid one 
   assert.equal(ladderReplacesText({ ...cur, invalidatedBy: 'watchdog' }, [2], nameOf), null, 'no valid earlier ladder');
   assert.equal(ladderReplacesText(null, [0], nameOf), null);
 });
+
+test('ux-spec v1.215 §5.6: an engine timeout on the operator pause (chain-wait-timeout) reads like an unused ask, ladder and verify run', async () => {
+  const { readFileSync } = await import('node:fs');
+  const l = readFileSync(new URL('../../../src/ui/services/ladder.js', import.meta.url), 'utf8');
+  assert.match(l, /if \(\(res\.code === 'aborted' && pausedBefore\) \|\| res\.code === 'chain-wait-timeout'\) \{[\s\S]{0,300}const text = `Ladder ended before \$\{drv\}: no chain check\. Start the ladder again to continue\.`;/);
+  const v = readFileSync(new URL('../../../src/ui/services/verify.js', import.meta.url), 'utf8');
+  assert.match(v, /\(\(lad\.code === 'aborted' && pausedBefore\) \|\| lad\.code === 'chain-wait-timeout'\)\)[\s\S]{0,200}`Run ended before \$\{pausedBefore \|\| names\}: no chain check\. Nothing was saved\.`/);
+});

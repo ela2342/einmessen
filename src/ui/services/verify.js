@@ -158,8 +158,8 @@ export function createVerifyService({ store, audio, getEngine, design, db, toast
       } catch (e) { lad = { ok: false, code: e.code || 'error', message: e.message }; }
       finally { if (lh.active()) lh.end(); }
       if (ctl !== myCtl || myCtl.signal.aborted) { setV((v) => ({ ...v, phase: 'idle', error: pausedBefore ? { code: 'chain-pause-ended', text: `Run ended before ${pausedBefore}: no chain check. Nothing was saved.` } : { code: 'stopped', text: 'Stopped.' } })); return { ok: false }; }
-      if (!lad.ok && lad.code === 'aborted' && pausedBefore) {   // ux-spec v1.62 §5.6: ended at a chain-check pause
-        setV((v) => ({ ...v, phase: 'idle', error: { code: 'chain-pause-ended', text: `Run ended before ${pausedBefore}: no chain check. Nothing was saved.` } }));
+      if (!lad.ok && ((lad.code === 'aborted' && pausedBefore) || lad.code === 'chain-wait-timeout')) {   // ux-spec v1.62 / v1.215 §5.6: ended at a chain-check pause
+        setV((v) => ({ ...v, phase: 'idle', error: { code: 'chain-pause-ended', text: `Run ended before ${pausedBefore || names}: no chain check. Nothing was saved.` } }));
         return { ok: false, code: 'chain-pause-ended' };
       }
       if (!lad.ok) {

@@ -303,8 +303,10 @@ export function createLadderService({ store, audio, getEngine, planFor }) {
     }
     const lr = get().ladder && get().ladder.ramp;
     const wayOf = (o) => { const c = s.setup.channels.find((q) => q.out === o); return c ? (c.way || c.kind || c.role || null) : null; };
-    if (res.code === 'aborted' && pausedBefore) {   // ux-spec v1.62 §5.6: the operator ended the sequence at a pause
-      const text = `Ladder ended before ${pausedBefore}: no chain check. Start the ladder again to continue.`;
+    // ux-spec v1.62 §5.6: the operator ended the sequence at a pause; v1.215: an engine timeout on that pause reads the same
+    if ((res.code === 'aborted' && pausedBefore) || res.code === 'chain-wait-timeout') {
+      const drv = pausedBefore || (res.channel !== null && res.channel !== undefined ? nameOf(typeof res.channel === 'object' ? res.channel.out : res.channel) : 'the next driver');
+      const text = `Ladder ended before ${drv}: no chain check. Start the ladder again to continue.`;
       setL((l) => ({ ...l, phase: 'failed', result, current: null, ramp: null, error: { text, code: 'chain-pause-ended' } }));
       return { ok: false, reason: text, code: 'chain-pause-ended' };
     }
