@@ -14,10 +14,14 @@ class SlotTest(unittest.TestCase):
         self.procs = []
 
     def tearDown(self):
-        for p in self.procs:
+        for p in self.procs:                                # SIGTERM first: slot.py forwards it, so no holder child is orphaned
             if p.poll() is None:
-                p.kill()
-            p.wait()
+                p.terminate()
+        for p in self.procs:
+            try:
+                p.wait(10)
+            except subprocess.TimeoutExpired:
+                p.kill(); p.wait()
         shutil.rmtree(self.d, ignore_errors=True)
 
     def start(self, *args):
