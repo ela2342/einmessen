@@ -88,16 +88,26 @@ export function createContService({ store, audio, getEngine, getLadder, getLive,
     if (sess) return { ok: false, reason: '✕ Not started: a continuous take is already running. Finish it, or press STOP to end it.' };
     try { sess = eng.startContinuous({ adapter: audio.adapter.raw, ladder: getLadder().handle, plan, durationS: CONT_FIRST_CHUNK_S, record }); }
     catch (e) { sess = null; return { ok: false, reason: safetyCodeText(e.code, e) || e.message, code: e.code }; }
-    const my = sess, names = new Map(get().session.setup.channels.map((c) => [c.out, c.name]));
-    const top = Math.max(...plan.channels.map((c) => c.levelDbfsRms));
-    // the band shows the elapsed time only (open-ended); the backstop follows each engine-continued part
-    handle = audio.beginExternal({ kind: 'cont', label: `Measure ${positionId} · continuous · ${outs.map((o) => names.get(o) || o + 1).join(' ')}`, outs, levelDbfs: top,
-      durationS: CONT_FIRST_CHUNK_S, outputEndsS: CONT_FIRST_CHUNK_S + 0.5, openEnded: true }, () => { my.stop(); });
-    publish(null);   // QE: a new take never shows the previous take's feed (loops, curves, Q10) for a moment
-    setC((c) => ({ ...c, phase: 'running', positionId, startedAt: Date.now(), loopS: loopSeconds(plan), stopReason: null, stopMessage: null }));
-    latch = latestPerFrame((ev) => { if (sess === my) publish(ev); }, { ...(raf ? { raf } : {}), ...(caf ? { caf } : {}) });
-    offs = [my.on('chunk', (x) => onChunk(my, x)), my.on('stopped', (x) => ended(my, x))];
-    feedOff = my.subscribe(getLive(), { averaging: get().cont?.averaging ?? CONT_DEFAULT_AVERAGING }, (ev) => latch && latch.push(ev));
+    const my = sess;
+    // AD (set3): a refusal always means nothing plays. A throw after startContinuous (beginExternal, the subscription, …)
+    // stops the engine take and tears down before it is reported as not started
+    try {
+      const names = new Map(get().session.setup.channels.map((c) => [c.out, c.name]));
+      const top = Math.max(...plan.channels.map((c) => c.levelDbfsRms));
+      // the band shows the elapsed time only (open-ended); the backstop follows each engine-continued part
+      handle = audio.beginExternal({ kind: 'cont', label: `Measure ${positionId} · continuous · ${outs.map((o) => names.get(o) || o + 1).join(' ')}`, outs, levelDbfs: top,
+        durationS: CONT_FIRST_CHUNK_S, outputEndsS: CONT_FIRST_CHUNK_S + 0.5, openEnded: true }, () => { my.stop(); });
+      publish(null);   // QE: a new take never shows the previous take's feed (loops, curves, Q10) for a moment
+      setC((c) => ({ ...c, phase: 'running', positionId, startedAt: Date.now(), loopS: loopSeconds(plan), stopReason: null, stopMessage: null }));
+      latch = latestPerFrame((ev) => { if (sess === my) publish(ev); }, { ...(raf ? { raf } : {}), ...(caf ? { caf } : {}) });
+      offs = [my.on('chunk', (x) => onChunk(my, x)), my.on('stopped', (x) => ended(my, x))];
+      feedOff = my.subscribe(getLive(), { averaging: get().cont?.averaging ?? CONT_DEFAULT_AVERAGING }, (ev) => latch && latch.push(ev));
+    } catch (e) {
+      try { my.stop(); } catch { /* already gone */ }
+      teardown(); sess = null; publish(null);
+      setC((c) => ({ ...c, phase: 'idle', stopReason: null, stopWhere: null, stopMessage: null }));   // the refusal line says why
+      throw e;   // start() turns it into the refusal with its reason
+    }
     return { ok: true };
   }
 

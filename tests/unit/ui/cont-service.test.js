@@ -204,3 +204,26 @@ test('a start refused or failing during preparation goes back to idle with its r
   assert.match(v, /services\.cont\.start\(p\.id\)[^\n]*if \(!r\.ok\) store\.set\([^\n]*\[p\.id\]: \{ code: 'refused', message: r\.reason \}/);
   assert.match(v, /err\.code === 'refused' \? err\.message/);
 });
+
+test('AD (set3): a throw after the engine take started stops that take, so a refusal always means nothing plays', async () => {
+  for (const where of ['beginExternal', 'subscribe']) {
+    const r = rig();
+    let stops = 0;
+    const s0 = r.session0, stop0 = s0.stop;
+    s0.stop = () => { stops++; stop0(); };
+    if (where === 'subscribe') s0.subscribe = () => { throw new Error('subscribe failed'); };
+    const { createContService } = await import('../../../src/ui/services/cont.js');
+    const store = r.store;
+    const ext = [];
+    const audio = { blockReason: () => null, adapter: { raw: {} },
+      beginExternal: (spec, stop) => { if (where === 'beginExternal') throw new Error('band failed'); ext.push(spec); let on = true; return { active: () => on, end: () => { on = false; }, extendTo: () => {}, stop }; } };
+    const svc = createContService({ store, audio, getEngine: async () => ({ buildContPlan: ({ channels, sampleRate }) => ({ kind: 'cont', sampleRate, L: 131072, channels }), startContinuous: () => s0 }),
+      getLadder: () => ({ handle: {}, summary: { channels: { 0: { confirmedDbfs: -30 }, 1: { confirmedDbfs: -30 }, 2: { confirmedDbfs: -30 } } } }), getLive: () => ({}), measure: { toReview() {}, keep: async () => {} }, getClient: async () => 'client', raf: () => 1, caf: () => {} });
+    const res = await svc.start('P1');
+    assert.equal(res.ok, false, where);
+    assert.equal(res.reason, where === 'beginExternal' ? 'band failed' : 'subscribe failed');
+    assert.equal(stops, 1, `${where}: the engine take is stopped`);
+    assert.equal(store.get().cont.phase, 'idle', `${where}: back to idle, not 'running'`);
+    assert.deepEqual(await svc.start('P1').then((x) => x.reason !== '✕ Not started: a continuous take is already running. Finish it, or press STOP to end it.'), true, `${where}: no session left behind`);
+  }
+});
