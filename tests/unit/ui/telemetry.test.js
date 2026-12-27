@@ -199,3 +199,23 @@ test('BUG-099: the input settings and SPL state are posted at the start and agai
   assert.deepEqual(off, []);
   assert.doesNotThrow(() => createTelemetryService({ audio, poster: { push() { throw new Error('x'); }, state: () => 'on', close() {} }, store }));
 });
+
+test('AD (set3): a batch refused for its content (400, 413, other 4xx) is dropped and counted, never retried in front of later records; 429 retries', async () => {
+  for (const status of [400, 413, 404]) {
+    const bodies = [], timers = [];
+    const fetch = (u, i) => { bodies.push(JSON.parse(i.body).records); return Promise.resolve(bodies.length === 1 ? { ok: true, status: 204 } : bodies.length === 2 ? { ok: false, status } : { ok: true, status: 204 }); };
+    const p = createTelemetryPoster({ location: LOC, fetch, setTimeout: (fn, ms) => { timers.push([fn, ms]); return timers.length; }, clearTimeout: () => {} });
+    await tick();
+    p.push({ v: 1, seq: 1 }); timers.shift()[0](); await tick();
+    assert.equal(p.failing(), false, `${status}: not a retry state`); assert.equal(p.dropped(), 1);
+    p.push({ v: 1, seq: 2 });
+    const [fn, ms] = timers.shift(); assert.equal(ms, 1000, 'the next batch on the normal timer'); fn(); await tick();
+    assert.deepEqual(bodies.at(-1), [{ v: 1, seq: 2 }], `${status}: the refused batch is not sent again`);
+  }
+  const timers = [];
+  let n = 0;
+  const p = createTelemetryPoster({ location: LOC, fetch: () => Promise.resolve(++n === 1 ? { ok: true } : { ok: false, status: 429 }), setTimeout: (fn, ms) => { timers.push([fn, ms]); return 1; }, clearTimeout: () => {} });
+  await tick();
+  p.push({ v: 1 }); timers.shift()[0](); await tick();
+  assert.equal(p.failing(), true); assert.equal(timers[0][1], 2000, '429: retried after 2 s'); assert.equal(p.dropped(), 0);
+});
