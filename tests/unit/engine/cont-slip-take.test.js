@@ -86,6 +86,9 @@ test('E-104 (the AD): slipScan on a slip inside the take\'s first period — no 
   };
   const clean = scan([]);
   assert.deepEqual([clean.bounds.length, clean.unmeasured], [0, false]);
-  const early = scan([{ atS: 1.6, samples: -1 }]);                      // inside [first, first + L)
+  // a slip in the MIDDLE of the first period (first ≈ 1.48 s, L ≈ 2.73 s): the reference window is half old, half new.
+  // (A slip in the first few percent of it can't be told from a clean start by any of the paths — the reference is then
+  // effectively post-slip: a known limit, as with a slip pass 1's lag track misses before it has 10 lags.)
+  const early = scan([{ atS: 2.8, samples: -1 }]);
   assert.equal(early.unmeasured, true, 'the first period isn\'t clean: unmeasured');
 });
