@@ -365,7 +365,10 @@ def finish_continuous(page, pos_index):
         page.wait_for_timeout(500)
     check(f"P{pos_index + 1} continuous: {CONT_LOOPS} loops reached before Finish take", loops >= CONT_LOOPS, f"{loops} loops after {time.time() - t0:.0f} s")
     # the live view names the session's drivers (74f8206 showed "Out 1/2/3" and white curves after the worker-built start)
-    names = driver_names(SETUP_TOPO) if SETUP_TOPO else []
+    # the CURRENT session's names: its topology's drivers, or (a black-box session without a topology) its channel names
+    names = page.evaluate(f"""async () => {{ const st = {CTX}.store.get().session?.setup || {{}};
+        const d = (st.topology?.drivers || []).map((x) => x.name).filter(Boolean);
+        return d.length ? d : (st.channels || []).map((c) => c.name || c.role).filter(Boolean); }}""")
     live = page.locator("[data-testid=cont-live]")
     live_txt = live.first.inner_text() if live.count() else ""
     missing = [n for n in names if n not in live_txt]
