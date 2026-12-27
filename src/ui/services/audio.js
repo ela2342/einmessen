@@ -9,7 +9,7 @@ import { setIn } from '../state/store.js';
 import { nextLevel, levelOnLoad, effective, LEVEL_DEFAULT } from './level.js';
 import { createMockAdapter } from './mock-adapter.js';
 import { createEngineBridge } from './engine-bridge.js';
-import { watchdogText, confirmedCeilingText } from './ladder.js';
+import { watchdogText, watchdogAfterEndText, confirmedCeilingText } from './ladder.js';
 import { outputGuard, topologyFromChannels, driverLimitText } from '../state/topology.js';
 import { hpRule, setupPatchFor } from './routing.js';
 import { validateTopology } from '../../contracts/session.js';
@@ -143,6 +143,7 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
   let disarmedBy = null;             // the governor's last disarm reason ('watchdog-…' → WATCHDOG_REARM_WHY); null once armed
   let disarmRisk = null;             // its structured risk { code, … } for a riskier setup change (display only)
   let lastGateTripAt = 0;            // when the output gate last muted because the main thread stopped answering (ms)
+  let endedProgram = null;           // BUG-064: the Identify / level check that just ended normally { kind, driver, levelDbfs }; until the next start
   let lastWatchdogAt = 0;            // when the acoustic watchdog last tripped (ms): the order of the two decides the stop text
   let lastRaiseAt = -Infinity;
   const stopListeners = new Set();   // notified after every effective stop (reason): the measure service discards its run
@@ -224,6 +225,10 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
     // BUG-047 (AD §35): the safety display shows only the governor-checked program of the adapter ('playing' event)
     a.on && a.on('playing', (ev) => {
       setAudio((x) => ({ ...x, checked: ev && ev.playing ? ev : null }));
+      if (ev && ev.playing && current && current.program) {   // BUG-064: the governor-checked level of this program (BUG-047)
+        const lv = Math.max(...(ev.outs || []).map((o) => ev.levelDbfsRms && ev.levelDbfsRms[o]).filter(Number.isFinite));
+        if (Number.isFinite(lv)) current.program.levelDbfs = lv;
+      }
       if (ev && ev.playing && ev.chainAttestation && ev.chainAttestation.source === 'operator') setChainCheck(null);   // used by this start
     });
     // AD HD-1 / HOLD-1 (E-90): the ladder lowered the running program and holds it; the band shows the held level
@@ -244,11 +249,13 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
         const driver = pl && pl.names && pl.names.length === 1 ? pl.names[0] : null;
         // the governor-checked level that was playing (never the UI's intent, BUG-047)
         const lvWd = ck && ck.playing ? Math.max(...ck.outs.map((o) => ck.levelDbfsRms[o]).filter(Number.isFinite)) : null;
+        const after = !current && !pl && e.reason !== 'checks-stalled' ? endedProgram : null;   // BUG-064: nothing playing, the program had ended
+        endedProgram = null;
         lastWatchdogAt = Date.now();
         disarmedBy = `watchdog-${e.reason || '?'}`;   // the engine disarmed before emitting; the start buttons name the cause
         stopAll('watchdog', { code: e.reason === 'checks-stalled' ? 'checks-stalled' : 'watchdog-tripped' });   // AD KS-1: the governor alone decides whether the attestation survives (synchronous: inside the stall event)
         store.set((s) => {
-          let n = setIn(s, ['ui', 'banner'], { kind: 'error', text: watchdogText(e.reason, driver, Number.isFinite(lvWd) ? lvWd : null), code: `watchdog-tripped (${e.reason || '?'})` });
+          let n = setIn(s, ['ui', 'banner'], { kind: 'error', text: after ? watchdogAfterEndText(e.reason, after) : watchdogText(e.reason, driver, Number.isFinite(lvWd) ? lvWd : null), code: `watchdog-tripped (${e.reason || '?'})` });
           return n;
         });
         for (const fn of watchdogListeners) { try { fn(e); } catch { /* listeners never break the stop path */ } }   // the ladder becomes stale
@@ -295,6 +302,7 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
     if (current !== entry) return;
     clearTimeout(entry.backstop);
     current = null;
+    if (entry.program) endedProgram = { ...entry.program };   // BUG-064: a trip on its tail names it
     setAudio((a) => ({ ...a, playing: null, outputState: idleState() }));
   }
 
@@ -381,6 +389,7 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
    */
   /** Live bug 2026-12-24: a new output clears the previous run's watchdog banner and stop reason (they'd look current). */
   function clearStaleStop() {
+    endedProgram = null;   // BUG-064: a new start ends the "just ended" record
     store.set((st) => (st.ui.banner && /^watchdog-tripped/.test(st.ui.banner.code || '') ? setIn(st, ['ui', 'banner'], null) : st));
     if (get().audio.stopReason) setAudio((a) => ({ ...a, stopReason: null }));
   }
@@ -451,10 +460,13 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
     }
     useChainCheck(levels[out]);
     setAudio((a) => ({ ...a, levelCheckNote: null }));
-    const entry = { playback, kind };
+    const entry = { playback, kind, program: { kind, driver: ch ? ch.name : String(out + 1), levelDbfs: null } };
     entry.backstop = setTimeout(() => { if (current === entry) stopAll('backstop'); }, (durationS + BACKSTOP_EXTRA_S) * 1000);
     current = entry;
     clearStaleStop();
+    { const ck = get().audio.checked;   // the 'playing' event may come inside play(), before current was set
+      const lv = ck && ck.playing ? Math.max(...(ck.outs || []).map((o) => ck.levelDbfsRms && ck.levelDbfsRms[o]).filter(Number.isFinite)) : null;
+      if (Number.isFinite(lv)) entry.program.levelDbfs = lv; }
     playback.done.then(() => onEnded(entry));
     const label = kind === 'levelCheck' ? `Level check ${ch ? ch.name : out + 1}` : `Identify ${ch ? ch.name : out + 1}`;
     setAudio((a) => ({ ...a, refusal: null, outputState: 'playing',
