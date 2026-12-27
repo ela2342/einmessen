@@ -126,7 +126,7 @@ export function TopBar() {
     };
     // Decide from the EXPANDED layout every time (no remembered width: the cause can shrink, e.g. a band text or font change).
     // Each level is tried on the live layout (forced layout, no paint in between); the first that fits wins.
-    const check = () => {
+    const check = (setLevel = setYieldLevel) => {
       if (!el.isConnected) return;
       const header = el.parentElement;
       const had = YIELD_ALL.filter((c) => header.classList.contains(c));
@@ -136,9 +136,18 @@ export function TopBar() {
         if (excess() <= 1) { pick = i; break; }
       }
       for (const c of YIELD_ALL) header.classList.toggle(c, had.includes(c));
-      setYieldLevel(pick);
+      setLevel(pick);
     };
-    const ro = new ResizeObserver(() => { check(); sig = widths(); });
+    // team-lead (ladder-end chain, worker-live ×4 on 0822573: widths() forced a 22–36 ms layout in its timer task): every
+    // look runs in a ResizeObserver callback, i.e. after the browser's own layout, so the reads are cheap. A structural
+    // change re-arms the observer on the group (a re-observed element is reported once after the next layout), so text that
+    // grows inside a box that doesn't change size is still looked at. A new level is applied in the next frame, outside the
+    // observer's loop (applying it inside resized the observed group again: "ResizeObserver loop completed with undelivered
+    // notifications"); the full search runs only when the deciding widths changed.
+    let sig = null, pend = 0;
+    const applyNextFrame = (pick) => { if (pend) cancelAnimationFrame(pend); pend = requestAnimationFrame(() => { pend = 0; setYieldLevel(pick); }); };
+    const look = () => { if (!el.isConnected) return; const w = widths(); if (w === sig) return; check(applyNextFrame); sig = widths(); };
+    const ro = new ResizeObserver(() => look());
     const observeAll = () => {
       ro.observe(el);
       const band = el.parentElement && el.parentElement.querySelector('[data-testid=output-band]');
@@ -148,23 +157,19 @@ export function TopBar() {
     observeAll();
     // BUG-095 profile (worker-live, CPU ×4): the band's text changes every second while playing (clock, ramp level); a full
     // yield search (up to 9 forced layouts) per change made 51–80 ms tasks. Only structural (child-list) mutations are
-    // observed, coalesced into one look per animation frame, and the search runs only when the widths that decide it changed.
-    // team-lead (ladder-end chain): the look runs as a task of its own (raf → setTimeout 0), so the task that changed the
-    // DOM ends first and a due heartbeat (or the frame) can come in between. widths() may still force a layout if the timer
-    // runs before the next rendering step (AD); the gain claimed is the split, not a layout-free look
-    let sig = null, scheduled = 0, tmo = 0;
+    // observed; they re-arm the ResizeObserver (one look after the next layout), and the search runs only when the widths
+    // that decide it changed.
     const widths = () => {
       const header = el.parentElement, band = header && header.querySelector('[data-testid=output-band]'), nav = el.querySelector('.stepnav');
       return `${el.clientWidth}|${el.scrollWidth}|${nav ? nav.scrollWidth : 0}|${band ? `${band.clientWidth}/${band.scrollWidth}` : 0}|${header ? header.clientWidth : 0}`;
     };
-    const checkIfChanged = () => { tmo = 0; if (!el.isConnected) return; const w = widths(); if (w === sig) return; check(); sig = widths(); };
     const mo = new MutationObserver((recs) => {
       if (recs.some((r) => r.type === 'childList')) observeAll();
-      if (!scheduled && !tmo) scheduled = requestAnimationFrame(() => { scheduled = 0; tmo = setTimeout(checkIfChanged, 0); });
+      ro.unobserve(el); ro.observe(el);   // re-arm: one report after the next layout, and the look then reads it clean
     });   // band content changes (state, label) can change its width
     mo.observe(el.parentElement, { subtree: true, childList: true });   // team-lead: no characterData (the clock/ramp text ticks); width changes reach the ResizeObserver on the band and the steps
     check(); sig = widths();
-    return () => { ro.disconnect(); mo.disconnect(); if (scheduled) cancelAnimationFrame(scheduled); if (tmo) clearTimeout(tmo); };
+    return () => { ro.disconnect(); mo.disconnect(); if (pend) cancelAnimationFrame(pend); };
   }, []);
   const yc = YIELD_LEVELS[yieldLevel] || [];
   return html`<header class=${`topbar${live ? ' live' : ''}${yc.map((c) => ` ${c}`).join('')}`} data-testid="topbar"

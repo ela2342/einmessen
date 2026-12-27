@@ -97,10 +97,15 @@ test('the memo\'s premise: every topology writer leaves its (deep-frozen) input 
   }
 });
 
-test('team-lead (ladder-end chain): the top bar\'s structural look runs after the frame as its own task, cancelled on cleanup', async () => {
+test('team-lead (ladder-end chain): the top bar looks only in ResizeObserver callbacks (after layout); a structural change re-arms it; a new level is applied in the next frame', async () => {
   const { readFileSync } = await import('node:fs');
   const tb = readFileSync(new URL('../../../src/ui/components/topbar.js', import.meta.url), 'utf8');
-  assert.match(tb, /if \(!scheduled && !tmo\) scheduled = requestAnimationFrame\(\(\) => \{ scheduled = 0; tmo = setTimeout\(checkIfChanged, 0\); \}\);/);
-  assert.match(tb, /if \(scheduled\) cancelAnimationFrame\(scheduled\); if \(tmo\) clearTimeout\(tmo\);/);
-  assert.match(tb, /const ro = new ResizeObserver\(\(\) => \{ check\(\); sig = widths\(\); \}\);/, 'a real size change still re-checks at once');
+  assert.match(tb, /const ro = new ResizeObserver\(\(\) => look\(\)\);/);
+  assert.match(tb, /const look = \(\) => \{ if \(!el\.isConnected\) return; const w = widths\(\); if \(w === sig\) return; check\(applyNextFrame\); sig = widths\(\); \};/);
+  assert.match(tb, /ro\.unobserve\(el\); ro\.observe\(el\);   \/\/ re-arm/);
+  assert.match(tb, /pend = requestAnimationFrame\(\(\) => \{ pend = 0; setYieldLevel\(pick\); \}\);/);
+  assert.match(tb, /return \(\) => \{ ro\.disconnect\(\); mo\.disconnect\(\); if \(pend\) cancelAnimationFrame\(pend\); \};/);
+  // nothing reads the layout from a timer or an animation-frame callback any more
+  assert.doesNotMatch(tb, /setTimeout\(checkIfChanged|requestAnimationFrame\(checkIfChanged|checkIfChanged/);
 });
+
