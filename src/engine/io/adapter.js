@@ -94,6 +94,8 @@ export function _clearShapePassed() { SHAPE_PASSED.clear(); }
 export function _shapePassedCount() { return SHAPE_PASSED.size; }
 // owner (2026-12-25): the program kinds that start at their level after a confirmed ladder (no strictRamp preamble)
 const NO_RAMP_AFTER_LADDER = new Set(['plan', 'live-tf', 'cont']);
+// the program kinds the session's sequence attestation covers (ladder steps and the measurements; never preview / live TF)
+const SEQUENCE_KINDS = new Set(['pink', 'pink-set', 'plan', 'cont']);
 export const RAMP_FLOOR_DBFS = -50;          // a start may jump (50 ms fade) only up to here (strictRamp), per output
 export const RAMP_RATE_DB_PER_S = 0.6;       // ≤ 6 dB per 10 s, exponential (constant dB/s)
 export const RAMP_CHECK_STEP_S = 0.01;       // RA-4: the governor samples the envelope every 10 ms
@@ -985,11 +987,14 @@ export class SafetyGovernor {
   endSequenceAttestation(reason = 'ended') { this.#clearSequence(reason); }
   /** Consume an attestation for a start above the level (in check()); → { source, at, snapshotSha? } or fail. */
   #takeAttestation(fail, maxLevel, op, outs = null, kind = null) {
-    // the sequence attestation covers ladder steps and the measurement on ITS outputs, while valid (never preview / live TF)
+    // the sequence attestation covers ladder steps and the measurement on ITS outputs, while valid (never preview / live TF).
+    // BUG-144 (QE loopback, noisy room, 78e68bb: a Continuous take refused above −35 after the owner's one attestation): the
+    // continuous measurement ('cont') is a measurement like 'plan' — the same rule (its outputs ⊆ the scope); its levels are
+    // bound to the ladder's confirmed ones by the ladder check (contParts), as a plan's by planParts
     const q = this.#att.sequence;
     if (q) {
       if (q.deviceKey !== this.#armedKey || q.identity !== this.#armedIdentity) this.#clearSequence('device-changed');
-      else if (outs && (kind === 'pink' || kind === 'pink-set' || kind === 'plan') && outs.every((o) => q.outs.includes(o))) {
+      else if (outs && SEQUENCE_KINDS.has(kind) && outs.every((o) => q.outs.includes(o))) {
         this.#att.operator = null;
         return Object.freeze({ source: 'operator', at: q.at, scope: 'sequence' });
       } else if (outs && !outs.every((o) => q.outs.includes(o))) this.#clearSequence('other-outputs');
