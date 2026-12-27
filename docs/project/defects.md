@@ -633,6 +633,8 @@ Critical and high defects block DoD.
 
 **Description:** The protection floor is stored per session. A session imported or newly created for the same rig starts without the floor memory of the physical outputs. Not a gap as long as RT-1/RT-2 apply (the engine enforces the HP from the topology), but the floor should persist per device.
 
+**Sweep (2026-12-27):** still true: the protection floor is still per session, with no per-device store; marked 'later' (worker-ui, worker-engine).
+
 ## BUG-036: The live Verify gate used navigator.webdriver, which is ineffective (D-046) (2026-12-23)
 
 **Severity:** high
@@ -668,7 +670,7 @@ Critical and high defects block DoD.
 ## BUG-038: compareVerify returns empty inputs for legacy designs (2026-12-23)
 
 **Severity:** medium
-**Status:** open
+**Status:** fixed on main: `830dfed` (compare_verify matches the verify channels through an explicit input map, never by name) and `e28ab6a` (the UI's legacy topology projection passes the map) (sweep, 2026-12-27)
 **Found in:** `compareVerify` (worker-design)
 **Affects:** US-012 (verified vs predicted comparison for legacy designs)
 **Found by:** team-lead report
@@ -677,6 +679,8 @@ Critical and high defects block DoD.
 **Description:** `compareVerify` returns empty inputs for legacy designs, because verify takes use topology input ids ('in-L') while legacy predictions are keyed 'L+Sub'. worker-ui shows an interim message in the take card.
 
 **Root cause:** the two id schemes (topology input ids vs legacy prediction keys) are not mapped to each other.
+
+**Sweep (2026-12-27):** fixed (worker-design).
 
 ## BUG-039: Design fails in the plain main flow: "no channel for driver 'L' (output 0)" (2026-12-23)
 
@@ -783,7 +787,7 @@ Critical and high defects block DoD.
 ## BUG-045: Verify take card shows the input id without prefix as the name in legacy sessions (2026-12-23)
 
 **Severity:** low
-**Status:** fixed (verification pending)
+**Status:** fixed on main: `3d99444` (verify input names); verification pending (sweep, 2026-12-27)
 **Found in:** `VerifyTake.inName` (worker-ui)
 **Affects:** US-012 (verify take card display)
 **Found by:** quality-engineer
@@ -794,6 +798,8 @@ Critical and high defects block DoD.
 **Note (team-lead):** the example is a custom main on out 4, shown as "4" instead of its name ("Fill"). The fix is to use `verifyInputs(setup)` as the name source. BUG-041 is fully covered at engine level; the UI path for out 4 is unreachable under the strict profile (out 4 is blocked).
 
 **Fix:** worker-ui: `verifyInputName` from `verifyInputs(setup)`, with a unit test; not yet committed. Verification pending (QE, at engine/unit level, since the UI path for a custom main is blocked by the strict profile).
+
+**Sweep (2026-12-27):** fixed (worker-ui).
 
 ## BUG-046: A new session starts pre-filled with the owner's routing, marked "ok" (violates D-032) (2026-12-23)
 
@@ -846,6 +852,8 @@ Critical and high defects block DoD.
 
 **Fix:** worker-engine: `stimulusHpHz` per output in the 'playing' event. The worker-ui switch of the dock trace to that field is pending.
 
+**Sweep (2026-12-27):** still true, UI side only: the engine has `stimulusHpHz` per output in the 'playing' event (`e63a699`), but `src/ui/components/dock.js:416` still takes it from `session.setup.channels` (worker-ui).
+
 ## BUG-049: Esc does not cancel the room-noise recording (2026-12-23)
 
 **Severity:** medium
@@ -868,7 +876,7 @@ Critical and high defects block DoD.
 ## BUG-050: The step nav overflows during a measurement run (UX release gate L1) (2026-12-23)
 
 **Severity:** medium
-**Status:** open
+**Status:** fixed on main: `4c437c9` (the step nav fix) and later the top bar's yield order (sweep, 2026-12-27)
 **Found in:** app shell top bar: `.stepnav`, run header (worker-ui)
 **Affects:** US-002 (UX release gate L1; STOP stays free and legible)
 **Found by:** quality-engineer, `tests/e2e/stop_overlap.py`
@@ -880,10 +888,12 @@ Critical and high defects block DoD.
 
 **Close condition:** `stop_overlap` 79/79.
 
+**Sweep (2026-12-27):** fixed (worker-ui).
+
 ## BUG-051: No microphone-permission step, so the device lists stay empty (2026-12-23)
 
 **Severity:** medium (proposed by the QE; it blocks first-time live use)
-**Status:** fixed (verification pending)
+**Status:** fixed on main: `074ad7e` ("Allow microphone access", the mic-permission prompt in setup.js); verification pending (sweep, 2026-12-27)
 **Found in:** Setup device listing (`?audio=live`); owner to be decided (worker-ui, with worker-engine for the permission call)
 **Affects:** US-001, US-002 (first-time live use, Setup devices)
 **Found by:** quality-engineer, live run 2026-12-23
@@ -898,6 +908,8 @@ Critical and high defects block DoD.
 **Root cause (QE addendum):** in `src/ui/views/setup.js:126` the "Allow microphone access" button renders only when `audio.permission === 'prompt'`, but the store initialises it to 'unknown' (`src/ui/state/store.js:51`) and nothing updates it; and `services.audio.requestPermission` does not exist, so the button would be dead anyway. Also, a device list read before permission was granted (entries with empty ids) hides the "List audio devices" button (`!outs.length` is false): the list stays stuck until a full page reload, and there is no re-list or `devicechange` refresh.
 
 **Fix:** in the commit log (worker-ui). Could not be exercised live (the microphone permission was already granted); stays fixed, verification pending.
+
+**Sweep (2026-12-27):** fixed (worker-ui).
 
 ## BUG-052: The output device select pre-selects the first output without the user choosing (2026-12-23)
 
@@ -963,6 +975,8 @@ Critical and high defects block DoD.
 
 **Still open:** the 96 kHz RMS window (step (d)) and the live check at 44.1 and 96 kHz.
 
+**Sweep (2026-12-27):** still true for the 96 kHz SP-3 window; two unit TODOs wait for the architect's and the AD's ruling (`rates.test.js`, sim D-035) (worker-engine).
+
 ## BUG-056: Live capture-gap at the ladder hold window (2026-12-23)
 
 **Severity:** high
@@ -976,10 +990,12 @@ Critical and high defects block DoD.
 
 **Expected:** hold windows scheduled at or after the capture's real start, or a defined tolerance, so a late first chunk never aborts a valid ladder.
 
+**Sweep (2026-12-27):** probably superseded, to be verified live: BUG-124 (`9b3f9b3`, the ladder's check streams start 0.6 s ahead) and BUG-123's stale-stamp fix address the late first chunk; never seen in the sim, so only a live or loopback ladder can close it (worker-engine).
+
 ## BUG-057: A capture-gap ladder failure shows only "Level ladder failed on a driver. Repeat it." (2026-12-23)
 
 **Severity:** medium
-**Status:** open
+**Status:** fixed on main: `384b1e7` (`ladderAbortText` has its own capture-gap case) (sweep, 2026-12-27)
 **Found in:** Setup / level ladder messages (worker-ui)
 **Affects:** US-002 (message quality)
 **Found by:** quality-engineer, live run 2026-12-23 evening (owner present, D-049/D-055)
@@ -987,10 +1003,12 @@ Critical and high defects block DoD.
 
 **Description:** The cause is visible only in the tooltip (`data-tip-value`). It needs a cause and action text (ux-spec section 5.6 style), plus generic handling for unmapped codes.
 
+**Sweep (2026-12-27):** fixed (worker-ui).
+
 ## BUG-058: Watchdog abort text lacks the level; a stale top banner stays after a later, different failure (2026-12-23)
 
 **Severity:** low
-**Status:** open
+**Status:** fixed on main: `384b1e7` (watchdog texts with the level) and `202f95e` (stale watchdog banners cleared) (sweep, 2026-12-27)
 **Found in:** level ladder / alerts (worker-ui)
 **Affects:** US-002 (safety messages)
 **Found by:** quality-engineer, live run 2026-12-23 evening (owner present, D-049/D-055)
@@ -998,10 +1016,12 @@ Critical and high defects block DoD.
 
 **Description:** The abort text says "Stopped by the acoustic watchdog on Main L at - dBFS": the level is missing. The top banner "Stopped by the acoustic watchdog..." from an earlier attempt also stays visible after a later, different failure (stale alert).
 
+**Sweep (2026-12-27):** fixed (worker-ui).
+
 ## BUG-059: The ladder tooltip still says "Pink rising in 2 s steps from -50 dBFS...", contradicting E-70 (2026-12-23)
 
 **Severity:** low
-**Status:** open
+**Status:** fixed on main: `074ad7e` (the "2 s steps" wording is gone from the tips) (sweep, 2026-12-27)
 **Found in:** ladder tooltip text (worker-ui, tips)
 **Affects:** US-002 (tooltips, D-038/D-054)
 **Found by:** quality-engineer, live run 2026-12-23 evening (owner present, D-049/D-055)
@@ -1009,10 +1029,12 @@ Critical and high defects block DoD.
 
 **Description:** The tooltip says the level rises in 2 s steps, while E-70 (a continuous 0.6 dB/s ramp), which is in the same tooltip a line below, says otherwise.
 
+**Sweep (2026-12-27):** fixed (worker-ui).
+
 ## BUG-060: No UI control to set and confirm protectionHpHz on a full-range or mid driver (2026-12-23)
 
 **Severity:** high (prerequisite for the next live run, D-058 SAFE-3)
-**Status:** fixed (pending live verification at the next session)
+**Status:** fixed on main: `be4cb68` (the `protectionHpHz` control); live verification pending at the next session (sweep, 2026-12-27)
 **Found in:** `src/ui/components/speakers.js` (the StimConfirm control, "confirm: manufacturer's minimum crossover?")
 **Affects:** US-002 (routing editor), US-001 (safety: tweeter protection); blocks setting up the owner rig through the UI and the e2e fixture `tests/e2e/owner_rig.py`
 **Found by:** quality-engineer (via team-lead)
@@ -1023,6 +1045,8 @@ Critical and high defects block DoD.
 **Expected:** the same confirm flow for full, mid and low drivers, plus a visible "confirmed" state.
 
 **Fix:** worker-ui, commit 3e2100a (a protection HP control for every driver, SAFE-3); the confirmations were later bound to the output and the values (IC-2 to IC-4) in commits a97994f (engine, contracts) and b86d854 (UI). Verification pending: the live preflight at the next session (the owner-rig tops: protectionHpHz 100 Hz, confirmed, in the armed topology) and the QE's e2e check.
+
+**Sweep (2026-12-27):** fixed (worker-ui).
 
 ## BUG-061: Load flake: e70c-qe (3) "sudden-onset vs watchdog-tripped" fails under load (2026-12-24)
 
@@ -1041,10 +1065,12 @@ Critical and high defects block DoD.
 
 **Fix:** the QE: the test now accepts both names and keeps the safety property strict (stopped at the onset, nothing louder). Note for the AE: if the name must be 'sudden-onset' even under load, the engine would have to report both reasons.
 
+**Sweep (2026-12-27):** fixed (QE, test-side), as recorded.
+
 ## BUG-062: Load flake: sim-stream CPU bound > 250 ms under load of about 32 (2026-12-24)
 
 **Severity:** low
-**Status:** open
+**Status:** probably fixed (to verify in the CI history): `tests/unit/engine/sim-stream.test.js` now calibrates the CPU bound in the same run (`process.cpuUsage` of a `LazyConv` step) with a 250 ms floor (sweep, 2026-12-27)
 **Found in:** `tests/unit/engine/sim-stream.test.js` (a CPU time bound of 250 ms)
 **Affects:** US-001 (test reliability; related to BUG-034)
 **Found by:** quality-engineer (via team-lead)
@@ -1055,6 +1081,8 @@ Critical and high defects block DoD.
 **Fix direction:** make the budget machine-independent (as for BUG-034).
 
 **QE detail (tests/reports/flakes.log):** the failing test is `tests/unit/engine/sim-stream.test.js:62` "a full measurement capture never blocks the main thread: every sim task within a CPU bound calibrated in the same run"; it failed once at 21:04Z under a full parallel run (the longest task over the bound). **Fix direction:** a bound relative to a per-run calibration taken under the same load, or run it in isolation.
+
+**Sweep (2026-12-27):** probably fixed (worker-engine).
 
 ## BUG-063: Flaky watchdog test: "+20 dB mid-run -> watchdog trips, run aborted" finished 'ok' in 2 of 5 runs (AD WD-FL-1) (2026-12-24)
 
@@ -1088,10 +1116,12 @@ Critical and high defects block DoD.
 
 **Fix:** the UI marks it "tripped after the end".
 
+**Sweep (2026-12-27):** still true on main `e279a3b` (worker-ui): `audio.js` `onEnded` clears the program, and a watchdog trip on the 1.5 s idle tail then goes into the normal watchdog path ("Stopped by the acoustic watchdog... Nothing saved." without the driver or level); folded into worker-ui's small set with BUG-128 and BUG-133, after BUG-141 (`b0ba3d7`, not yet on main); the fix remembers the ended program until the next start (no timer), and a trip while silent gets an "after the end" banner text (the UX is asked for it).
+
 ## BUG-065: The UI does not consume the engine's 'held' event; the output band shows about 1 dB too high after a hold (AD HD-1) (2026-12-24)
 
 **Severity:** low
-**Status:** fixed (pending the commit; verification pending)
+**Status:** fixed on main: `56e9a07` (the UI consumes 'held'; the output band shows the held level) (sweep, 2026-12-27)
 **Found in:** output band / dock (worker-ui)
 **Affects:** US-002 (safety display), US-001 (level hold, step (c))
 **Found by:** Advocatus Diaboli (`docs/challenges.md` section 52, HD-1), via team-lead
@@ -1100,6 +1130,8 @@ Critical and high defects block DoD.
 **Description:** The UI does not consume the engine's 'held' event, so the output band shows about 1 dB too high after a hold.
 
 **Fix:** worker-ui (done during the HD-1 work), pending the commit. Verification pending.
+
+**Sweep (2026-12-27):** fixed (worker-ui).
 
 ## BUG-066: Load-flaky hold test: `hold.test.js:126` HOLD-1 (AD HD-2) (2026-12-24)
 
@@ -1123,7 +1155,7 @@ Critical and high defects block DoD.
 ## BUG-067: Possible flake: the live TF sim test timed out once under load (2026-12-24)
 
 **Severity:** low
-**Status:** watch (promote to a defect if it recurs)
+**Status:** moot as a separate item: the same test as BUG-073 (`livetf.test.js` CC-2 Extend), reworked since (`c6e3204`, `e65167c`, `c0c5639`); no recurrence in `tests/reports/flakes.log` after 2026-12-24 18:04; folded into BUG-073 (sweep, 2026-12-27)
 **Found in:** the live TF sim test (name to be added by the QE)
 **Affects:** US-007 (live TF), test reliability
 **Found by:** worker-ui, once, during the HD-1/BUG-065 work (via team-lead)
@@ -1131,10 +1163,12 @@ Critical and high defects block DoD.
 
 **Description:** The live TF sim test timed out once under load and passed on re-run.
 
+**Sweep (2026-12-27):** folded into BUG-073 (QE).
+
 ## BUG-068: An imported session shows only "not confirmed", without the reason that it comes from a file (AD IC-2) (2026-12-24)
 
 **Severity:** low (fail-safe functional gap)
-**Status:** open
+**Status:** fixed on main: `85e2d2c` (the reason for re-confirming imported limits) (sweep, 2026-12-27)
 **Found in:** session import and the re-confirm prompt (worker-ui + UX)
 **Affects:** US-005 (import), US-002 (safety messages)
 **Found by:** Advocatus Diaboli (`docs/challenges.md` section 54, IC-1..IC-4 sign-off), via team-lead
@@ -1144,16 +1178,20 @@ Critical and high defects block DoD.
 
 **Fix:** a small flag set on import, so the UX's re-confirm prompt can name the reason.
 
+**Sweep (2026-12-27):** fixed (worker-ui).
+
 ## BUG-069: No UI to enter and confirm a driver's power data (peMaxW, zMinOhm) for SAFE-2 (AD IC-2) (2026-12-24)
 
 **Severity:** low (fail-safe functional gap)
-**Status:** open
+**Status:** fixed on main: `7b4da71` (enter and confirm power data), with `2f75a79` and `391e577` (display and texts) (sweep, 2026-12-27)
 **Found in:** routing editor / speaker builder (worker-ui, texts with the AE)
 **Affects:** US-002 (routing editor), US-001 (safety: SAFE-2, D-058)
 **Found by:** Advocatus Diaboli (`docs/challenges.md` section 54), via team-lead
 **Owner:** worker-ui (texts with the AE)
 
 **Description:** There is no UI to enter and confirm a driver's power data (`peMaxW`, `zMinOhm`) for SAFE-2, so the per-driver limit can never be confirmed and only the -20 dBFS cap applies. This is fail-safe and not needed for the owner's next session, because the tops' L_max of -15.1 dBFS is above the cap.
+
+**Sweep (2026-12-27):** fixed (worker-ui).
 
 ## BUG-070: SAFE-2 'driver-limit-below-floor' does not stick; the same driver still plays at -50 dBFS right after the refusal (2026-12-24)
 
@@ -1181,7 +1219,7 @@ Critical and high defects block DoD.
 ## BUG-071: After a watchdog trip, "Repeat level ladder" stays enabled while the governor is disarmed; the watchdog banner is stale (2026-12-24)
 
 **Severity:** medium (usability during live; fail-safe)
-**Status:** open
+**Status:** fixed on main: `202f95e` (start buttons carry the watchdog re-arm reason; stale banners cleared) (sweep, 2026-12-27)
 **Found in:** Setup level ladder controls and stop banners (worker-ui)
 **Affects:** US-002 (safety UI, live use)
 **Found by:** quality-engineer, live session 2026-12-24 (details in `tests/reports/live-2026-12-24-d057-ladder.md`, local)
@@ -1191,10 +1229,12 @@ Critical and high defects block DoD.
 
 **Expected:** while disarmed, the ladder button is disabled with "Run the safety check again (output was disabled by ...)"; stale stop banners and state are cleared when a new run starts; the label shows the real planned top.
 
+**Sweep (2026-12-27):** fixed (worker-ui).
+
 ## BUG-072: E-70c classifies low-SNR ladder steps as 'ladder-nonlinear' / 'sudden-onset' instead of a "too quiet" verdict (2026-12-24)
 
 **Severity:** medium (wrong verdict; fail-safe)
-**Status:** open
+**Status:** moot: the owner deleted the 'ladder-nonlinear' and 'sudden-onset' stops (`ladder.js:594`, `:684`: data only now) (sweep, 2026-12-27)
 **Found in:** E-70c ladder checks (worker-engine; the AE for the rule)
 **Affects:** US-001 (level ladder, live use)
 **Found by:** quality-engineer, live session 2026-12-24 (`tests/reports/live-2026-12-24-d057-ladder.md`, local)
@@ -1205,6 +1245,8 @@ Critical and high defects block DoD.
 **Expected (per D-060; the fix is in einmessen, not in the owner's setup):** low SNR before coherent presence must not produce any stop. The ladder keeps ramping under the electrical safety layer, judges only after presence, and reports a low margin plainly if presence comes late. "Move the mic closer" is not the prescribed remedy.
 
 **Related, not yet a defect:** H2, a capture-worklet lag feeding the watchdog; a bench check was proposed to worker-engine. It is filed only once measured.
+
+**Sweep (2026-12-27):** moot (worker-engine and the AE).
 
 ## BUG-073: Unit tier red once and green on re-run, no reproducible test name (2026-12-24)
 
@@ -1221,10 +1263,12 @@ Critical and high defects block DoD.
 
 **Confirmed (QE, from `tests/reports/flakes.log`, 12:20 UTC):** the red tests are `tests/unit/engine/interim.test.js:124` (BUG-016) and `tests/unit/engine/livetf.test.js:296` (CC-2 Extend): virtual-clock timing under load. Fix direction: make both independent of load (as for BUG-034 and BUG-066).
 
+**Sweep (2026-12-27):** still true, low (QE): `interim.test.js:124` (BUG-016) only got sim speed 5 (`a02e4d3`); neither it nor the livetf Extend test was made independent of load; no sighting since 2026-12-24 in `flakes.log`, which is weak evidence because local full tiers rarely ran; the hardening goes into a later harness set.
+
 ## BUG-074: tests/py/test_serve_telemetry: connection reset in the serial py tier (2026-12-24)
 
 **Severity:** low
-**Status:** fixed (test-side)
+**Status:** fixed on main: `b0705b8` (a 413 or a connection reset is accepted; test-side) (sweep, 2026-12-27)
 **Found in:** `tests/py/test_serve_telemetry` (serial py tier); passes 6 of 6 alone
 **Affects:** test reliability
 **Found by:** worker-engine (about 12:00), via team-lead
@@ -1234,10 +1278,12 @@ Critical and high defects block DoD.
 
 **Fix:** the QE, test-side: for the oversized body, 413 or a connection reset is accepted; 3 runs in a row pass.
 
+**Sweep (2026-12-27):** fixed (QE).
+
 ## BUG-075: Measurement watchdog rule (c) takes its expectation from the ladder's room-dominated broadband P_c (2026-12-24)
 
 **Severity:** medium (a false trip is fail-safe; the follow-up is not for today's run)
-**Status:** open (decision: not for today's run; the next fix after it; needs AD review because it touches the watchdog)
+**Status:** fixed on main: `3f9dd52` (the measurement's rule-(c) expectation uses the room's p95 as its floor, `ambientP95Ms` in planParts/contParts; rule (c) is suspended for ladder programs, EE-1); live verification pending (sweep, 2026-12-27)
 **Found in:** measurement watchdog rule (c), expectation from the ladder (worker-engine; the AE proposes the rule)
 **Affects:** US-001 (live measurement; false trips)
 **Found by:** AE / team-lead
@@ -1251,10 +1297,12 @@ Critical and high defects block DoD.
 
 **Live evidence (2026-12-24 15:14, session a9cd7045, via the QE):** a Main L ladder at m about -0.5 dB: at -32.3 dBFS the broadband mic RMS jumped +24 dB while the coherent level stayed flat, and rule (c) tripped ('mic-rms-expected'). This is the known E-70e gap (EE-1, E-70e (1) v1.79: rule (c) active only while present and m >= +10 dB). The mislabel of the stop is BUG-078.
 
+**Sweep (2026-12-27):** fixed (worker-engine, the AE).
+
 ## BUG-076: The chain check needs an exact fader match to the reference, so a hand-set fader always gives NO-GO (2026-12-24)
 
 **Severity:** medium (product defect: fix the tool, not the setup)
-**Status:** open (fix direction to be decided by the architect and the AD)
+**Status:** moot for her flow: the chain-check GO path it concerned is deleted by decision (D-068); the product's GO-file pull path (`adapter.js:399`, `:583-594`, `:661`) still exists, but the strict policy names no GO file, so only a test policy can use it; close it with the engine's removal of that path (worker-engine, after BUG-134) (sweep, 2026-12-27)
 **Found in:** the chain check (`tests/live/` chain tool) and the engine's reference comparison (D-057)
 **Affects:** US-001 (live runs above -35 dBFS: the chain attestation); D-032 (setup-agnostic)
 **Found by:** the live session 2026-12-24 (via team-lead)
@@ -1264,10 +1312,12 @@ Critical and high defects block DoD.
 
 **Fix direction (to be decided by the architect and the AD):** a fader tolerance: quieter is OK, louder is bounded, and SAFE-2 uses the bound; mutes, FX and routing stay exact.
 
+**Sweep (2026-12-27):** moot (architect, AD, worker-engine).
+
 ## BUG-078: After a watchdog (c) trip the ladder stop is labelled 'sudden-onset' although the coherent level did not jump (2026-12-24)
 
 **Severity:** medium
-**Status:** open
+**Status:** moot: the 'sudden-onset' relabelling was deleted with the stop (`ladder.js:751`); `3f9dd52` had already fixed the labels (sweep, 2026-12-27)
 **Found in:** the ladder's stop labelling after a watchdog trip (worker-engine)
 **Affects:** US-001 (level ladder messages); related to D-060, BUG-072
 **Found by:** quality-engineer, live run 2026-12-24 15:14:31 (session a9cd7045; telemetry `tests/live/out/telemetry-a9cd7045....jsonl`)
@@ -1278,6 +1328,8 @@ Critical and high defects block DoD.
 **Expected:** 'sudden-onset' only if the coherent level jumped; otherwise a room-transient code.
 
 **Note (QE correction):** the underlying false stop (rule (c) not suspended at a margin m < +10 dB, so a room transient trips the watchdog) is not a defect against the built scope. It is the known E-70e gap (EE-1, E-70e (1) v1.79), tracked with BUG-075, which is in progress. Link any further case there. **Also:** `ladder.delayMs` 98.3 ms is explained by worker-engine as the intended measured correlation lag (chain plus device latency): no defect. A UX note: if it is shown to the owner, it should say that it includes the device latency.
+
+**Sweep (2026-12-27):** moot (worker-engine).
 
 ## BUG-079: The owner's rig is hard-coded in `safety-policy.js` (violates D-032, "einmessen is universal") (2026-12-24)
 
@@ -1315,10 +1367,12 @@ Critical and high defects block DoD.
 
 **Leftovers (quality-engineer, 2026-12-25):** two test files outside the QE's lane still carry the owner's device names: `tests/unit/ui/topology.test.js` (line 7 a device id and the label 'BlackHole 16ch', and line 366 the same label; owner worker-ui) and `tests/unit/store/codec.test.js` (line 19 an output label 'BlackHole 16ch' and an input label 'UMIK-1'; owner: worker-ui, as for the other file; team lead, 2026-12-25). Suggested neutral fixtures, as the QE's files now use: 'Example Interface 16ch', 'example-out-16', 'Example Mic'. The QE's own files are clean (`tests/lib/confirm.js` neutralised in `d7d93e6`).
 
+**Sweep (2026-12-27):** fixed in code (architect): the device lock went in `89f228c` and the chain sha, gains and URL left the policy in `4d17dae`; main's `src` has no deny-list value left. Still open: the empty chain-attestation plumbing (`chainAttestationUrl` / `Sha` in `safety-policy.js` and `adapter.js`), which goes with the GO-path removal in worker-engine's next set, and one doc line in `architecture.md` (the architect's `lane/arch`, since landed). Mic-model mentions in `spectra.py:13` and `cal.js:100` are cal-file header-format examples, allowed.
+
 ## BUG-080: Session telemetry silently switches off at the server's 32 MiB file cap (2026-12-24)
 
 **Severity:** medium
-**Status:** partially fixed (the QE half is done; the worker-ui half is queued for after the morning)
+**Status:** the `serve.py` half fixed on main: `10c314f` (QE: rotation at 32 MiB, 128 MiB total cap), but BUG-132 (the cap counts the rotated parts) is open; the poster half is BUG-133 (worker-ui) (sweep, 2026-12-27)
 **Found in:** the telemetry poster (worker-ui) and `tests/serve.py` (QE)
 **Affects:** US-001 / US-002 (live-run evidence: a long session silently loses telemetry)
 **Found by:** team-lead (a long live session)
@@ -1334,10 +1388,12 @@ Critical and high defects block DoD.
 (1) QE half, DONE (commit request with the change manager, main only, for the S2 re-freeze): `tests/serve.py` rotates the file to `.part<N>.jsonl` at the 32 MiB cap and keeps accepting; the 128 MiB total cap stays. Tests are green.
 (2) worker-ui half, QUEUED for after the morning (team-lead): the idle record rate is too high (about 18 MiB per hour), and the page's poster switches telemetry off for good after any non-2xx; it should retry or back off, and say so.
 
+**Sweep (2026-12-27):** partly fixed.
+
 ## BUG-081: `src/design/presets.json` carries the owner's rig as product defaults (same class as BUG-079) (2026-12-24)
 
 **Severity:** medium (not on tonight's path; it affects every design for other rigs)
-**Status:** open
+**Status:** fixed on main: `fe43319` (the presets carry no rig values), pinned by `tests/py/unit/test_design_no_rig.py` `test_presets_have_no_rig_values`; method versus rig is the AE's call (sweep, 2026-12-27)
 **Found in:** `src/design/presets.json` (worker-design)
 **Affects:** US-003 (design pipeline), D-032 (einmessen is universal); same class as BUG-079; the owner rule in `CLAUDE.md` "NEVER let the owner's setup leak into the code"
 **Found by:** worker-design (assigned to worker-design by the orchestrator; the AD reviews for R9)
@@ -1352,6 +1408,8 @@ Critical and high defects block DoD.
 **Second leak (found by worker-design, via team-lead):** `src/ui/services/design.js` `resolveParams` falls back to hard-coded crossover and high-pass values (`LEGACY_EDGES`) for old sessions. Owner: worker-ui, after S1. **Fix direction (D-065):** no fallback rig values: `LEGACY_EDGES` is replaced by black-box params (each output one black-box full-range channel), and there is no refusal.
 
 **Update (D-065, 2026-12-24):** the earlier fix direction ("'topology-required' plus a prompt") is superseded: without a topology every output is a black-box full-range channel (pure room correction); architecture sections 4.2 and 11.2. The architect, AE and worker-design adapt BUG-081; worker-ui adapts the Setup flow (topology optional, off by default).
+
+**Sweep (2026-12-27):** fixed (worker-design).
 
 ## BUG-082: A single main with stimulusHpHz 100 always measures 'invalid' / 'no-valid-drift-channel', even in a clean room (2026-12-24)
 
@@ -1368,6 +1426,8 @@ Critical and high defects block DoD.
 
 **Note:** the "+12 dB during the measurement" fault case is not discriminating until this is fixed.
 
+**Sweep (2026-12-27):** fixed per the AE (the method fix is the v1.94 drift-band rule in analysis, `646048e` and the `analysis.js:547` sibling fix; since `17f553d` an undeterminable drift is the note 'drift-uncertain', never 'invalid'; her live P1 and P3 with the tops' 100 Hz high-pass measured fine); still to confirm: worker-engine re-runs the `tests/sim/rehearsal-qe` finding when a slot is free.
+
 ## BUG-083: The browser replays a capture quantum, giving a capture-gap (E-17a) (2026-12-24)
 
 **Severity:** high
@@ -1382,6 +1442,8 @@ Critical and high defects block DoD.
 **Fix:** worker-engine, E-17a.
 
 **Fix:** committed in 441df92 (replay de-dup, worker-engine), AD-OK'd.
+
+**Sweep (2026-12-27):** still true, live verification only (worker-engine): the dedupe is in the capture assembler and the sim `replayQuantum` test passes; a live or loopback page run with replays has to confirm it.
 
 ## BUG-084: The sequence attestation did not cover the L to R step (pullChainAttestation saw only the GO file) (2026-12-24)
 
@@ -1416,7 +1478,7 @@ Critical and high defects block DoD.
 ## BUG-086: The SPL display uses only the 1 kHz offset, so Z under-reads; REW reads about 4 dB higher (2026-12-24)
 
 **Severity:** medium
-**Status:** open (the AE specs the cal-curve shape, E-61; the steady-pink LAeq check is pending)
+**Status:** fixed on main: `0103c0f` (E-61a, the cal-curve shape in the SPL meter and per-band SPL, clamped to +-12 dB), its latency follow-up `fdd1b27` (BUG-103), and the Z difference resolved by the two Z variants (`769f7f2`); the live match with REW was within 0.1 dB (BUG-101 verification) (sweep, 2026-12-27)
 **Found in:** SPL readout (engine live path, E-61/E-80)
 **Affects:** US-015, US-028 (the dB SPL readings)
 **Found by:** the live session of 2026-12-24 evening (via team-lead)
@@ -1426,10 +1488,12 @@ Critical and high defects block DoD.
 
 **Update:** the 4 dB above is the state before the E-80 fix (BUG-101). After the fix the Z reading is still off, now in the other direction: see BUG-106.
 
+**Sweep (2026-12-27):** fixed (the AE, worker-engine).
+
 ## BUG-087: The calibration "Load" button is swallowed by Playwright's file-chooser interception (2026-12-24)
 
 **Severity:** low
-**Status:** fixed (drag-and-drop and paste fallback)
+**Status:** moot for the product: Playwright's file-chooser interception is a test-harness issue, and the UI has the calibration paste fallback since (sweep, 2026-12-27)
 **Found in:** Setup, microphone calibration load (worker-ui)
 **Affects:** US-028 (load the calibration)
 **Found by:** the live session of 2026-12-24 evening (via team-lead)
@@ -1439,11 +1503,12 @@ Critical and high defects block DoD.
 
 **Fix:** a drag-and-drop and a paste fallback.
 
+**Sweep (2026-12-27):** moot (worker-ui).
 
 ## BUG-088: The UI ladder cannot select channels (2026-12-24)
 
 **Severity:** medium
-**Status:** open
+**Status:** fixed on main: `7225e08` (ladder channel choice; merged via `9de80d0`) (sweep, 2026-12-27)
 **Found in:** Setup, level ladder controls (worker-ui)
 **Affects:** US-002, US-020 (the sequence), US-001
 **Found by:** the live session of 2026-12-24 evening (via team-lead)
@@ -1453,10 +1518,12 @@ Critical and high defects block DoD.
 
 **Progress (worker-ui, via team-lead):** built on `lane/ui` and with the change manager. Limitation: a new ladder replaces the previous ladder result (one engine handle per run), so separate single-speaker ladders do not add up. Morning rule: tick all speakers and run ONE ladder; use a single-speaker ladder only to re-check one speaker, then measure just that one. Post-M6 backlog (worker-engine and the AD, it touches the joint step): ladder results from separate runs combine.
 
+**Sweep (2026-12-27):** fixed (worker-ui).
+
 ## BUG-089: The spectrum shows dBFS although a calibration is loaded (2026-12-24)
 
 **Severity:** medium
-**Status:** fixed (commit 441df92); verification pending
+**Status:** fixed on main: `441df92` (the live spectrum in approx. dB SPL with a cal; live 2026-12-24) (sweep, 2026-12-27)
 **Found in:** dock and dashboard spectrum (worker-ui)
 **Affects:** US-021, US-022, US-028 (the calibration state), D-052
 **Found by:** the live session of 2026-12-24 evening (via team-lead)
@@ -1466,16 +1533,20 @@ Critical and high defects block DoD.
 
 **Fix:** the spectrum in dB SPL when a cal is loaded, in commit 441df92 (worker-ui).
 
+**Sweep (2026-12-27):** fixed (worker-ui).
+
 ## BUG-090: About 80 console 404s from the GO-file poll under D-061 (2026-12-24)
 
 **Severity:** low
-**Status:** open
+**Status:** moot for the page: the GO-file poll is gone (D-068; the strict policy names no GO file, so no polls and no 404s); the engine's GO-file pull path is removed with BUG-076's removal (sweep, 2026-12-27)
 **Found in:** the chain-check GO-file poll (worker-ui / worker-engine)
 **Affects:** console cleanliness (the QE's console checks), D-061
 **Found by:** the live session of 2026-12-24 evening (via team-lead)
 **Owner:** worker-ui / worker-engine
 
 **Description:** Under D-061 there is no GO file, and the poll keeps asking for it: about 80 console 404s.
+
+**Sweep (2026-12-27):** moot (worker-ui, AD).
 
 ## BUG-092: After the ladder, the Measure start is refused with 'chain-attestation-required': the sequence attestation does not reach the measurement in the page flow (2026-12-24)
 
@@ -1495,7 +1566,7 @@ Critical and high defects block DoD.
 ## BUG-093: On main, a tweeter or HF-only driver can get full-band pink at levels it may not survive (AD section 103 addendum) (2026-12-25)
 
 **Severity:** high
-**Status:** open (the fix is the S2 package: BB-1/BB-2/BB-3 plus SB-1; not on main yet)
+**Status:** moot as written: the owner deleted the hf-only checks; the black-box cap BB-1 (`BLACK_BOX_CAP` in `adapter.js`) is on main; whether the rest of the S2 package (BB-2, BB-3, SB-1) is complete is moot with the deletions (sweep, 2026-12-27)
 **Found in:** the governor's output rules on main (worker-engine)
 **Affects:** US-001 (safety: speaker protection), US-025 (black-box default), US-019; the public-readiness list
 **Found by:** Advocatus Diaboli (`docs/challenges.md` section 103 addendum), via team-lead
@@ -1508,6 +1579,8 @@ Critical and high defects block DoD.
 **Scope of the risk:** not a blocker for the owner's morning freeze: her rig has no HF-only drivers, and the tops carry the confirmed HP. The frozen build is safe for the owner's rig only.
 
 **Public readiness:** until the S2 package lands on main, the README must warn "don't use with separately wired tweeters or passive-crossover-less HF drivers"; the change manager's public-readiness scan item includes that warning.
+
+**Sweep (2026-12-27):** moot (worker-engine).
 
 ## BUG-094: Flaky test "BUG-016: the sim streams capture chunks in virtual real time" fails under full-tier load (2026-12-25)
 
@@ -1523,6 +1596,8 @@ Critical and high defects block DoD.
 **Related:** BUG-073, whose named candidates included this same test (`interim.test.js:124`, "BUG-016"); this is a recurrence. Fix direction as for BUG-034, BUG-066 and BUG-073: make the assertion independent of machine load (count chunks and virtual time, not wall-clock), or establish that the run really is slow.
 
 **Recurrence (change manager, 2026-12-25):** in the commit of the docs (`1f4ff5f`) the unit tier failed 760/1 on the first run, on this test, at a load average of 15; the rerun was 761/0.
+
+**Sweep (2026-12-27):** still open, to verify (worker-engine): `interim.test.js:124` is unchanged and no recent failure is known; the QE's `flakes.log` would settle it.
 
 ## BUG-095: The S2 position watch costs about 17 ms of main thread per channel every 0.5 s during a measurement (2026-12-25)
 
@@ -1572,10 +1647,12 @@ Critical and high defects block DoD.
 
 **Fix (team-lead, 2026-12-25):** the position watch always settles and fails closed (WS-A/B/C, AD section 106), in commit `5eeccc8` (the live build, `7335e89` plus this fix). The original question (a hung sim run on `7335e89`, 2285 s) was about a possible await-never-settles path; this removes it. The rehearsal basis: S1 19/19 and her S2 session fully green.
 
+**Sweep (2026-12-27):** fixed, as recorded (live build `5eeccc8`).
+
 ## BUG-097: A normal take can end 'position-check-missing': the plan does not make every take long enough for each speaker's first position-check window (2026-12-25)
 
 **Severity:** low (a small item)
-**Status:** verify, then close (likely not needed)
+**Status:** moot: 'position-check-missing' is a note, never an end state (`measure.js:152`, `position-watch.js:9` and `:143`), so a take is never refused for it (sweep, 2026-12-27)
 **Found in:** the measurement plan (worker-engine); proposed by the UX specialist
 **Affects:** US-001 (multi-position measurement, the S2 position check)
 **Found by:** the UX specialist, via team-lead
@@ -1585,10 +1662,12 @@ Critical and high defects block DoD.
 
 **Update (worker-engine, via team-lead):** the shortest normal measurement already runs far longer than 4 s after the ramp, so a normal take cannot be too short. **Next step:** one test (worker-engine, after the morning) confirming that the shortest plan the UI can start completes the position check on every output, the sub included. If it does, close this defect as not needed.
 
+**Sweep (2026-12-27):** moot (worker-engine).
+
 ## BUG-098: With a calibration loaded, the level gauge in the Safety & Level panel still shows dBFS RMS (2026-12-25)
 
 **Severity:** medium
-**Status:** open (not for the live session in progress; after it, on `lane/ui`)
+**Status:** fixed on main: `ee3475f` (with a cal loaded, the Safety & Level gauge's main figure is "approx. x dB SPL (Z)", `src/ui/components/meter.js:18`, `state/spl.js:91`) (sweep, 2026-12-27)
 **Found in:** the Safety & Level panel's level gauge (worker-ui)
 **Affects:** US-015 (levels in dB SPL), US-028 (the calibration state), US-002; D-063 and D-052; related to BUG-089
 **Found by:** the owner, in the live session of 2026-12-25 (via team-lead)
@@ -1599,6 +1678,8 @@ Critical and high defects block DoD.
 **Display question (for the UX):** dB SPL as the main figure, with the dBFS level, in which the safety caps are expressed, as the second line? The safety limits stay in dBFS (D-063 electrical layer).
 
 **Decided (UX, ux-spec v1.139; with worker-ui for after BUG-101/102):** with a calibration the level gauge shows "approx. x dB SPL (Z)" as the main figure; the second line shows the mic input in dBFS RMS and peak; the bar and its limit marks stay in dBFS, because the safety limits are electrical. The SPL is only right once BUG-101's constant is fixed.
+
+**Sweep (2026-12-27):** fixed (the UX, worker-ui).
 
 ## BUG-099: The live telemetry lacks the input settings and SPL warning fields needed to diagnose SPL issues (2026-12-25)
 
@@ -1612,6 +1693,8 @@ Critical and high defects block DoD.
 **Description:** The telemetry lacks the fields needed to diagnose SPL issues. Add `capture.inputSettings` (noise suppression, auto gain control and echo cancellation as `getSettings` reports them), `rawInputOk`, `splStatus` / `splWarnings` (mic-gain-unknown, mismatch), the input device label and `micChannel`, logged at the session start and on any change.
 
 **Context:** the owner's SPL gap live today (einmessen 28.9 against REW 38.0 dB(A)) could not be decided from telemetry.
+
+**Sweep (2026-12-27):** still true (QE, worker-engine, worker-ui): `src/ui/services/telemetry.js` and `src/engine/telemetry.js` post none of `capture.inputSettings`, `rawInputOk`, `splStatus` / `splWarnings` or `micChannel`; it joined worker-ui's telemetry set with BUG-133, with the field list sent to worker-ui.
 
 ## BUG-100: The SPL meter's weighting cannot be switched to Z or C: the control is not visible (2026-12-25)
 
@@ -1717,13 +1800,15 @@ Critical and high defects block DoD.
 ## BUG-105: The dock spectrum says "No sound from the mic yet" while the LAS next to it shows a live level (2026-12-25)
 
 **Severity:** medium (two readings disagree on the same screen)
-**Status:** open
+**Status:** moot for live: a sim-at-20x artefact (the live worker was saturated and the dock's fine-RTA subscription never arrived; the same cause as BUG-134); it does not happen at real-time speed; the engine's skip-to-newest rule (E-103, v1.141) should remove it at 20x too, not re-checked (sweep, 2026-12-27)
 **Found in:** the dock spectrum empty state versus the SLM, Design view at the end of S2 (preview build 18d728f, sim)
 **Affects:** US-002 (D-041/D-042 dock), US-021/US-022
 **Found by:** quality-engineer (screenshot `/tmp/qe-hero-18d728f/einmessen-design.png`)
 **Owner:** worker-ui
 
 **Description:** In the Design view the dock spectrum says "No sound from the mic yet. Open audio in Setup, or check that the mic is connected." while the LAS next to it shows a live 41.9 dB(A). The two disagree.
+
+**Sweep (2026-12-27):** moot for live (worker-ui).
 
 ## BUG-106: After the SPL fix the Z reading is about 6 dB too low (2026-12-25)
 
@@ -1751,6 +1836,8 @@ Critical and high defects block DoD.
 **Decided (owner, 2026-12-25):** "Ok, this is a good explanation. A way to switch between IEC and REW would probably help. IEC is the default, of course." The work is US-031: the IEC Z (10 Hz to 20 kHz) stays the default; a REW-compatible wide-band Z (full cal plus a first-order cut at about 2 Hz) is added; a switch chooses. Owners: the AE (E-61d, reviews the method), worker-design (engine, `lane/z-variant`), the UX specialist (texts), worker-ui (UI after engine-fix lands if files overlap). Not on the critical path to her measurement build. BUG-106 closes with US-031.
 
 **Numbers from her complete 25 December comparison session (worker-design, 40.7 minutes, analysed on main `78e68bb`):** REW's Z counts sound down to about 2 Hz (fitted: first order, 2.08 Hz); einmessen's IEC Z starts at 10 Hz and the room has a lot of energy below 10 Hz, so IEC Z reads about 2.6 dB below REW (median over 30 s averages), more in some stretches. The new "Z wide" reading matches REW to within 0.03 dB on 30 s averages (median; worst 0.36 dB); moment to moment it wobbles about 0.5 dB against REW, because REW updates only every 0.2 s. dB(A) and dB(C) match the independent IEC reference within 0.05 dB (A) and 0.4 dB (C) on 10 s averages. Readout speed: einmessen about 12 updates a second, REW about 5. **Open item (for the AE to classify):** while she switched REW between A, C and Fast late in the session, REW's A reading sat about 0.5 to 1 dB higher than einmessen's; not conclusive, because of how the mode switches are recorded; checking it cleanly needs her to leave REW on A for a few minutes (when she is back).
+
+**Sweep (2026-12-27, worker-design):** verified by the full-session numbers on main `78e68bb` (Z wide against REW: median -0.025 dB, worst 0.36 dB on 30 s Leq, n = 46, inside the 0.2 dB gate); BUG-106 closes with US-031's final checks (texts and screenshots, then her OK).
 
 ## BUG-107: A STOP pressed between Start and beginExternal does not cancel the ladder start; the ladder plays afterwards (2026-12-25)
 
