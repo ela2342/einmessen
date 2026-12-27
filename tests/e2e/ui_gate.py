@@ -184,8 +184,9 @@ TIP_OPEN_JS = "() => { const t = document.getElementById('tooltip'); return !!t 
 
 def park_mouse(page, w, h):
     """Move the mouse where no tooltip opens (the #tooltip stays hidden); never Esc (Esc is STOP). → True if parked clean."""
-    for x, y in ((w // 2, 4), (w - 2, 4), (1, h - 1), (w - 2, h - 1), (w - 2, h // 2)):
-        page.mouse.move(x, y); page.wait_for_timeout(350)
+    # off the nav bar and the tool bars (their buttons carry tooltips); wait past the tooltip's open delay before judging
+    for x, y in ((1, h - 1), (w - 2, h - 1), (w // 2, h - 1), (1, h // 2), (w - 2, h // 2)):
+        page.mouse.move(x, y); page.wait_for_timeout(900)
         if not page.evaluate(TIP_OPEN_JS):
             return True
     return False
