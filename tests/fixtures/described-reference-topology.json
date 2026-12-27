@@ -1,0 +1,31 @@
+{
+  "_source": "QE 2026-12-27: a neutral DESCRIBED topology (generic names, made-up protection values, no rig values) so CI can run a pass whose ladder confirms above the -35 dBFS attestation level; the black-box rew-reference-topology.json stays capped at -35",
+  "topology": {
+    "inputs": [
+      { "id": "in-l", "name": "Input L", "refDriver": "drv-left" },
+      { "id": "in-r", "name": "Input R", "refDriver": "drv-right" }
+    ],
+    "speakers": [
+      { "id": "spk-left", "name": "Left top", "kind": "full", "drivers": ["drv-left"] },
+      { "id": "spk-right", "name": "Right top", "kind": "full", "drivers": ["drv-right"] },
+      { "id": "spk-sub", "name": "Subwoofer", "kind": "sub", "drivers": ["drv-sub"] }
+    ],
+    "drivers": [
+      { "id": "drv-left", "name": "Left top", "out": 0, "way": "full", "protectionHpHz": 60, "band": { "low": "xo-1", "high": null }, "trimDb": 0, "group": "Tops" },
+      { "id": "drv-right", "name": "Right top", "out": 1, "way": "full", "protectionHpHz": 60, "band": { "low": "xo-1", "high": null }, "trimDb": 0, "group": "Tops" },
+      { "id": "drv-sub", "name": "Subwoofer", "out": 2, "way": "sub", "protectionHpHz": 25, "band": { "low": "hp-1", "high": null }, "trimDb": 0, "group": "Sub" }
+    ],
+    "edges": [
+      { "id": "xo-1", "kind": "crossover", "fcHz": 90, "type": "lr", "order": 4, "phase": "zero" },
+      { "id": "hp-1", "kind": "protect-hp", "fcHz": 25, "type": "lr", "order": 4, "phase": "minimum" }
+    ],
+    "routes": [
+      { "input": "in-l", "driver": "drv-left", "gainDb": 0 },
+      { "input": "in-r", "driver": "drv-right", "gainDb": 0 },
+      { "input": "in-l", "driver": "drv-sub", "gainDb": -6 },
+      { "input": "in-r", "driver": "drv-sub", "gainDb": -6 }
+    ],
+    "timingRefDriver": "drv-left",
+    "outProtection": { "0": 60, "1": 60 }
+  }
+}
