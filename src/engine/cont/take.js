@@ -73,7 +73,7 @@ export const CONT_SLIP_INTEGER_TOL = 0.2;
  * offset per segment; the whole take's lags, not only those after the last slip; each segment's lags are only consistent
  * within it). Segments are split at the slips' tc; the first one (it holds the take's r = 0, E-27) is the reference, so the
  * stored arrival times keep the live delay's axis (BUG-137). Without a slip → takeSlope exactly (bit-identical).
- * → { b, bounds: [tc…], offsets } (offsets filled by slipOffsets).
+ * → { b, bounds: [tc…] } — the slope for the drift; the slips' places and steps come from slipScan (on the take itself).
  */
 export function takeLagModel(est, { L = est.L, hop = est.hop } = {}) {
   if (!est.slips.length) return { b: takeSlope(est).b, bounds: [], offsets: [0] };
@@ -87,55 +87,64 @@ export function takeLagModel(est, { L = est.L, hop = est.hop } = {}) {
   const means = groups.map((g) => { if (!g.length) return null; let mt = 0, my = 0; for (const q of g) { mt += q.tc; my += q.lag; } return { mt: mt / g.length, my: my / g.length }; });
   groups.forEach((g, k) => { const m = means[k]; if (!m) return; for (const q of g) { sxy += (q.tc - m.mt) * (q.lag - m.my); sxx += (q.tc - m.mt) ** 2; } });
   const b = sxx > 0 ? sxy / sxx : est.model.b;
-  return { b, bounds: [...S], offsets: [0, ...S.map(() => 0)] };   // the steps: slipOffsets (from the data)
+  return { b, bounds: [...S], offsets: [0, ...S.map(() => 0)] };   // places and steps: slipScan (from the data)
 }
 
+/** B's delay relative to A in samples (the cross-spectrum's integer peak + its phase slope, as the lag track measures). */
+function crossDelay(A, B, kLo, kHi, L) {
+  const K = L / 2 + 1, Cr = new Float64Array(K), Ci = new Float64Array(K);
+  for (let j = kLo; j <= kHi; j++) { Cr[j] = B.re[j] * A.re[j] + B.im[j] * A.im[j]; Ci[j] = B.im[j] * A.re[j] - B.re[j] * A.im[j]; }   // B · conj(A)
+  const r = irfft(Cr, Ci, L); let m = 0, best = -Infinity;
+  for (let i = -64; i <= 64; i++) { const v = r[(i + L) % L]; if (v > best) { best = v; m = i; } }
+  let num = 0, den = 0;
+  for (let j = kLo; j <= kHi; j++) {
+    const ph = 2 * Math.PI * ((j * m) % L) / L, c = Math.cos(ph), sn = Math.sin(ph), re = Cr[j] * c - Ci[j] * sn, im = Cr[j] * sn + Ci[j] * c, w = Math.hypot(re, im);
+    if (w > 0) { num += w * j * Math.atan2(im, re); den += w * j * j; }
+  }
+  return m + (den > 0 ? -(num / den) * L / (2 * Math.PI) : 0);
+}
+export const CONT_SLIP_SCAN_DIVISIONS = 8;   // the delay scan's hop: L / 8
+const CONT_SLIP_PURE_TOL = 0.05;             // samples: a window without a slip inside has the delay of the one a hop before
+
 /**
- * E-104 (the AE): the step at each slip, measured from the take itself. The lag log can't give it: after a repair the
- * estimator's lag reference is rebuilt from windows read with the step as first measured (part of a straddling window),
- * so the lags after it are relative to a new reference. Here: the recording resampled with ε only; the mean combined
- * response of the slip-free periods on each side; the delay between consecutive segments' means (the cross-spectrum's
- * integer peak + its phase slope, as the lag track measures). A whole sample within ±0.2 → that integer (a real slip).
- * → cumulative offsets [0, A1, …] in samples (the first segment, which holds r = 0, is the reference).
+ * E-104 (the AE; the AD's review): where the take's slips are, and their steps — measured on the take itself. The lag
+ * track can't be trusted for this: after a repair it rebuilds its reference from windows read with the step as first
+ * seen, and it can't place a second slip within ~3.6 s of a repair (it needs 10 fresh lags). Here, on the take resampled
+ * by ε only: the delay of every window (hop L/8) against ONE fixed reference (the first period). A slip shows as a ramp
+ * one window long between two flat plateaus; a window is "pure" (no slip inside) when its delay equals the previous one's
+ * (±0.05). Consecutive pure windows form a plateau; between two plateaus whose levels differ by > 0.3 samples lies a slip
+ * (two slips closer than a window merge into one step — each counted once, the periods between dropped). The step is the
+ * level difference (a whole sample within ±0.2: a real slip); the slip lies between the last pure window before and the
+ * first after, and every period overlapping that zone is dropped. If a slip precedes the first pure window (the take's
+ * first period isn't clean), the steps can't be tied to r = 0: unmeasured (the AD: said so, never guessed).
+ * → { bounds, zones, offsets: [0, A1…], steps, unmeasured }.
  */
-function slipOffsets(y1, starts, bounds, est, L) {
-  const K = L / 2 + 1, kLo = est.kLo, kHi = est.kHi, segOf = (s) => { let k = 0; while (k < bounds.length && s >= bounds[k]) k++; return k; };
-  const sums = bounds.map(() => null).concat([null]);
-  for (const s of starts) {
-    const { Hr, Hi } = est.combinedOf(Float64Array.from(y1.subarray(s, s + L)), s), k = segOf(s);
-    const acc = (sums[k] ??= { re: new Float64Array(K), im: new Float64Array(K), n: 0 });
-    for (let j = kLo; j <= kHi; j++) { acc.re[j] += Hr[j]; acc.im[j] += Hi[j]; }
-    acc.n++;
+function slipScan(y1, est, first, last, L) {
+  const hop = L / CONT_SLIP_SCAN_DIVISIONS, kLo = est.kLo, kHi = est.kHi, K = L / 2 + 1;
+  const H = (s) => { const { Hr, Hi } = est.combinedOf(Float64Array.from(y1.subarray(s, s + L)), s); const re = new Float64Array(K), im = new Float64Array(K);
+    for (let j = kLo; j <= kHi; j++) { re[j] = Hr[j]; im[j] = Hi[j]; } return { re, im }; };
+  const ref = H(first), d = [];
+  for (let s = first; s + L <= last; s += hop) d.push({ s, v: s === first ? 0 : crossDelay(ref, H(s), kLo, kHi, L) });
+  const plateaus = [];                                                  // runs of pure windows: { from, to (window starts), level }
+  for (let i = 0; i < d.length; i++) {
+    const pure = i > 0 && Math.abs(d[i].v - d[i - 1].v) <= CONT_SLIP_PURE_TOL;
+    const cur = plateaus[plateaus.length - 1];
+    if (pure && cur && cur.to === d[i - 1].s) { cur.to = d[i].s; cur.sum += d[i].v; cur.n++; }
+    else if (pure) plateaus.push({ from: d[i - 1].s, to: d[i].s, sum: d[i - 1].v + d[i].v, n: 2 });
   }
-  const delay = (A, B) => {                                            // B's delay relative to A (samples)
-    const Cr = new Float64Array(K), Ci = new Float64Array(K);
-    for (let j = kLo; j <= kHi; j++) { Cr[j] = B.re[j] * A.re[j] + B.im[j] * A.im[j]; Ci[j] = B.im[j] * A.re[j] - B.re[j] * A.im[j]; }   // B · conj(A)
-    const r = irfft(Cr, Ci, L); let m = 0, best = -Infinity;
-    for (let i = -64; i <= 64; i++) { const v = r[(i + L) % L]; if (v > best) { best = v; m = i; } }
-    let num = 0, den = 0;
-    for (let j = kLo; j <= kHi; j++) {
-      const ph = 2 * Math.PI * ((j * m) % L) / L, c = Math.cos(ph), sn = Math.sin(ph), re = Cr[j] * c - Ci[j] * sn, im = Cr[j] * sn + Ci[j] * c, w = Math.hypot(re, im);
-      if (w > 0) { num += w * j * Math.atan2(im, re); den += w * j * j; }
-    }
-    return m + (den > 0 ? -(num / den) * L / (2 * Math.PI) : 0);
-  };
-  // the AD (review of 4bf861a): never a guessed step. A segment WITHOUT slip-free periods (two slips close together, a slip
-  // near the end) uses none of its periods, so its own offset doesn't matter: each segment that HAS periods is measured
-  // against the previous one that has (two close slips → their combined step, each slip counted once). Only if the reference
-  // segment 0 (r = 0) has none, the later segments can't be tied to the take's time axis: their steps stay unmeasured
-  // (null), the take keeps them on the first measured segment's axis, and cont.slipStepUnmeasured says so.
-  const offsets = [0], steps = bounds.map(() => null);
-  let prev = sums[0] ? 0 : null, unmeasured = !sums[0];
-  for (let k = 1; k < sums.length; k++) {
-    if (!sums[k]) { offsets.push(offsets[k - 1]); continue; }            // no period of its own: unused
-    if (prev === null) { offsets.push(0); prev = k; continue; }        // the first measured segment (segment 0 had none)
-    let d = delay(sums[prev], sums[k]);
-    if (Math.abs(d - Math.round(d)) <= CONT_SLIP_INTEGER_TOL) d = Math.round(d);
-    offsets.push(offsets[prev] + d);
-    if (k - prev === 1) steps[k - 1] = d;                              // one slip between them: its own step
-    prev = k;
+  for (const p of plateaus) p.level = p.sum / p.n;
+  const bounds = [], zones = [], offsets = [0], steps = [];
+  for (let k = 1; k < plateaus.length; k++) {
+    const A = plateaus[k - 1], B = plateaus[k];
+    let step = B.level - A.level;
+    if (!(Math.abs(step) > 0.3)) { B.sum += A.sum; B.n += A.n; B.level = (B.sum) / B.n; B.from = A.from; continue; }   // no slip between them
+    if (Math.abs(step - Math.round(step)) <= CONT_SLIP_INTEGER_TOL) step = Math.round(step);
+    const z0 = A.to + L, z1 = B.from;                                   // the slip lies in [A's last window end, B's first window start]
+    zones.push([z0 - hop, z1 + hop]); bounds.push((z0 + z1) / 2); steps.push(step);
+    offsets.push(offsets[offsets.length - 1] + step);
   }
-  return { offsets, steps, unmeasured };
+  const unmeasured = !plateaus.length || plateaus[0].from > first;      // no clean first period: the r = 0 tie is unknown
+  return { bounds, zones, offsets, steps, unmeasured };
 }
 
 /**
@@ -174,7 +183,7 @@ export function analyseCont(recording, mplan, opts = {}) {
   const logged = e1.lagLog.length, reliable = e1.lagLog.filter((q) => q.used && q.rho >= CONT_LAG_MIN_RHO).length;
   const lagReliableFraction = logged ? reliable / logged : 0;
   if (lagReliableFraction < CONT_LAG_RELIABLE_FRACTION) warnings.push('lag-unreliable');
-  if (e1.slips.length) warnings.push('clock-slip-repaired');
+  if (e1.slips.length && opts.testHooks?.disableDriftCorrection) warnings.push('clock-slip-repaired');   // no scan without the drift pass
   // ---- pass 2: resample the original by ε (+ E-28 residual, ≤ 2 ×)
   check(); progress({ phase: 'analysing', pass: 2 });
   // the periods: non-overlapping L-windows from the first steady-state window to the fade-out
@@ -186,40 +195,32 @@ export function analyseCont(recording, mplan, opts = {}) {
   const est = new ContEstimator({ plan, startFrame: P0, averaging: 'inf' });
   est.dShift = e1.dShift; est.arrivals = e1.arrivals;
   // E-104 (the AE): the lag model with its repaired slips — one ε over the whole take; the step at each slip measured from
-  // the data (slipOffsets); none: exactly as before
-  let bounds = [...e1.slips], starts = [], candidates = 0, offsets = [0], slipSteps = null, slipStepUnmeasured = false;
+  // the data (slipScan); none: exactly as before
+  let bounds = [], zones = [], starts = [], candidates = 0, offsets = [0], slipSteps = null, slipStepUnmeasured = false;
   let eps = takeLagModel(e1, { L, hop: trackHop }).b;
-  const plan2 = () => {                                                 // the periods and the steps for the current slips
-    const zones = bounds.map((tc) => [tc - L / 2 - 2 * trackHop, tc + L / 2]);
+  const choose = () => {
     starts = []; candidates = 0;
     for (let s = first; s + L <= last; s += L) { candidates++; if (!zones.some(([za, zb]) => s < zb && s + L > za)) starts.push(s); }
-    offsets = [0]; slipSteps = null; slipStepUnmeasured = false;
-    if (bounds.length && !opts.testHooks?.disableDriftCorrection) {
-      const so = slipOffsets(resampleDrift(recording, eps, P0, kernel), starts, bounds, est, L);
-      offsets = so.offsets; slipSteps = so.steps; slipStepUnmeasured = so.unmeasured;   // recorded in cont (the AD); never a block
-    }
   };
-  plan2();
-  let epsRes = 0, iterations = 0, slipRounds = 0, y = recording;
+  // a slip seen by pass 1 triggers the scan on the take itself (its places and steps); none: exactly as before
+  if (e1.slips.length && !opts.testHooks?.disableDriftCorrection) {
+    let sc = slipScan(resampleDrift(recording, eps, P0, kernel), est, first, last, L);
+    if (sc.bounds.length) {                                             // ε once more, fitted with the scan's slips as segment bounds
+      eps = takeLagModel({ ...e1, slips: sc.bounds }, { L, hop: trackHop }).b;
+      sc = slipScan(resampleDrift(recording, eps, P0, kernel), est, first, last, L);
+    }
+    ({ bounds, zones, offsets } = sc); slipSteps = sc.steps; slipStepUnmeasured = sc.unmeasured;
+  }
+  choose();
+  let epsRes = 0, iterations = 0, y = recording;
   if (!opts.testHooks?.disableDriftCorrection) for (;;) {
     y = resampleStepped(recording, eps, P0, kernel, bounds, offsets);
-    const tr = track(y, plan, P0);
-    // the AD (two slips about a period apart): after a repair the lag track needs 10 fresh lags before it can see another
-    // slip, so a second one close behind is missed in pass 1. In the take aligned at the known slips it has a clean run of
-    // lags before it: a slip found HERE joins the bounds (not within L of a known one), and ε and the steps are re-measured
-    const fresh = tr.slips.filter((tc) => !bounds.some((b0) => Math.abs(b0 - tc) < L));
-    if (fresh.length && slipRounds < 2) {
-      bounds = [...bounds, ...fresh].sort((p, q) => p - q); slipRounds++;
-      e1.slips.splice(0, e1.slips.length, ...bounds);                   // the take's record of its slips
-      eps = takeLagModel(e1, { L, hop: trackHop }).b;
-      plan2(); check(); continue;
-    }
-    epsRes = takeSlope(tr).b;
+    epsRes = takeSlope(track(y, plan, P0)).b;
     if (Math.abs(epsRes) <= 0.001e-6 || iterations >= 2) break;
     eps += epsRes; iterations++;
     check();
   }
-  if (bounds.length && !warnings.includes('clock-slip-repaired')) warnings.push('clock-slip-repaired');   // a slip found in pass 2 too
+  if (bounds.length && !warnings.includes('clock-slip-repaired')) warnings.push('clock-slip-repaired');   // what the scan found and repaired
   if (Math.abs(epsRes) > 0.02e-6) warnings.push('drift-residual-high');
   check(); progress({ phase: 'analysing', pass: 3 });
   const per = starts.map((s) => est.slots(...Object.values(est.combinedOf(Float64Array.from(y.subarray(s, s + L)), s))));
@@ -287,7 +288,7 @@ export function analyseCont(recording, mplan, opts = {}) {
     driftPerChannel: plan.channels.map((c) => ({ out: c.out, ppm: eps * 1e6, rhoSamples: null, valid: true })),
     stimulus: channels.map((c) => c.stimulus), spareRows: [], kLo: est.kLo, kHi: est.kHi, L, fs, channels,
     cont: { periods: P, slotSamples: D, hopSamples: plan.hop, tailDbByOut: Object.fromEntries(channels.map((c) => [c.out, c.tailDb])),
-            lagReliableFraction, slipsRepaired: e1.slips.length,
-            ...(e1.slips.length ? { slipStepsSamples: slipSteps ?? bounds.map(() => null), slipPeriodsDropped: candidates - starts.length, slipStepUnmeasured } : {}) },
+            lagReliableFraction, slipsRepaired: bounds.length,
+            ...(e1.slips.length ? { slipStepsSamples: slipSteps ?? [], slipPeriodsDropped: candidates - starts.length, slipStepUnmeasured, slipsSeenByTrack: e1.slips.length } : {}) },
   };
 }

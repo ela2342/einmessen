@@ -30,10 +30,10 @@ test('E-104: a take with a repaired slip drops the slip periods and resamples wi
   const a = await take(clean), b = await take(ROOMS.slip);
   assert.equal(a.status, 'ok', JSON.stringify(a.analysis?.errors)); assert.equal(b.status, 'ok', JSON.stringify(b.analysis?.errors));
   assert.equal(a.analysis.cont.slipsRepaired, 0);
-  assert.ok(b.analysis.cont.slipsRepaired >= 1, `the slip was found and repaired (${b.analysis.cont.slipsRepaired})`);
+  assert.equal(b.analysis.cont.slipsRepaired, 1, `the one slip found and repaired (${b.analysis.cont.slipsRepaired})`);
   assert.ok(b.analysis.warnings.includes('clock-slip-repaired'), 'the note stays');
   const Pa = a.analysis.cont.periods, Pb = b.analysis.cont.periods, dropped = b.analysis.cont.slipPeriodsDropped;
-  assert.ok(dropped >= 1 && dropped <= 2 * b.analysis.cont.slipsRepaired, `1–2 periods dropped per slip (${dropped})`);
+  assert.ok(dropped >= 1 && dropped <= 2, `1–2 periods dropped for the slip (${dropped})`);
   assert.ok(Pb >= Pa - dropped && Pb < Pa, `fewer periods with the slip: ${Pb} vs ${Pa}`);
   assert.deepEqual(b.analysis.cont.slipStepsSamples, b.analysis.cont.slipStepsSamples.map(() => -1), `the −1-sample insertion measured as a whole-sample step (${b.analysis.cont.slipStepsSamples})`);
   for (const ca of a.channels) {
@@ -60,7 +60,8 @@ test('E-104 (the AD): two slips about one period apart — the segment between t
   const clean = await take({ ...ROOMS.slip, insertions: [] });
   const two = await take({ ...ROOMS.slip, insertions: [{ atS: 15, samples: -1 }, { atS: 18, samples: -1 }] });
   assert.equal(two.status, 'ok', JSON.stringify(two.analysis?.errors));
-  assert.ok(two.analysis.cont.slipsRepaired >= 2, `both slips repaired (${two.analysis.cont.slipsRepaired})`);
+  assert.ok(two.analysis.cont.slipsRepaired >= 1, `repaired (${two.analysis.cont.slipsRepaired}: two slips closer than a window are one step)`);
+  assert.equal(two.analysis.cont.slipStepsSamples.reduce((x, y) => x + y, 0), -2, `both slips counted once: ${two.analysis.cont.slipStepsSamples}`);
   assert.equal(two.analysis.cont.slipStepUnmeasured, false, 'segment 0 has periods: every later segment is tied to r = 0');
   for (const ca of clean.channels) {
     const cb = two.channels.find((c) => c.out === ca.out);
