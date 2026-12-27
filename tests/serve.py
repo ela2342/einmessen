@@ -12,7 +12,10 @@ per request (no file is written), no-store. Exports record it as generator.gitCo
 
 POST /telemetry (D-059): the page's live telemetry, appended as JSONL to tests/live/out/telemetry-<session>.jsonl (git-ignored),
 one line per record {rx, page, sentAt, rec}. Same-origin / localhost only, Content-Type application/json, body ≤ 256 KiB,
-{v: 1, page: {appVersion, sessionId}, sentAt, records: [≤ 2000 objects]}; per file ≤ 32 MiB (then 507, nothing appended).
+{v: 1, page: {appVersion, sessionId}, sentAt, records: [≤ 2000 objects]}; a file reaching 32 MiB is rotated to
+telemetry-<session>.part<N>.jsonl (BUG-080). All telemetry-*.jsonl together stay ≤ 128 MiB (AD TM-2): when a batch would cross
+that, the OLDEST rotated parts (any session) are deleted until it fits; a live session file is never deleted (BUG-132). Only
+if the live files alone fill the cap is a batch refused (507). Every deleted part and every refusal is written to stderr.
 204 on success (an empty records list is the probe). Telemetry never reaches anything but this file.
 """
 import datetime, functools, glob, http.server, json, os, re, subprocess, sys, threading
@@ -40,6 +43,7 @@ TELEMETRY_MAX_RECORDS = 2000
 TELEMETRY_MAX_FILE = 32 * 1024 * 1024
 TELEMETRY_MAX_TOTAL = 128 * 1024 * 1024                    # AD TM-2: across all telemetry-*.jsonl (each new session id gets a file)
 _SESSION_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+_PART_RE = re.compile(r"^telemetry-[A-Za-z0-9_-]{1,64}\.part\d+\.jsonl$")   # a rotated part (BUG-080); '.' is not a session-id char
 _telemetry_lock = threading.Lock()
 
 
@@ -60,6 +64,49 @@ def rotate_telemetry(path):
             return True
         except OSError:
             return False
+    return False
+
+
+def telemetry_log(msg):
+    """BUG-132: the telemetry endpoint never drops data or refuses silently: one line on stderr (the server's console)."""
+    try:
+        sys.stderr.write(f"serve.py telemetry: {msg}\n"); sys.stderr.flush()
+    except Exception:   # a closed console must never break a POST
+        pass
+
+
+def telemetry_files():
+    """→ [(path, size, mtime, is_part)] of every telemetry-*.jsonl in TELEMETRY_DIR that is a regular file (symlinks skipped)."""
+    out = []
+    for f in glob.glob(os.path.join(TELEMETRY_DIR, "telemetry-*.jsonl")):
+        try:
+            st = os.lstat(f)
+        except OSError:
+            continue
+        if not os.path.isfile(f) or os.path.islink(f):
+            continue
+        out.append((f, st.st_size, st.st_mtime, bool(_PART_RE.fullmatch(os.path.basename(f)))))
+    return out
+
+
+def make_room(need):
+    """BUG-132 (caller holds _telemetry_lock): delete the oldest rotated parts until `need` more bytes fit under
+    TELEMETRY_MAX_TOTAL. Live session files are never deleted. → True if it fits now."""
+    files = telemetry_files()
+    total = sum(f[1] for f in files)
+    if total + need <= TELEMETRY_MAX_TOTAL:
+        return True
+    for path, size, _mtime, _ in sorted((f for f in files if f[3]), key=lambda f: (f[2], f[0])):
+        try:
+            os.remove(path)
+        except OSError as e:
+            telemetry_log(f"could not delete the old part {os.path.basename(path)} ({e})")
+            continue
+        total -= size
+        telemetry_log(f"deleted the oldest part {os.path.basename(path)} ({size} bytes) to stay under the "
+                      f"{TELEMETRY_MAX_TOTAL // (1024 * 1024)} MiB cap")
+        if total + need <= TELEMETRY_MAX_TOTAL:
+            return True
     return False
 
 
@@ -107,14 +154,18 @@ class NoStore(http.server.SimpleHTTPRequestHandler):
             if os.path.islink(path):                                       # AD TM-3: never follow a symlink
                 return self._reply(403, b"telemetry file is a symlink")
             size = os.path.getsize(path) if os.path.exists(path) else 0
-            total = sum(os.path.getsize(f) for f in glob.glob(os.path.join(TELEMETRY_DIR, "telemetry-*.jsonl")) if not os.path.islink(f))
-            if total + len(data_b) > TELEMETRY_MAX_TOTAL:                  # AD TM-2: the disk bound stays absolute (parts count)
-                return self._reply(507, b"telemetry cap reached")
             if size and size + len(data_b) > TELEMETRY_MAX_FILE:
                 # BUG-080: rotate instead of refusing: the full file becomes telemetry-<sid>.part<N>.jsonl (N = next free; '.' is
                 # not a session-id character, so a part never collides with another session's file) and appending goes on
                 if not rotate_telemetry(path):
+                    telemetry_log(f"rotation of {os.path.basename(path)} failed: batch of {len(recs)} records refused (507)")
                     return self._reply(507, b"telemetry rotation failed")
+            # AD TM-2: the disk bound stays absolute across all files. BUG-132: rotated parts used to count forever, so a long
+            # session silently hit the cap and all telemetry stopped; now the oldest parts make room, the live files never go.
+            if data_b and not make_room(len(data_b)):
+                telemetry_log(f"the live telemetry files alone fill the {TELEMETRY_MAX_TOTAL // (1024 * 1024)} MiB cap: "
+                              f"batch of {len(recs)} records for {os.path.basename(path)} refused (507)")
+                return self._reply(507, b"telemetry cap reached")
             if data_b:
                 os.makedirs(TELEMETRY_DIR, exist_ok=True)
                 fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o644)
