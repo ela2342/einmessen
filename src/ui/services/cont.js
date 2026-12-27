@@ -11,7 +11,6 @@ import { confirmedFromSummary } from './ladder.js';
 import { latestPerFrame, CONT_DEFAULT_AVERAGING, CONT_AVERAGING_CHOICES, loopSeconds } from '../state/cont.js';
 
 export const CONT_FIRST_CHUNK_S = 120;
-export const CONT_REDRAW_MIN_MS = 50;
 const ENGINE_MISSING = "The continuous measurement isn't available in this engine. Reload the page (Shift+Reload); if it stays, the banner above says why.";
 
 export function createContService({ store, audio, getEngine, getLadder, getLive, getClient = () => null, measure = null, raf, caf }) {
@@ -82,8 +81,7 @@ export function createContService({ store, audio, getEngine, getLadder, getLive,
       durationS: CONT_FIRST_CHUNK_S, outputEndsS: CONT_FIRST_CHUNK_S + 0.5, openEnded: true }, () => { my.stop(); });
     publish(null);   // QE: a new take never shows the previous take's feed (loops, curves, Q10) for a moment
     setC((c) => ({ ...c, phase: 'running', positionId, startedAt: Date.now(), loopS: loopSeconds(plan), stopReason: null, stopMessage: null }));
-    // BUG-095: at most ~20 redraws a second (the feed brings ~47 events/s; each redraw is a full uPlot draw of all panels)
-    latch = latestPerFrame((ev) => { if (sess === my) publish(ev); }, { ...(raf ? { raf } : {}), ...(caf ? { caf } : {}), minIntervalMs: raf ? 0 : CONT_REDRAW_MIN_MS });
+    latch = latestPerFrame((ev) => { if (sess === my) publish(ev); }, { ...(raf ? { raf } : {}), ...(caf ? { caf } : {}) });
     offs = [my.on('chunk', (x) => onChunk(my, x)), my.on('stopped', (x) => ended(my, x))];
     feedOff = my.subscribe(getLive(), { averaging: get().cont?.averaging ?? CONT_DEFAULT_AVERAGING }, (ev) => latch && latch.push(ev));
     return { ok: true };

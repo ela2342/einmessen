@@ -107,11 +107,3 @@ test('UX v1.206 review: strips stay visible — magnitude gives way to 180 px, t
   const { groupKey } = await import('../../../src/ui/plot/styles.js');
   assert.equal(groupKey(p[0].series[0]), groupKey(p[0].series[1]), 'one toggle for both lines');
 });
-
-test('BUG-095: the live view redraws at most every minIntervalMs, always with the newest event', () => {
-  const seen = []; const q = []; let t = 0;
-  const l = latestPerFrame((e) => seen.push(e), { raf: (fn) => { q.push(fn); return q.length; }, caf: () => {}, minIntervalMs: 50, now: () => t });
-  l.push(1); q.shift()(); assert.deepEqual(seen, [1]);
-  t = 10; l.push(2); l.push(3); q.shift()(); assert.deepEqual(seen, [1], 'too soon: waits');
-  t = 60; q.shift()(); assert.deepEqual(seen, [1, 3], 'then the newest');
-});

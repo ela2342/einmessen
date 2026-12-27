@@ -93,9 +93,9 @@ export const cohCollecting = (feed) => !feed || feed.status !== 'running';
  * ≤ 60 fps, drop frames rather than queue (team-lead): a latest-value latch flushed on the next animation frame.
  * push(ev) never queues; the callback sees only the newest event of each frame.
  */
-export function latestPerFrame(cb, { raf = globalThis.requestAnimationFrame?.bind(globalThis) ?? ((f) => setTimeout(f, 16)), caf = globalThis.cancelAnimationFrame?.bind(globalThis) ?? clearTimeout, minIntervalMs = 0, now = () => (globalThis.performance ? performance.now() : Date.now()) } = {}) {
-  let pending = null, handle = 0, dropped = 0, last = -Infinity;
-  const flush = () => { handle = 0; if (now() - last < minIntervalMs) { handle = raf(flush); return; } const x = pending; pending = null; if (x !== null) { last = now(); cb(x); } };
+export function latestPerFrame(cb, { raf = globalThis.requestAnimationFrame?.bind(globalThis) ?? ((f) => setTimeout(f, 16)), caf = globalThis.cancelAnimationFrame?.bind(globalThis) ?? clearTimeout } = {}) {
+  let pending = null, handle = 0, dropped = 0;
+  const flush = () => { handle = 0; const x = pending; pending = null; if (x !== null) cb(x); };
   return {
     push(ev) { if (pending !== null) dropped++; pending = ev; if (!handle) handle = raf(flush); },
     cancel() { if (handle) caf(handle); handle = 0; pending = null; },
