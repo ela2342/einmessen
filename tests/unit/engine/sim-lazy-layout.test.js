@@ -7,7 +7,7 @@
 // lengths; (3) the start no longer renders the chunk: right after startContinuous almost nothing is filled.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { lazyLayoutBuffer, needFrames, filledFrames, LAZY_FILL_FRAMES, ROOMS } from '../../../src/engine/io/sim-room.js';
+import { lazyLayoutBuffer, needFrames, filledFrames, LAZY_FILL_FRAMES, ROOMS, SimRoom, MicStream } from '../../../src/engine/io/sim-room.js';
 import { renderLayout, freezeLayout } from '../../../src/engine/io/layout-player-core.js';
 import { createSimAdapter } from '../../../src/engine/io/sim.js';
 import { simpleTopology } from '../../../src/engine/io/topology-guard.js';
@@ -115,4 +115,21 @@ test('the sim watchdog fills what it judges itself: a Continuous take with no ca
       }
     } finally { s.stop(); }
   } finally { await a.close(); }
+});
+
+test('the recorder (MicStream) and SimRoom.render fill a lazy buffer themselves: windows from fresh lazy buffers equal those from rendered ones, bit for bit', () => {
+  let x = 777; const per = new Float32Array(8191).map(() => { x = (x * 1103515245 + 12345) & 0x7fffffff; return (x / 0x7fffffff - 0.5) * 0.03; });
+  const N = 12 * fs, lay = (ph) => freezeLayout({ period: per, phase: ph, frames: N, segments: [{ start: 0, end: 5 * fs, gain: 0.5 }, { start: 5 * fs, end: N, gain: 1 }] });
+  const room = new SimRoom({ ...ROOMS.slip, channels: { 0: ROOMS.default.channels[0], 1: ROOMS.default.channels[2] }, noise: { rmsDbfs: -80, color: 'pink', seed: 4 } });
+  const gainAt = (k) => (k < 0 || k >= N ? 0 : 1);
+  for (const startS of [0, 4.9, 9.5]) {                                 // the first window from 0, one across the gain step, one late
+    const n = 2 * fs, r0 = Math.round(startS * fs);
+    const fresh = new Map([[0, lazyLayoutBuffer(lay(0))], [1, lazyLayoutBuffer(lay(1000))]]), full = new Map([[0, renderLayout(lay(0))], [1, renderLayout(lay(1000))]]);
+    const a = new MicStream(room, [{ buffers: fresh, r0, gainAt }], n).produce(n), b = new MicStream(room, [{ buffers: full, r0, gainAt }], n).produce(n);
+    assert.ok(bytes(a).equals(bytes(b)), `window at ${startS} s: bit-identical`);
+    assert.ok(Math.max(...[...fresh.values()].map(filledFrames)) < N, 'a window fills only up to what it reads');
+  }
+  const short = 3 * fs, l3 = freezeLayout({ period: per, phase: 5, frames: short, segments: [{ start: 0, end: short, gain: 1 }] });
+  const ra = room.render(new Map([[0, lazyLayoutBuffer(l3)]]), 0, fs), rb = room.render(new Map([[0, renderLayout(l3)]]), 0, fs);
+  assert.ok(bytes(ra).equals(bytes(rb)), 'SimRoom.render: bit-identical');
 });
