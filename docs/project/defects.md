@@ -2290,3 +2290,18 @@ Critical and high defects block DoD.
 **Fix:** make the path unique per run (for example `mktemp -d` with the hash in the name), and only remove what that run created.
 
 **Tests:** two concurrent runs of `tests/test_hash.sh` on the same hash do not interfere; the cleanup removes only its own directory.
+
+## BUG-141: At 4x CPU the gate trips about 20 s into a Continuous take: a uPlot rebuild blocks the main thread (2026-12-27)
+
+**Severity:** medium (a risk on slow machines only: at 1x every take is stored and there is no gap of 200 ms or more)
+**Status:** open (worker-ui; related to BUG-095)
+**Found in:** worker-live's run 52047275654 at 4x CPU, on `5b618ce` and `818f936`: about 20 s into a Continuous take, a 139 ms `FireAnimationFrame` task (a uPlot rebuild at `src/ui/plot/group.js:318`: axes and grid drawing, about 70 ms of native rendering) gives a 260 ms heartbeat gap, 'gate-heartbeat-missed', and no take stored. Main `e9b468a` also trips S1 at 4x, on a layout task
+**Affects:** US-032 (the live view of a continuous take); BUG-095, BUG-135 and BUG-136 (main-thread work against the heartbeat)
+**Found by:** worker-live (via team-lead)
+**Owner:** worker-ui
+
+**Description:** the plot rebuild during a live view blocks the main thread long enough to miss the heartbeat on a slow machine. **Correction (team lead):** the earlier statement that the 4x S1 failure was a harness timeout was wrong: it was this gate trip.
+
+**Fix direction:** avoid the full uPlot rebuild during a take (update the data, not the axes and grid, or split the draw over frames), and keep layout work small; the safety layers stay unchanged.
+
+**Tests:** the 4x CPU gate stores a take in S1 and S2 on the fixed hash, with no gap of 200 ms or more; a profile of the frame task against main.
