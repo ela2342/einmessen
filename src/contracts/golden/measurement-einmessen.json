@@ -130,8 +130,9 @@
    "polarity": 1,
    "polarityConfidence": 0.9997363988671478,
    "lagPerBlockSamples": {
-    "$f32": "fVeytH1XsjQyZ6iz"
+    "$f32": "Ft2Kt655VDd0po02"
    },
+   "lagSpreadSamples": 0.00002921834857261274,
    "quality": {
     "usefulBandHz": [
      150,
