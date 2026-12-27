@@ -221,6 +221,8 @@ def analyze(jsonl, cal_text=None):
     for r in recs:
         if r.get("kind") == "em" and r.get("level") is not None:
             key = (r.get("g", "on"), r["s"])
+            if key not in em:                                           # e.g. the rig's Z wide display series (E-61d)
+                continue
             em[key][0].append(r["at"]); em[key][1].append(r["level"])
             if r.get("leq") is not None:
                 em_run[key][0].append(r["at"]); em_run[key][1].append(r["leq"])

@@ -156,3 +156,74 @@ test('gate 52051864738: when the live view appears (preparing), the previous tak
   off && off();
   assert.equal(atPreparing, null, 'the feed is cleared before the phase turns preparing (the view mounts then)');
 });
+
+test('a failed Finish take is shown with its reason, never lost silently; the next start clears it (team-lead 2026-12-27)', async () => {
+  const { contFailedText } = await import('../../../src/ui/state/cont.js');
+  const r = rig();
+  assert.deepEqual(await r.svc.start('P1'), { ok: true });
+  r.session0.finish = async () => { throw new Error('analysis failed: forced in the test'); };   // a forced reject
+  const res = await r.svc.finish();
+  assert.equal(res.ok, false);
+  const c = r.store.get().cont;
+  assert.deepEqual([c.phase, c.stopReason, c.stopWhere], ['idle', 'error', 'finish']);
+  const { REPORT_TARGET } = await import('../../../src/ui/report.js');
+  assert.equal(contFailedText(c), `✕ The continuous take couldn't be analysed, so nothing was saved: analysis failed: forced in the test. Start a new take to measure again. If it happens again, keep the session file and report it to ${REPORT_TARGET}.`);
+  // ux-spec v1.210: a code text's own ✕ head is dropped
+  assert.equal(contFailedText({ phase: 'idle', stopReason: 'error', stopWhere: 'running', stopMessage: '✕ Stopped: the output gate muted the run.' }), '✕ The continuous take stopped, so nothing was saved: the output gate muted the run. Start a new take to measure again.');
+  assert.equal(contFailedText({ phase: 'idle', stopReason: 'error', stopWhere: 'running', stopMessage: '✕ Not started: x.' }).match(/✕/g).length, 1);
+  assert.deepEqual(r.reviewed, [], 'no result card for a failed take');
+  // a take that stopped with an error while running has its own variant; a STOP or a normal finish shows nothing
+  assert.equal(contFailedText({ phase: 'idle', stopReason: 'error', stopWhere: 'running', stopMessage: 'The output device was lost.' }), '✕ The continuous take stopped, so nothing was saved: The output device was lost. Start a new take to measure again.');
+  assert.match(contFailedText({ phase: 'idle', stopReason: 'error', stopWhere: 'finish', stopMessage: null }), /nothing was saved: the engine gave no reason\. Start/);
+  for (const x of [{ phase: 'idle', stopReason: 'stopped' }, { phase: 'idle', stopReason: 'finished' }, { phase: 'running', stopReason: 'error' }, null]) assert.equal(contFailedText(x), null);
+  r.session0.finish = async () => ({ status: 'ok', channels: [], plan: { method: 'cont' } });
+  assert.deepEqual(await r.svc.start('P1'), { ok: true });
+  assert.equal(contFailedText(r.store.get().cont), null, 'the next start clears the line');
+});
+
+test('the Measure view renders the failed-take line where the result card would appear (role alert)', async () => {
+  const { readFileSync } = await import('node:fs');
+  const v = readFileSync(new URL('../../../src/ui/views/measure.js', import.meta.url), 'utf8');
+  assert.match(v, /const contFailed = contFailedText\(contState\);/);
+  assert.match(v, /\$\{!contShown && contFailed && meas\.phase === 'idle' \? html`<div class="card err small" role="alert" data-testid="cont-failed">\$\{contFailed\}<\/div>` : null\}\n\s+\$\{meas\.phase === 'review'/);
+});
+
+test('a start refused or failing during preparation goes back to idle with its reason (shown as the Measure refusal)', async () => {
+  const r = rig();
+  // a rejection while preparing (here: the client) is returned as a refusal, never a live view stuck in 'preparing'
+  const store = r.store;
+  const { createContService } = await import('../../../src/ui/services/cont.js');
+  const svc = createContService({ store, audio: { blockReason: () => null, adapter: { raw: {} }, beginExternal: () => ({}) }, getEngine: async () => ({ startContinuous: () => {}, buildContPlan: () => ({ kind: 'cont', sampleRate: 48000, L: 131072, channels: [] }) }),
+    getLadder: () => ({ handle: {}, summary: { channels: {} } }), getLive: () => ({}), measure: { toReview() {}, keep: async () => {} }, getClient: async () => { throw new Error('engine client failed'); }, raf: () => 1, caf: () => {} });
+  const res = await svc.start('P1');
+  assert.equal(res.ok, false); assert.equal(res.reason, 'engine client failed');
+  assert.equal(store.get().cont.phase, 'idle');
+  // the Measure view shows any refused start as its error line (code 'refused', the reason as the text)
+  const { readFileSync } = await import('node:fs');
+  const v = readFileSync(new URL('../../../src/ui/views/measure.js', import.meta.url), 'utf8');
+  assert.match(v, /services\.cont\.start\(p\.id\)[^\n]*if \(!r\.ok\) store\.set\([^\n]*\[p\.id\]: \{ code: 'refused', message: r\.reason \}/);
+  assert.match(v, /err\.code === 'refused' \? err\.message/);
+});
+
+test('AD (set3): a throw after the engine take started stops that take, so a refusal always means nothing plays', async () => {
+  for (const where of ['beginExternal', 'subscribe']) {
+    const r = rig();
+    let stops = 0;
+    const s0 = r.session0, stop0 = s0.stop;
+    s0.stop = () => { stops++; stop0(); };
+    if (where === 'subscribe') s0.subscribe = () => { throw new Error('subscribe failed'); };
+    const { createContService } = await import('../../../src/ui/services/cont.js');
+    const store = r.store;
+    const ext = [];
+    const audio = { blockReason: () => null, adapter: { raw: {} },
+      beginExternal: (spec, stop) => { if (where === 'beginExternal') throw new Error('band failed'); ext.push(spec); let on = true; return { active: () => on, end: () => { on = false; }, extendTo: () => {}, stop }; } };
+    const svc = createContService({ store, audio, getEngine: async () => ({ buildContPlan: ({ channels, sampleRate }) => ({ kind: 'cont', sampleRate, L: 131072, channels }), startContinuous: () => s0 }),
+      getLadder: () => ({ handle: {}, summary: { channels: { 0: { confirmedDbfs: -30 }, 1: { confirmedDbfs: -30 }, 2: { confirmedDbfs: -30 } } } }), getLive: () => ({}), measure: { toReview() {}, keep: async () => {} }, getClient: async () => 'client', raf: () => 1, caf: () => {} });
+    const res = await svc.start('P1');
+    assert.equal(res.ok, false, where);
+    assert.equal(res.reason, where === 'beginExternal' ? 'band failed' : 'subscribe failed');
+    assert.equal(stops, 1, `${where}: the engine take is stopped`);
+    assert.equal(store.get().cont.phase, 'idle', `${where}: back to idle, not 'running'`);
+    assert.deepEqual(await svc.start('P1').then((x) => x.reason !== '✕ Not started: a continuous take is already running. Finish it, or press STOP to end it.'), true, `${where}: no session left behind`);
+  }
+});

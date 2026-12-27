@@ -90,11 +90,14 @@ export function dinLimitLines(slm) {
 
 /** BUG-098 (ux-spec v1.139): the Safety & level gauge's main figure. rmsDbfs = the raw (Z) mic level; sp = the engine's
  * splCalibration() for this mic input. → { prefix, value, unit } or null (no cal / no sensitivity: dBFS only). */
-export function gaugeSpl(rmsDbfs, sp) {
+export function gaugeSpl(rmsDbfs, sp, { meterZWide = false } = {}) {
   if (!sp || !Number.isFinite(sp.offsetDb) || !Number.isFinite(rmsDbfs) || rmsDbfs <= -120) return null;
   const verified = sp.status === 'verified';
-  return { prefix: verified ? '' : '≈ ', value: rmsDbfs + sp.offsetDb, unit: 'dB SPL (Z)' };
+  // ux-spec v1.211: while the sound level meter is on Z wide, this IEC Z figure says so (it stays IEC)
+  return { prefix: verified ? '' : '≈ ', value: rmsDbfs + sp.offsetDb, unit: meterZWide ? 'dB SPL (Z, IEC)' : 'dB SPL (Z)' };
 }
+/** ux-spec v1.211: the sound level meter is on Z wide (Z chosen, the wide variant chosen and offered by the engine). */
+export const meterOnZWide = (spl, zWideOffered) => !!zWideOffered && !!spl && spl.weighting === 'Z' && spl.zBand === 'wide';
 export const GAUGE_SPL_TIP = "≈ dB SPL from your cal file's sensitivity, not yet checked; the limits use the dBFS input level.";
 
 /**

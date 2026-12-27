@@ -81,3 +81,46 @@ test('hotfix 2 (live 2026-12-24): ONE attestation covers the whole ladder plan L
   assert.equal(m.status, 'ok', JSON.stringify(m.analysis?.errors));
   assert.equal(asks.length, 1, 'the measurement needed no second attestation');
 });
+
+// BUG-144 (QE loopback, noisy room, main 78e68bb): a Continuous take was refused 'chain-attestation-required' when the ladder
+// confirmed above −35 — the sequence attestation covered 'pink' | 'pink-set' | 'plan' only. 'cont' is a measurement like
+// 'plan': the same rule (its outputs ⊆ the scope); its levels stay bound to the confirmed ones by the ladder check.
+test('BUG-144 governor: the sequence attestation covers a Continuous chunk above −35 on its outputs; without one, or on another output, it is refused', async () => {
+  const { buildContPlan } = await import('../../../src/engine/cont/stimulus.js');
+  const { contProgram } = await import('../../../src/engine/io/adapter.js');
+  const cont = (outs, lv = -30) => contProgram({ plan: buildContPlan({ channels: outs.map((out) => ({ out, kind: 'main', levelDbfsRms: lv })) }), durationS: 10 });
+  const ccode = (g, prog) => { try { g.check(prog, CTX); return 'ok'; } catch (e) { return e.code; } };
+  let { g } = rig();
+  assert.equal(ccode(g, cont([0])), 'chain-attestation-required', 'no attestation → refused (unchanged)');
+  ({ g } = rig());
+  g.attestChain({ source: 'operator', verdict: 'GO', scope: { outs: [0] } });   // qe-allow-operator-attest: engine unit test of the sequence attestation (governor only)
+  assert.equal(ccode(g, cont([0])), 'ok', 'covered on its output');
+  assert.equal(ccode(g, cont([0], -25)), 'ok', 'again: the sequence attestation is not consumed by a start');
+  assert.ok(g.sequenceAttestation, 'still valid');
+  assert.equal(ccode(g, cont([0, 1])), 'chain-attestation-required', 'an output outside the scope → refused');
+  assert.equal(g.sequenceAttestation, null, '… and that ends it (as for every kind)');
+  ({ g } = rig());
+  g.attestChain({ source: 'operator', verdict: 'GO', scope: { outs: [0] } });   // qe-allow-operator-attest: engine unit test (governor only)
+  assert.equal(ccode(g, cont([0], -36)), 'ok', 'below −35 needs none anyway');
+});
+
+test('BUG-144 the Continuous sequence (sim): ONE attestation → ladder to −20 and a Continuous take at the confirmed level (> −35) starts and runs; the same without the attestation is refused', async () => {
+  const { contPlanFromLadder, startContinuous } = await import('../../../src/engine/cont/session.js');
+  const room = { driftPpm: 8, noise: { rmsDbfs: -80, color: 'pink', seed: 3 }, channels: { 0: { delayMs: 10, gain: 0.02, filters: [{ type: 'hp', fHz: 60 }] } } };
+  const pol = () => new SafetyGovernor({ policy: createSafetyPolicy({ capDbfsRms: -20, attestationAboveDbfsRms: -35 }) });
+  const a = createSimAdapter({ room, speed: 50, governor: pol() }); opened.push(a);
+  await a.open(); a.governor.arm(a.deviceKey(), { topology: simpleTopology() });
+  a.governor.attestChain({ source: 'operator', verdict: 'GO', scope: { outs: [0] } });   // qe-allow-operator-attest: the owner's one attestation, engine sim test
+  const r = await runLevelLadder({ adapter: a, client, levelDbfsRms: -20, channels: buildPlan({ channels: [{ out: 0, kind: 'main' }] }).channels });
+  assert.ok(r.ok, `${r.code} ${r.message}`);
+  const plan = contPlanFromLadder(r.handle, [0]);
+  assert.ok(plan.channels[0].levelDbfsRms > -35, `the continuous level is above −35 (${plan.channels[0].levelDbfsRms})`);
+  const s = startContinuous({ adapter: a, ladder: r.handle, plan, durationS: 20 });
+  assert.ok(s.reference.startFrame > 0, 'started');
+  await new Promise((res) => { const until = s.reference.startFrame + 2 * 48000; const t = () => (a.nowFrame() >= until ? res() : setTimeout(t, 5)); t(); });
+  s.stop();
+  assert.ok(a.governor.sequenceAttestation, 'the sequence attestation is still valid after the take (not consumed)');
+  // the same session without the attestation: refused, exactly as before
+  a.governor.endSequenceAttestation('test');
+  assert.throws(() => startContinuous({ adapter: a, ladder: r.handle, plan, durationS: 20 }), (e) => e.code === 'chain-attestation-required');
+});

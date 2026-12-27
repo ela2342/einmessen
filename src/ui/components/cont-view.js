@@ -38,10 +38,14 @@ export function ContLive() {
     const el = plotRef.current; if (!el) return undefined;
     const scroller = (() => { for (let p = el.parentElement; p; p = p.parentElement) { const o = getComputedStyle(p).overflowY; if (o === 'auto' || o === 'scroll') return p; } return null; })();
     const measure = () => { const top = el.getBoundingClientRect().top, bottom = scroller ? scroller.getBoundingClientRect().bottom : window.innerHeight; setAvail(Math.floor(bottom - top - 8)); };
+    // BUG-141: a window resize and the scroller's observer measure once, after the next frame as a task of its own, so the
+    // plot's own re-lay (its observer, next frame) and this re-render (setPanels) don't share one long task
+    let pend = 0, tmo = 0;
+    const later = () => { if (pend || tmo) return; pend = requestAnimationFrame(() => { pend = 0; tmo = setTimeout(() => { tmo = 0; measure(); }, 0); }); };
     measure();
-    window.addEventListener('resize', measure);
-    const ro = typeof ResizeObserver === 'function' && scroller ? new ResizeObserver(measure) : null; if (ro) ro.observe(scroller);
-    return () => { window.removeEventListener('resize', measure); if (ro) ro.disconnect(); };
+    window.addEventListener('resize', later);
+    const ro = typeof ResizeObserver === 'function' && scroller ? new ResizeObserver(later) : null; if (ro) ro.observe(scroller);
+    return () => { window.removeEventListener('resize', later); if (ro) ro.disconnect(); if (pend) cancelAnimationFrame(pend); if (tmo) clearTimeout(tmo); };
   }, [c.phase]);
   const fit = contPlotFit(avail, outs.length, { phase });
   const placeholder = useMemo(() => placeholderFeed(outs), [chans]);
@@ -53,6 +57,8 @@ export function ContLive() {
   const elapsedS = c.startedAt ? (Date.now() - c.startedAt) / 1000 : 0;
   const settle = settleText(avg, loopS);
   const running = c.phase === 'running';
+  // BUG-141 (worker-live ×4 on 77a4a7f): ■ Finish take keeps its place while preparing and analysing (hidden, not removed),
+  // so the header never re-wraps at the take's end and the plot isn't re-measured and re-laid while the gate still runs
   return html`<section class="card cont-live" data-testid="cont-live" data-phase=${c.phase}>
     <div class="row cont-head small">
       <span data-tip="term.cont-take" tabindex="0" data-testid="cont-status">${contStatusText({ loops, elapsedS, loopS })}</span>
@@ -61,7 +67,8 @@ export function ContLive() {
         data-testid=${`cont-avg-${v}`} onClick=${() => services.cont && services.cont.setAveraging(v)}>${averagingLabel(v)}${v === 'inf' ? '' : v === 16 ? ' loops' : ''}</button>`)}</div>
       ${settle ? html`<span class="dim" data-tip="ctl.cont-averaging" tabindex="0" data-testid="cont-settle">${settle}</span>` : null}
       <${Button} kind="small" tip="ctl.cont-averaging" testid="cont-reset-avg" disabled=${running ? false : 'Starts with the take.'} onClick=${() => services.cont.resetAveraging()}>Reset averaging</${Button}>
-      ${running ? html`<${Button} kind="primary small" tip="ctl.finish-take" testid="cont-finish" onClick=${() => services.cont.finish()}>■ Finish take</${Button}>` : null}
+      <span class=${running ? 'cont-finish-slot' : 'cont-finish-slot off'} aria-hidden=${running ? undefined : 'true'}><${Button} kind="primary small" tip="ctl.finish-take" testid="cont-finish"
+        disabled=${running ? false : 'Only while the take runs.'} onClick=${() => running && services.cont.finish()}>■ Finish take</${Button}></span>
     </div>
     <div class="cont-body">
       <div class="plot-area cont-plot" ref=${plotRef} style=${`height:${fit.heightPx}px`} data-strip-px=${fit.stripPx}>${panels.length ? html`<${PlotStack} panels=${panels} xRange=${FREQ_PRESETS.full} resetRange=${FREQ_PRESETS.full} fade=${true} syncKey="cont" heading="Continuous take" testid="cont-plot" staggerBuild=${true} />`
