@@ -82,6 +82,13 @@ def main():
     if os.environ.get("E2E_REHEARSAL") != "1":
         print("SKIP  slm_rig_page: set E2E_REHEARSAL=1 to run this check"); return 0
     from playwright.sync_api import sync_playwright
+    # QE: the mock is only reached if the app's rig server honours the port hook; an older rig_server.py would poll the
+    # REAL REW on :4735 instead. Refuse to start the rig server at all without the hook.
+    with open(os.path.join(APP, "tests", "live", "slm_compare", "rig_server.py"), encoding="utf-8") as f:
+        hooked = "EINMESSEN_RIG_REW_PORT" in f.read()
+    R.check("safety: the app's rig server takes the mocked REW port (EINMESSEN_RIG_REW_PORT)", hooked, APP)
+    if not hooked:
+        print("slm_rig_page: not started (no REW port hook in the app's rig_server.py)"); return 1
     tmp = tempfile.mkdtemp(prefix="slm-rig-page-")
     rew = http.server.ThreadingHTTPServer(("127.0.0.1", 0), MockRew)
     threading.Thread(target=rew.serve_forever, daemon=True).start()
