@@ -71,10 +71,10 @@ def blackbox_flow(page):
     page.evaluate("""async (ch) => { const c = await import('/src/ui/context.js');
         c.services.session.update((s) => { const { topology, ...rest } = s.setup; return { ...s, setup: { ...rest, channels: ch } }; }); }""", BB_CHANNELS)
     # the audio of the previous session may still be open (a session switch need not close it): open only if offered
-    page.wait_for_function(f"() => ({R.ENABLED})('open-audio') || ({R.ENABLED})('run-safety-check')", timeout=int(30000 * R.TSCALE))
+    page.wait_for_function(f"() => ({R.ENABLED})('open-audio') || ({R.ENABLED})('run-safety-check')", timeout=30000)
     if page.evaluate(f"() => ({R.ENABLED})('open-audio')"):
         R.tid(page, "open-audio").click()
-    page.wait_for_function(f"() => ({R.ENABLED})('run-safety-check')", timeout=int(30000 * R.TSCALE))
+    page.wait_for_function(f"() => ({R.ENABLED})('run-safety-check')", timeout=30000)
     # her mic cal in this session too (without a cal and without the "design uncalibrated" consent the design waits: needs-confirm)
     cal = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "fixtures", "mic", "7161942.txt")
     page.locator("input[type=file][accept*='.txt']").first.set_input_files(cal); page.wait_for_timeout(800)
@@ -115,7 +115,6 @@ def main():
         if R.AUDIO == "loopback":
             ctx.add_init_script(R.HEARTBEAT_INIT)     # the gate heartbeat sends themselves (AD: gaps, not only long tasks)
         page = ctx.new_page()
-        page.set_default_timeout(int(30000 * R.TSCALE))
         errors = []
         page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
         warns = []

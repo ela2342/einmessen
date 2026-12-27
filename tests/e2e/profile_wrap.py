@@ -19,7 +19,6 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from profile_summary import summarise                                  # noqa: E402
 
 RATE = float(os.environ.get("E2E_CPU_THROTTLE") or 4)
-os.environ["E2E_CPU_THROTTLE"] = str(RATE)        # the wrapped rehearsal scales its fixed waits by the same rate (TSCALE)
 OUT = os.environ.get("E2E_PROFILE_DIR") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "reports", "e2e", "profile")
 MIN_MS = float(os.environ.get("E2E_PROFILE_MIN_MS") or 100)
 CATEGORIES = ["toplevel", "devtools.timeline", "disabled-by-default-devtools.timeline", "v8.execute", "blink.user_timing",
