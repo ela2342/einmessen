@@ -302,8 +302,7 @@ required HP 0 and SAFE-2 n/a, full-band pink could reach −20 dBFS into an unde
   its drivers has a protection or power-data confirmation valid for the current output identity (IC-1…IC-4). In practice
   an output becomes described only through such a confirmation. Every other output — including topologies built without
   `blackBoxTopology()`, imported or old sessions — is black-box and capped at ≤ −35; the `blackBox: true` flag of
-  `blackBoxTopology()` is informational only. An imported session file's `described` marker must be stripped on import (IC-1; item 16, not yet built:
-  `stripConfirmations` keeps it today).
+  `blackBoxTopology()` is informational only. An imported session file's `described` marker is stripped on import (IC-1).
   Test: full-range drivers with no marker and no confirmation → −35.
 - **BUG-033 / US-025 reading (confirmed):** the governor keeps requiring a topology object at `arm()`; under D-065 the UI
   supplies the black-box topology when the user hasn't described speakers.
