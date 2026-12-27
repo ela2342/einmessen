@@ -146,3 +146,19 @@ test('BUG-141 (AD): the deferred first draw replays what changed while it waited
   assert.match(g, /raf\(\(\) => setTimeout\(\(\) => finishDeferredInit\(p, u, init, \(q\) => this\._syncSeries\(q\)\), 0\)\)/, 'group.js replays through _syncSeries, in its own task after the frame (heartbeat slot)');
   assert.match(g, /_syncSeries\(p\) \{\n\s+if \(p\.initPending\) return;/, 'skipped while pending, so the replay is the one place');
 });
+
+test('BUG-141 (worker-live ×4 on 77a4a7f): no DOM churn per feed event; the header keeps its layout at the take\'s end', async () => {
+  const { readFileSync } = await import('node:fs');
+  const g = readFileSync(new URL('../../../src/ui/plot/group.js', import.meta.url), 'utf8');
+  // the panels are re-appended only when the panel list changes, the legend only when a chip would change
+  assert.match(g, /if \(orderKey !== this\._orderKey\) \{ this\._orderKey = orderKey; panels\.forEach\(\(cfg\) => this\.panelsEl\.appendChild/);
+  assert.doesNotMatch(g.slice(g.indexOf('setPanels(panels) {'), g.indexOf('this._layout();', g.indexOf('setPanels(panels) {'))).replace(/if \(orderKey[^\n]*/, ''), /appendChild\(p\.el\)/);
+  assert.match(g, /if \(legendKey === this\._legendKey\) return;\n\s+this\._legendKey = legendKey;\n\s+this\.legendEl\.replaceChildren\(\);/);
+  assert.match(g, /legendKey = [^\n]*!this\.hidden\.has\(g\.k\)/, 'a toggle (pressed state) still re-renders the chips');
+  // ■ Finish take stays in the layout (hidden while preparing / analysing), so the header can't re-wrap
+  const v = readFileSync(new URL('../../../src/ui/components/cont-view.js', import.meta.url), 'utf8');
+  assert.match(v, /<span class=\$\{running \? 'cont-finish-slot' : 'cont-finish-slot off'\}[^\n]*\n\s+disabled=\$\{running \? false : /);
+  assert.doesNotMatch(v, /\$\{running \? html`<\$\{Button\}[^`]*cont-finish/);
+  const css = readFileSync(new URL('../../../src/styles/views.css', import.meta.url), 'utf8');
+  assert.match(css, /\.cont-live \.cont-finish-slot\.off \{ visibility: hidden; \}/);
+});
