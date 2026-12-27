@@ -170,6 +170,22 @@ export function createSimAdapter(opts = {}) {
     }
     return g;
   };
+  /**
+   * gate 52118299337 / the render tick (worker-live: pbGainAt/pbGainCore 67 + 36 ms of a 216 ms tick): the gain of chunk pb
+   * over frames [o, o + m) when it is provably ONE constant — inside the fade-in/ramp … fade-out plateau, no STOP reaching
+   * it, no hold, not cancelled (and for the mic path: no expander / standby / gain-step test hook) — else null (the caller
+   * then evaluates per sample, as before). There pbGainAt is exactly broken × 1 (programGainAt and envelopeGainAt are 1
+   * on the plateau), so the products are bit-identical to the per-sample path.
+   */
+  function steadyGain(pb, o, m, path) {
+    if (pb.cancelled || pb.hold) return null;
+    const prog = pb.program, fd = prog.fade, knots = prog.envelope?.knots;
+    const from = Math.max(fd.fadeInEndFrame, knots?.length ? knots[knots.length - 1][0] : 0), to = pb.noFadeOut ? fd.endFrame : fd.fadeOutStartFrame;
+    if (o < from || o + m > to) return null;
+    if (pb.stopFrame != null && pb.startFrame + o + m > pb.stopFrame) return null;
+    if (path && (cfg.expander || [...prog.buffers.keys()].some((out) => cfg.channels?.[out]?.standby || cfg.channels?.[out]?.gainStep))) return null;
+    return broken;
+  }
   /** STOP of a whole chain (CC-1: master ramp): every chunk, also a scheduled continuation that hasn't started yet. */
   function stopChain(chain, atFrame = null) {
     if (chain.stopped) return;
@@ -277,7 +293,7 @@ export function createSimAdapter(opts = {}) {
         for (const [out, b] of pb.program.buffers) {
           const h = room.irs.get(out);
           if (!h) continue;
-          convs.push({ b, conv: new LazyConv((o, m) => { const x = new Float64Array(m); for (let i = 0; i < m; i++) { const k = o + i; x[i] = k < b.length ? b[k] * pbGainAt(pb, k) : 0; } return x; }, b.length, h) });
+          convs.push({ b, conv: new LazyConv((o, m) => { const x = new Float64Array(m), g = steadyGain(pb, o, m, false); if (g !== null) { for (let i = 0; i < m; i++) { const k = o + i; x[i] = k < b.length ? b[k] * g : 0; } } else for (let i = 0; i < m; i++) { const k = o + i; x[i] = k < b.length ? b[k] * pbGainAt(pb, k) : 0; } return x; }, b.length, h) });
         }
         const len = convs.length ? Math.max(...convs.map((x) => x.conv.out.length)) : 0;
         c = { convs, acc: new Float64Array(len), accDone: 0, state: stateOf(pb) };
@@ -286,11 +302,20 @@ export function createSimAdapter(opts = {}) {
       const st = stateOf(pb);
       if (st.noFadeOut !== c.state.noFadeOut || st.stopFrame !== c.state.stopFrame || st.cancelled !== c.state.cancelled) {
         const old = { ...pb, ...c.state };                               // pbGainAt with the state the blocks were made with
+        // the render tick (216 ms, entry's own 57 ms): a changed state can only change frames from where it acts — the
+        // fade-out start (noFadeOut), the earlier stop frame, or everything (cancelled); before that the difference is 0,
+        // so the patch starts there (the same nonzero differences, bit-identical)
+        const fd = pb.program.fade, inf = Number.POSITIVE_INFINITY;
+        let lo = inf;
+        if (st.cancelled !== c.state.cancelled) lo = 0;
+        if (st.noFadeOut !== c.state.noFadeOut) lo = Math.min(lo, fd.fadeOutStartFrame);
+        if (st.stopFrame !== c.state.stopFrame) lo = Math.min(lo, Math.min(st.stopFrame ?? inf, c.state.stopFrame ?? inf) - pb.startFrame);
+        lo = Number.isFinite(lo) ? Math.max(0, Math.floor(lo)) : 0;
         for (const { b, conv } of c.convs) {
           if (!conv.done) continue;
           const dx = new Float64Array(conv.done);
           let first = -1;
-          for (let i = 0; i < conv.done; i++) { const d = b[i] * (pbGainAt(pb, i) - pbGainAt(old, i)); dx[i] = d; if (d !== 0 && first < 0) first = i; }
+          for (let i = lo; i < conv.done; i++) { const d = b[i] * (pbGainAt(pb, i) - pbGainAt(old, i)); dx[i] = d; if (d !== 0 && first < 0) first = i; }
           if (first < 0) continue;
           const y = fftConvolve(dx.subarray(first), conv.h);
           for (let k = 0; k < y.length; k++) { const i = first + k; if (i < conv.out.length) conv.out[i] += y[k]; if (i < c.accDone) c.acc[i] += y[k]; }
@@ -571,7 +596,7 @@ export function createSimAdapter(opts = {}) {
             // BUG-137 (the page: live − stored = +0.349 ms): ONE mic clock. The drift counts from the playback CHAIN's first
             // sample — for the capture here and for the live stream (audioClockLivePort) alike; a continuation sits at its
             // offset inside the chain (before, each capture counted from its own playback, the live stream from the port's creation)
-            const parts = pbsAtRender.length ? pbsAtRender.map((pb, i) => { const O = driftOrigin(pb); return { buffers: pb.program.buffers, r0: startFrame - O, off: pb.startFrame - O, gainAt: (k) => pathGainAt(pb, k) }; })
+            const parts = pbsAtRender.length ? pbsAtRender.map((pb, i) => { const O = driftOrigin(pb); return { buffers: pb.program.buffers, r0: startFrame - O, off: pb.startFrame - O, gainAt: (k) => pathGainAt(pb, k), gainConst: (o, m) => steadyGain(pb, o, m, true) }; })
                                               : [{ buffers: new Map(), r0: 0, gainAt: () => 0 }];
             stream = new MicStream(room, parts, nFrames);
           }

@@ -233,14 +233,29 @@ const nowMs = () => globalThis.performance?.now?.() ?? Date.now();
  * xAt(o, m) → Float64Array of x[o … o + m).
  */
 export class LazyConv {
-  constructor(xAt, len, h) {
+  /**
+   * opts.window = [from, to] (the sim recorder's capture windows, gate 52118299337): only the outputs [from, to) are needed —
+   * the convolution starts at the first BLOCK that reaches `from` (blocks stay on the same multiples of blk from 0, so the
+   * values are bit-identical to the full convolution's) and stores out from that block (`base`). Without it: everything
+   * from 0 (the live port, which also patches `out` in place).
+   */
+  constructor(xAt, len, h, { window = null } = {}) {
     this.xAt = xAt; this.len = len; this.h = h; this.hl = h.length;
     this.N = Math.max(nextPow2(2 * h.length), 1 << 16); this.blk = this.N - this.hl + 1;
     this.Hr = new Float64Array(this.N); this.Hi = new Float64Array(this.N); this.Hr.set(h); fft(this.Hr, this.Hi);
-    this.out = new Float64Array(len + this.hl - 1); this.done = 0;
+    const full = len + this.hl - 1;
+    if (window) {
+      const from = Math.max(0, Math.floor(window[0])), to = Math.min(full, Math.max(from, Math.ceil(window[1])));
+      // a block starting at o adds into out[o, o + N): the first block that matters ends at ≥ from
+      this.base = Math.min(len, Math.floor(Math.max(0, from - this.N + 1) / this.blk) * this.blk);
+      this.end = to;
+    } else { this.base = 0; this.end = full; }
+    this.out = new Float64Array(Math.max(0, this.end - this.base)); this.done = this.base;
   }
-  /** Highest index + 1 that is final. */
-  get final() { return this.done >= this.len ? this.out.length : this.done; }
+  /** Highest index + 1 that is final (absolute). */
+  get final() { return this.done >= this.len ? this.end : Math.min(this.done, this.end); }
+  /** out[i] for an absolute index i (0 outside the stored span). */
+  at(i) { const j = i - this.base; return j >= 0 && j < this.out.length ? this.out[j] : 0; }
   step() {
     const o = this.done, m = Math.min(this.blk, this.len - o), x = this.xAt(o, m), N = this.N;
     let any = false; for (let i = 0; i < m; i++) if (x[i] !== 0) { any = true; break; }
@@ -249,44 +264,58 @@ export class LazyConv {
       fft(re, im);
       for (let k = 0; k < N; k++) { const r = re[k] * this.Hr[k] - im[k] * this.Hi[k]; im[k] = re[k] * this.Hi[k] + im[k] * this.Hr[k]; re[k] = r; }
       fft(re, im, true);
-      const lim = Math.min(N, this.out.length - o);
-      for (let i = 0; i < lim; i++) this.out[o + i] += re[i];
+      const ob = o - this.base, lim = Math.min(N, this.out.length - ob);
+      for (let i = 0; i < lim; i++) this.out[ob + i] += re[i];
     }
     this.done += m;
   }
   /** Make out[i] final; false if the deadline (performance.now ms) passed first. */
   ensure(i, deadline) {
-    while (this.done < this.len && this.done <= i) { if (deadline !== undefined && nowMs() > deadline) return false; this.step(); }
+    while (this.done < this.len && this.done <= i && this.done < this.end) { if (deadline !== undefined && nowMs() > deadline) return false; this.step(); }
     return true;
   }
 }
 
 /**
  * Incremental version of SimRoom.render for the sim capture: the same mic signal (drift, insertions, clip), produced
- * chunk by chunk within a time budget. parts: [{ buffers, r0, gainAt }] (one per playback; the first carries the room
+ * chunk by chunk within a time budget. parts: [{ buffers, r0, off?, gainAt, gainConst? }] (one per playback; the first carries the room
  * noise, generated per 65536-sample block). produce(upTo, deadline) appends samples up to index upTo (exclusive).
  */
 export class MicStream {
-  constructor(room, parts, n, kernel) {
+  constructor(room, parts, n, kernel, { legacy = false } = {}) {   // legacy: tests only — the old full path (from 0, per-sample gain), for the bit-identity check
     this.room = room; this.n = n; this.pos = 0; this.kernel = kernel ?? kernelForRate(room.fs);
     this.hw = (this.kernel.halfWidth ?? 16) + 1;
+    // gate 52118299337 (the sim recorder's windows fell 20–36 s behind on long takes): every 2 s window convolved its
+    // playback from sample 0 (quadratic in the take) into full-length buffers. Now each part computes only the acoustic
+    // range this window reads — t over j ∈ [0, n), the insertions and drift bounded, ± the interpolation half-width — and
+    // stores only that (LazyConv window, acc from `base`): the same values, bit-identically, in linear total work
+    const eps = (room.cfg.driftPpm ?? 0) * 1e-6, ins = room.cfg.insertions ?? [];
+    const sPos = ins.reduce((a, x) => a + Math.max(0, x.samples), 0), sNeg = ins.reduce((a, x) => a + Math.min(0, x.samples), 0);
     this.parts = parts.map((p, pi) => {
       const total = Math.max(0, ...[...p.buffers.values()].map((b) => b.length));
+      const off = p.off ?? 0, tMin = (p.r0 - sPos) / (1 + eps) - off, tMax = (p.r0 + n - sNeg) / (1 + eps) - off;
+      const from = Math.floor(tMin) - this.hw - 1, to = Math.ceil(tMax) + this.hw + 2;
       const convs = [];
       for (const [out, buf] of p.buffers) {
         const h = room.irs.get(out);
         if (!h || !total) continue;
-        convs.push(new LazyConv((o, m) => { const x = new Float64Array(m); for (let i = 0; i < m; i++) { const k = o + i; x[i] = k < buf.length ? buf[k] * p.gainAt(k) : 0; } return x; }, total, h));
+        // p.gainConst(o, m) (sim.js steadyGain): the block's gain when provably constant — the same products, without the
+        // per-sample gain evaluation (the render tick's hotspot); null → per sample, as before
+        convs.push(new LazyConv((o, m) => { const x = new Float64Array(m), g = legacy ? null : p.gainConst?.(o, m) ?? null;
+          if (g !== null) { for (let i = 0; i < m; i++) { const k = o + i; x[i] = k < buf.length ? buf[k] * g : 0; } }
+          else for (let i = 0; i < m; i++) { const k = o + i; x[i] = k < buf.length ? buf[k] * p.gainAt(k) : 0; }
+          return x; }, total, h, legacy ? {} : { window: [from, to] }));
       }
-      const len = convs.length ? Math.max(...convs.map((c) => c.out.length)) : 1;
-      return { r0: p.r0, off: p.off ?? 0, convs, acc: new Float64Array(len), accDone: 0, noise: pi === 0, prog: p.buffers.size > 0 };
+      const full = convs.length ? Math.max(...convs.map((c) => c.len + c.hl - 1)) : 1;
+      const base = legacy || !convs.length ? 0 : Math.max(0, Math.min(full, from)), end = !convs.length ? 1 : legacy ? full : Math.max(base, Math.min(full, to));
+      return { r0: p.r0, off, convs, base, full, acc: new Float64Array(Math.max(1, end - base)), accDone: base, noise: pi === 0, prog: p.buffers.size > 0 };
     });
     this.nz = null; this.nzBlock = -1;
   }
   #accReady(part, idx, deadline) {
     for (const c of part.convs) if (!c.ensure(idx, deadline)) return false;
-    const fin = Math.min(part.acc.length, ...part.convs.map((c) => c.final));
-    for (let i = part.accDone; i < fin; i++) { let s = 0; for (const c of part.convs) if (i < c.out.length) s += c.out[i]; part.acc[i] = s; }
+    const fin = Math.min(part.base + part.acc.length, ...part.convs.map((c) => c.final));
+    for (let i = part.accDone; i < fin; i++) { let s = 0; for (const c of part.convs) if (i < c.len + c.hl - 1) s += c.at(i); part.acc[i - part.base] = s; }
     part.accDone = Math.max(part.accDone, fin);
     return true;
   }
@@ -311,9 +340,11 @@ export class MicStream {
         let shift = 0; for (const s of ins) if (r >= s.atS * fs) shift += s.samples;
         const t = (r - shift) / (1 + eps) - p.off;
         if (!p.convs.length) continue;
-        const need = Math.min(p.acc.length - 1, Math.ceil(t) + this.hw);
+        const need = Math.min(p.full - 1, p.base + p.acc.length - 1, Math.ceil(t) + this.hw);
         if (need >= 0 && need >= p.accDone && !this.#accReady(p, need, deadline)) { ok = false; break; }
-        v += eps === 0 && Number.isInteger(t) ? (t >= 0 && t < p.acc.length ? p.acc[t] : 0) : interpAt(p.acc, t, this.kernel);
+        // acc holds [base, base + length) of the full acoustic signal (indices beyond the full length read 0, as before)
+        const tl = t - p.base;                                            // exact: an integer shift to a smaller magnitude
+        v += eps === 0 && Number.isInteger(t) ? (t >= 0 && t < p.full ? p.acc[t - p.base] ?? 0 : 0) : interpAt(p.acc, tl, this.kernel);
       }
       if (!ok) break;
       v += this.parts.length && this.parts[0].noise ? this.#noiseAt(j) * (this.room.cfg.noiseBursts && this.parts[0].prog ? burstGainAt(this.room.cfg, this.parts[0].r0 + j, fs) : 1) : 0;
