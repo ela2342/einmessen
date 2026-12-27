@@ -1987,11 +1987,15 @@ from the stops that exist in the code.
   over the room), up to the output's effective cap; during the climb it stops at a mic peak ≥ −10 dBFS (`ladder-peak`)
   or a mic RMS above the absolute limit (`ladder-loud`). A measurement after it plays at most the level the ladder
   confirmed (`level-above-confirmed`) and starts with the 50 ms fade (D-050 amendment 3).
-- **Peaks:** the governor refuses a program whose real buffer peak exceeds `min(effective cap + 14.1, −3 dBFS, declared
-  level + 14.1)` (`peak`), and the audio-thread gate mutes on an output peak above `min(checked peak + 1 dB, −3 dBFS)`.
-  **Plain fact:** with einmessen's pink noise (crest up to 14 dB) the −3 dBFS peak ceiling is reached at roughly −17 …
-  −15 dBFS RMS, whatever the `level-cap` value; a higher value is accepted but programs louder than that are refused
-  (`peak`).
+- **Peaks:** two separate limits. The governor refuses a program whose real buffer peak exceeds its peak bound (`peak`);
+  the audio-thread gate mutes on an output peak above `min(checked peak + 1 dB, −3 dBFS)` (`OUTPUT_PEAK_CEILING_DBFS`).
+  - **Today (main 44917b5):** the governor's bound is `min(cap + 14.1, PEAK_LIMIT_DBFS, declared + 14.1)` with
+    `PEAK_LIMIT_DBFS = −20 + 14.1 = −5.9 dBFS`, tied to the strict cap. A granted `level-cap` would therefore be refused
+    at a real peak of −5.9 dBFS, i.e. at about −20 … −16.4 dBFS RMS: no gain without the §18 change.
+  - **After §18:** the bound becomes `min(effective cap + 14.1, −3 dBFS, declared + 14.1)`, so the gate's −3 dBFS is the
+    binding ceiling. **Plain fact:** the stimulus crest is 10.5 … 14.0 dB (E-12a), so pink noise reaches −3 dBFS peaks at
+    about −17 … −13.5 dBFS RMS, depending on the stimulus's actual crest, whatever the `level-cap` value; a higher value is
+    accepted but programs louder than that are refused (`peak`).
 - **The acoustic watchdog:** mic peak ≥ −6 dBFS, mic RMS (300 ms) > −25 dBFS, mic RMS > expected + 10 dB, mic lost or
   silent → stop.
 - **SAFE-2:** a driver with confirmed power data plays at most its limit from the entered chain gain
