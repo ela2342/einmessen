@@ -45,9 +45,28 @@ check_dir() {
   return "$bad"
 }
 
-if [ "${1:-}" = "--verify" ]; then check_dir "$DEST" && echo "vendor/pyodide: all files match $(basename "$MANIFEST")"; exit; fi
-if check_dir "$DEST" quiet; then echo "vendor/pyodide already matches $(basename "$MANIFEST")"; exit 0; fi
+# check_exact DIR [quiet] (BUG-146, AD): check_dir AND nothing else in DIR. A restored CI cache could carry files the
+# manifest does not list (a stray or a poisoned entry), and pages.yml publishes vendor/pyodide/: the only entries
+# allowed are the manifest's files and README.md, as regular files (no symlinks, no subfolders).
+check_exact() {
+  local dir="$1" quiet="${2:-}" bad=0 entry name
+  check_dir "$dir" "$quiet" || bad=1
+  [ -d "$dir" ] || return 1
+  while IFS= read -r -d '' entry; do
+    name="${entry#"$dir"/}"
+    if [ -L "$entry" ] || [ ! -f "$entry" ] || { [ "$name" != "README.md" ] && ! awk '{print $2}' "$MANIFEST" | grep -qxF -- "$name"; }; then
+      [ -n "$quiet" ] || echo "UNLISTED $name"; bad=1
+    fi
+  done < <(find "$dir" -mindepth 1 -print0)
+  return "$bad"
+}
 
+if [ "${1:-}" = "--verify" ]; then check_exact "$DEST" && echo "vendor/pyodide: all files match $(basename "$MANIFEST"), nothing else"; exit; fi
+if check_exact "$DEST" quiet; then echo "vendor/pyodide already matches $(basename "$MANIFEST")"; exit 0; fi
+
+# anything else (missing, changed or unlisted files): start from an empty folder, so no leftover sits next to the install.
+# rm on the path itself: a symlinked vendor/pyodide (lane worktrees) loses only the link, never its target's files.
+rm -rf -- "$DEST"
 mkdir -p "$DEST"
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 for f in "${CORE[@]}"; do echo "fetch $f"; "${CURL[@]}" -o "$tmp/$f" "$BASE$f"; done
@@ -98,4 +117,4 @@ while read -r _ file; do [ -n "$file" ] && mv "$tmp/$file" "$DEST/$file"; done <
   echo "Licences: Pyodide MPL-2.0 (LICENSE-pyodide.txt), numpy BSD-3-Clause (LICENSE-numpy.txt)."
   echo "Packages: ${PACKAGES[*]} (+ dependencies; wheels also verified against pyodide-lock.json)."
 } > "$README"
-check_dir "$DEST" && echo "vendor/pyodide: all files match $(basename "$MANIFEST")"
+check_exact "$DEST" && echo "vendor/pyodide: all files match $(basename "$MANIFEST"), nothing else"
