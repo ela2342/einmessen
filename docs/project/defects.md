@@ -2262,3 +2262,16 @@ Critical and high defects block DoD.
 **Action:** re-run the sim verify results made in that window; verify the fix with the engine-prime cache test.
 
 **Detail (worker-engine, agreed by the AD and team-lead):** `c4894f5` is "BUG-095: the ladder's pink units are built in the engine worker". Each ladder emptied the pink-unit cache of the engine worker it ran in, because the rpc reply transferred the cached units. A verify take whose unit keys matched a ladder unit was then analysed on an emptied unit: silently wrong, while the status stayed 'ok'. **Reach:** sim verify runs on the page only. Live verify is refused under every policy (D-046), and design takes, interim results and the live TF run in other workers, so they were not affected. **Action:** re-run the sim verify results made between `c4894f5` and the landing of `lane/engine-prime` (`c2a7da3`, the fix plus tests).
+
+## BUG-139: The golden `measurement-cont.json` no longer equals what the code generates (2026-12-26)
+
+**Severity:** low (a ToDo: the golden still validates, so it is not a blocker, but a golden that no longer matches the code stops guarding anything)
+**Status:** open (worker-engine; the AD asked for it)
+**Found in:** `src/contracts/golden/measurement-cont.json`: it was made at `0e7affb`, before the estimator's CPU work (window ring, twiddles), which shifted the float noise floor; the committed golden differs from the generated one from line 83 on
+**Affects:** the contract tests for the continuous measurement (US-032, engine-spec section 14)
+**Found by:** the AD, via worker-engine
+**Owner:** worker-engine
+
+**Fix:** regenerate `src/contracts/golden/measurement-cont.json` deliberately, with a diff review (every changed value is explained by the estimator work, not by a behaviour change).
+
+**Tests:** the golden test passes against the regenerated file; the diff review is named in the commit.
