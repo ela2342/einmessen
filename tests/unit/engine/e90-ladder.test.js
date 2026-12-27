@@ -122,8 +122,7 @@ test('architecture §3.1 waiting-chain: silent until the operator attests (befor
     // no beforeProgram (nobody to ask) and no attestation: the start above −35 is refused, nothing plays
     const R = rig(), a = await sim(QUIET30, { speed: 50, governor: R.g });
     const plays = []; a.on('playing', (e) => { if (e.playing) plays.push(e); });
-    const r = await ladder(a, { levelDbfsRms: -30 });
-    assert.equal(r.ok, false); assert.match(`${r.code} ${r.message}`, /chain-attestation-required|chain attestation/);
+    await assert.rejects(ladder(a, { levelDbfsRms: -30 }), (e) => e.code === 'chain-attestation-required');   // the governor refuses the start
     assert.equal(plays.filter((e) => Math.max(...Object.values(e.levelDbfsRms)) > -35).length, 0, 'nothing above −35 played');
   }
   {
