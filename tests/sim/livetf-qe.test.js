@@ -100,7 +100,7 @@ test('QE #5 + level rules: one output in v1; an output not in the ladder, a miss
 
 test('step (c) live TF with an attestation: −34.9 above the confirmed −35 → level-above-confirmed; −19.9 → level-above-cap', async () => {
   const { a, ladder } = await sim({ outs: [0], governor: attestedGovernor() });
-  const start = async (lv) => { await a.governor.pullChainAttestation(); return code(() => { const s = startLiveTf({ adapter: a, ladder, out: 0, levelDbfsRms: lv, durationS: 3 }); s.stop(); }); };
+  const start = async (lv) => { return code(() => { const s = startLiveTf({ adapter: a, ladder, out: 0, levelDbfsRms: lv, durationS: 3 }); s.stop(); }); };
   assert.equal(await start(-34.9), 'level-above-confirmed');
   assert.equal(await start(-19.9), 'level-above-cap');
   assert.equal(await start(-35), 'ok', 'at the confirmed level');

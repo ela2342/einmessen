@@ -158,11 +158,11 @@ function powerGov(seen, edit = () => {}) {
 const warned = (r) => (r.v?.warnings ?? []).some((w) => (w.code ?? w) === 'driver-limit-unconfirmed');
 test('QE 1: power data bound with zMinOhm; raising zMin or peMax, or another output → cap only + driver-limit-unconfirmed', async () => {
   // valid: L_max = 10·log10(7/4 · 3.2) − 30 = −22.5 → −20 refused
-  const ok = powerGov(A); await ok.pullChainAttestation();
+  const ok = powerGov(A);
   assert.equal(code(() => ok.check(pink(0, null, -20), CTX)).code, 'level-above-driver-limit', 'bound on A: the driver limit applies');
   for (const [name, seen, edit] of [['zMinOhm 3.2 → 8 after binding', A, (w) => { w.zMinOhm = 8; }], ['peMaxW 7 → 50 after binding', A, (w) => { w.peMaxW = 50; }],
     ['bound on A, seen B', B, () => {}]]) {
-    const g = powerGov(seen, edit); await g.pullChainAttestation();
+    const g = powerGov(seen, edit);
     const r = code(() => g.check(pink(0, null, -20), CTX));
     assert.equal(r.code, 'ok', `${name}: −20 (the cap) plays with unconfirmed driver data (${r.code})`);
     assert.ok(warned(r), `${name}: warning driver-limit-unconfirmed (${JSON.stringify(r.v?.warnings)})`);

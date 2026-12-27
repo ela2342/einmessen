@@ -99,14 +99,14 @@ async function gainLadder(scale, acousticReference) {
 }
 // ---- SAFE-2 per-driver limit (AE engine-spec E-90 v1.53): L_max = 10·log10((peMaxW / 4) · zMinOhm) − chainGainDb.
 // Owner tops: peMaxW 7, zMinOhm 3.2, chainGainDb +22.56 → −15.1 dBFS. Todo until worker-engine builds it; HOOK: field names
-// (driver peMaxW / zMinOhm / peMaxConfirmed, GO-file chainGainDbByOut) to align on landing.
+// (driver peMaxW / zMinOhm / peMaxConfirmed, topology.outChainGainDb).
 const lMax = (peMaxW, zMinOhm, chainGainDb) => 10 * Math.log10((peMaxW / 4) * zMinOhm) - chainGainDb;
 test('SAFE-2 oracle: the AE\'s numbers (owner tops −15.1 dBFS; chain gain +30 → −22.5)', () => {
   assert.ok(Math.abs(lMax(7, 3.2, 22.56) - (-15.1)) < 0.05, lMax(7, 3.2, 22.56).toFixed(2));
   assert.ok(Math.abs(lMax(7, 3.2, 30) - (-22.5)) < 0.05, lMax(7, 3.2, 30).toFixed(2));
 });
-// SAFE-2 at the governor (check). architecture §3.1 FINAL: the trusted chain gain is the policy constant
-// chainReferenceGainDbByOut (here a test policy); the GO only attests the chain state (above −35)
+// SAFE-2 at the governor (check). architecture §3.1 / §19.4: the trusted chain gain is the user's topology.outChainGainDb
+// (tests/lib/attest.js safe2Governor puts it there); the governor attests each start itself (no GO file)
 function safe2Governor({ confirmed = true, chainGainDb = 30 } = {}) {
   const g = refGainGovernor({ 0: chainGainDb, 1: chainGainDb });
   const t = ownerRigTopology();
@@ -119,16 +119,13 @@ const topsPink = (lv) => pinkProgram({ out: 0, levelDbfsRms: lv, durationS: 2, s
 const codeOf = (fn) => { try { return { code: 'ok', v: fn() }; } catch (e) { return { code: e.code ?? e.name, details: e.details }; } };
 test('SAFE-2: chain gain +30 dB on the tops → a −20 dBFS program is refused (L_max −22.5); at −23 it plays', async () => {
   const g = safe2Governor();
-  await g.pullChainAttestation();
   const hi = codeOf(() => g.check(topsPink(-20), CTX));
   assert.equal(hi.code, 'level-above-driver-limit');
   if (hi.details) { assert.equal(hi.details.out, 0); assert.ok(Math.abs(hi.details.limitDbfs - lMax(7, 3.2, 30)) < 0.1, `limitDbfs ${hi.details.limitDbfs} vs oracle ${lMax(7, 3.2, 30).toFixed(2)}`); }
-  await g.pullChainAttestation();
   assert.equal(codeOf(() => g.check(topsPink(-23), CTX)).code, 'ok', 'below the driver limit');
 });
 test('SAFE-2: unconfirmed driver power values → only the cap applies, warning driver-limit-unconfirmed', async () => {
   const g = safe2Governor({ confirmed: false });
-  await g.pullChainAttestation();
   const r = codeOf(() => g.check(topsPink(-20), CTX));
   assert.equal(r.code, 'ok', `−20 (the cap) with unconfirmed driver values: ${r.code}`);
   assert.ok((r.v.warnings ?? []).some((w) => (w.code ?? w) === 'driver-limit-unconfirmed'), `warnings ${JSON.stringify(r.v.warnings)}`);

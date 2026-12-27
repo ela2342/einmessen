@@ -32,7 +32,6 @@ async function ladderThenMeasure(rm, { measureS = 20, beforeMeasure = null, leve
     if (lad.ok !== true) return { lad, end: null, errs };
     beforeMeasure?.(rm);
     const lv = lad.channels?.[0]?.confirmedDbfs ?? level;
-    await a.governor.pullChainAttestation?.();
     const pb = a.play(pinkProgram({ out: 0, levelDbfsRms: lv, durationS: measureS, sampleRate: FS, stimulusHpHz: 100 }), { ladder: lad.handle });
     return { lad, end: await pb.done, errs, level: lv };
   } finally { await a.close(); }

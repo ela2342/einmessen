@@ -180,7 +180,6 @@ async function ee1(fn) {
 }
 test('E-70e EE-1a: a MEASUREMENT program with a +12 dB chain step still trips the relative watchdog (c)', async () => {
   await ee1(async ({ a, lad, p, errs }) => {
-    await a.governor.pullChainAttestation?.();
     const end = await a.play(p, { ladder: lad.handle }).done;
     assert.ok(errs.includes('watchdog-tripped') || end === 'stopped', `(c) stopped it (errors ${errs}, end ${end})`);
   });
@@ -189,7 +188,6 @@ test('E-70e EE-1b: a non-ladder provenance can\'t obtain the ladder suspension (
   await ee1(async ({ a, lad, p, errs }) => {
     for (const forged of [{ ladderSuspension: true }, { relaxWatchdog: true }, { kind: 'ladder' }, { relativeWatch: false }]) {
       errs.length = 0;
-      await a.governor.pullChainAttestation?.();
       let pb = null;
       try { pb = a.play({ ...p, ...forged }, { ladder: lad.handle, ...forged }); } catch { continue; }   // refused outright is fine too
       assert.equal(typeof pb.setRelativeWatch, 'undefined', `forged ${JSON.stringify(forged)}: no setRelativeWatch on a non-ladder playback`);

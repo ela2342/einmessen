@@ -51,12 +51,11 @@ test('level: above the cap (−20) is rejected, never clamped (E-11); above −3
   for (const lv of [-19.99, -10, 0]) rejects(() => plan3({ levelDbfsRms: lv }), 'level-above-cap', `plan at ${lv}`);
   for (const lv of [-20, -36, -50]) assert.equal(plan3({ levelDbfsRms: lv }).levelDbfsRms, lv, `plan at ${lv} kept exactly (no clamp)`);
   // the cap is the reason even WITH a valid attestation (so the attestation can never lift it)
-  const ga = attestedGovernor(); armQe(ga, CTX.deviceKey); await ga.pullChainAttestation();
+  const ga = attestedGovernor(); armQe(ga, CTX.deviceKey);   // §19.4: attested per check (tests/lib/attest.js), no GO file to pull
   rejects(() => pinkProgram({ out: 0, levelDbfsRms: -19.99, durationS: 2 }) && ga.check(pinkProgram({ out: 0, levelDbfsRms: -19.99, durationS: 2 }), CTX),
     'level-above-cap', 'pink at −19.99 with an attestation');
   // between −35 and −20: refused without an attestation, accepted with one
   rejects(() => armed().check(pinkProgram({ out: 0, levelDbfsRms: -34.9, durationS: 2 }), CTX), 'chain-attestation-required', 'pink at −34.9 without attestation');
-  await ga.pullChainAttestation();
   assert.ok(ga.check(pinkProgram({ out: 0, levelDbfsRms: -20, durationS: 2 }), CTX), 'pink at the cap −20 with an attestation');
 });
 

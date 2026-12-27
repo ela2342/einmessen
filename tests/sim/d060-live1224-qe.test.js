@@ -137,7 +137,6 @@ async function ladderThenMeasure(room, { measureS = 20, beforeMeasure = null } =
     assert.equal(lad.ok, true, `ladder confirmed first (${lad.code})`);
     const level = lad.channels?.[0]?.confirmedDbfs ?? -20;
     beforeMeasure?.(room, lad);                                   // e.g. arm a chain step / burst only for the measurement program
-    await a.governor.pullChainAttestation?.();
     const pb = a.play(pinkProgram({ out: 0, levelDbfsRms: level, durationS: measureS, sampleRate: 48000, stimulusHpHz: 100 }), { ladder: lad.handle });
     const end = await pb.done;
     return { end, errs, level };
