@@ -10,7 +10,7 @@ import { useLoudness } from './loudness.js';   // D-063
 import { ladderTargetLabel } from '../state/loudness.js';
 import { num, hhmm, clock } from '../format.js';
 import { chClass } from '../state/selectors.js';
-import { ladderStopShort, ladderVerdictText, ladderWarningText, ladderDriverNotes, DRIVER_NOTE_CODES, ladderLimitedText, ladderStopText, ladderOuts, LADDER_NONE_CHOSEN, LADDER_FOR_TIP, ladderReplacesText, lowConfidenceText } from '../services/ladder.js';
+import { ladderStopShort, ladderVerdictText, ladderWarningText, ladderDriverNotes, DRIVER_NOTE_CODES, ladderLimitedText, ladderStopText, ladderOuts, LADDER_NONE_CHOSEN, LADDER_FOR_TIP, ladderReplacesText, lowConfidenceText, notReachedTip } from '../services/ladder.js';
 
 /** Ladder validity for the current setup (async engine check), re-evaluated when anything it depends on changes. */
 export function useLadderStatus() {
@@ -123,8 +123,8 @@ export function LadderBlock({ compact = false } = {}) {
           <span role="rowheader"><span class=${`chip ch ${chClass(c.role, c)}`}>${c.name}</span></span>
           ${hs.map((l, i) => html`${i > 0 ? rampCell(r, isCur) : null}${holdCell(r, i, isCur)}`)}
           <span role="cell" class="lg-end small">${(() => {
-            const v = ladderVerdictText(lad.result?.channels?.[c.out]);   // E-70c: the full chip is in the result list below
-            return v ? html`<span class=${v.ok ? 'ok' : 'err'}>${v.ok ? '✓' : '✕'}</span>`
+            const v = ladderVerdictText(lad.result?.channels?.[c.out], { stopCode: lad.error && lad.error.channel === c.out ? lad.error.code || 'stopped' : null });   // E-70c: the full chip is in the result list below
+            return v ? html`<span class=${v.ok ? 'ok' : v.notReached ? 'dim' : 'err'}>${v.ok ? '✓' : v.notReached ? '—' : '✕'}</span>`
               : r.status === 'ok' ? html`<span class="ok">✓ ok</span>` : r.status === 'failed' ? html`<span class="err" data-tip="term.level-ladder" data-tip-value=${lad.error?.text || undefined} tabindex="0" data-testid=${`ladder-row-stop-${c.out}`}>✕ ${ladderStopShort(lad.error?.code)}</span>` : '';
           })()}</span>
         </div>`;
@@ -141,14 +141,14 @@ export function LadderBlock({ compact = false } = {}) {
       ${(lad.levels.notes || []).map((n) => html`<div class="dim">${n}</div>`)}</div>` : null}
     ${ended && lad.result && Object.keys(lad.result.channels || {}).length ? html`<ul class="ladder-results small" data-testid="ladder-results" aria-label="Level ladder result per driver">
       ${chans.filter((c) => lad.result.channels[c.out]).map((c) => {
-        const vr = lad.result.channels[c.out], v = ladderVerdictText(vr);
-        const full = !v ? undefined : v.ok ? `In-band level at the top hold minus the room noise: ${num(vr.marginDb, 1)} dB (measured).` : lad.error && lad.error.channel === c.out ? `${lad.error.text} (${vr.verdict})` : vr.verdict;
+        const vr = lad.result.channels[c.out], v = ladderVerdictText(vr, { stopCode: lad.error && lad.error.channel === c.out ? lad.error.code || 'stopped' : null });
+        const full = !v ? undefined : v.notReached ? notReachedTip(c.name) : v.ok ? `In-band level at the top hold minus the room noise: ${num(vr.marginDb, 1)} dB (measured).` : lad.error && lad.error.channel === c.out ? `${lad.error.text} (${vr.verdict})` : vr.verdict;
         const lim = ladderLimitedText(vr, c.name);
         const stopLine = ladderStopText(vr, { capDbfs: store.get().audio.governor.capDbfs, plannedDbfs: session.setup.levelDbfsRms + Math.max(-20, Math.min(0, c.trimDb || 0)) });   // GOAL (1): an additional line (AD LS-2/LS-4)
         return html`<li key=${c.out}><span class=${`chip ch ${chClass(c.role, c)}`}>${c.name}</span>
           ${lim ? html`<span class="dim" data-tip="term.power-limit" tabindex="0" data-testid=${`ladder-limited-${c.out}`}>${lim}</span>` : null}
           ${stopLine ? html`<span class="ok" data-tip="term.level-ladder" tabindex="0" data-testid=${`ladder-stop-${c.out}`}>${stopLine}</span>` : null}
-          ${v ? html`<span class=${v.ok ? 'ok' : 'err'} data-tip="term.expected-level" tabindex="0" data-tip-value=${sourceLine('ladderVerdict', { value: full })} data-testid=${`ladder-verdict-${c.out}`}>${v.text}</span>` : null}</li>`;
+          ${v ? html`<span class=${v.ok ? 'ok' : v.notReached ? 'dim' : 'err'} data-tip=${v.notReached ? 'term.level-ladder' : 'term.expected-level'} tabindex="0" data-tip-value=${v.notReached ? full : sourceLine('ladderVerdict', { value: full })} data-testid=${`ladder-verdict-${c.out}`}>${v.text}</span>` : null}</li>`;
       })}</ul>` : null}
     ${ended && lad.result && lad.result.warnings.length ? html`<div class="ladder-notes small" data-testid="ladder-warnings">${lad.result.warnings.map((w) => w === 'low-confidence'
       ? (lad.result.warningOuts?.[w] || []).map((o) => { const vr = lad.result.channels?.[o] || {}; return html`<div key=${`lc-${o}`} class="dim" data-tip="term.level-ladder" tabindex="0" data-code=${w}>${lowConfidenceText((chans.find((c) => c.out === o) || {}).name || `output ${o + 1}`, vr.confirmedDbfs, vr.lowConfidence)}</div>`; })

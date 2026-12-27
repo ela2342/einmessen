@@ -44,7 +44,7 @@ test('batches of about 1 s; records sent untouched in the agreed envelope', asyn
   assert.deepEqual(f.calls[1].body.records, [r1, r2]);
 });
 
-test('TL-1/TL-5: probe refused or failing → off for good, no retries; a later failure stops it too', async () => {
+test('TL-1/TL-5: a refused or failing probe → off for good, no retries', async () => {
   for (const opt of [{ status: 404 }, { status: 405 }, { reject: true }]) {
     const f = fakes(opt);
     const p = createTelemetryPoster({ location: LOC, fetch: f.fetch, setTimeout: f.setTimeout });
@@ -52,15 +52,49 @@ test('TL-1/TL-5: probe refused or failing → off for good, no retries; a later 
     p.push({ v: 1 }); await f.run();
     assert.equal(f.calls.length, 1, JSON.stringify(opt)); assert.equal(p.state(), 'off');
   }
-  let n = 0;
-  const f = fakes();
-  const fetch = (u, i) => { n++; return n === 1 ? f.fetch(u, i) : Promise.resolve({ ok: false, status: 507 }); };
-  const p = createTelemetryPoster({ location: LOC, fetch, setTimeout: f.setTimeout });
+});
+
+test('BUG-133: after the probe, a failed POST keeps its batch and retries it after 2 s, doubling to 60 s; the status follows', async () => {
+  for (const fail of [() => Promise.resolve({ ok: false, status: 507 }), () => Promise.reject(new Error('net'))]) {
+    const bodies = [], delays = [], timers = [], status = [];
+    let failing = true;
+    const fetch = (u, i) => { bodies.push(JSON.parse(i.body).records); return bodies.length === 1 || !failing ? Promise.resolve({ ok: true, status: 204 }) : fail(); };
+    const setTimeout = (fn, ms) => { timers.push(fn); delays.push(ms); return timers.length; };
+    const step = async () => { timers.shift()(); await tick(); };
+    const p = createTelemetryPoster({ location: LOC, fetch, setTimeout, clearTimeout: () => {}, onStatus: (x) => status.push(x) });
+    await tick();
+    const r1 = { v: 1, seq: 1 }, r2 = { v: 1, seq: 2 }, r3 = { v: 1, seq: 3 };
+    p.push(r1); p.push(r2);
+    await step();                                     // the first batch fails
+    assert.equal(p.state(), 'on'); assert.equal(p.failing(), true); assert.deepEqual(status, [true]);
+    p.push(r3);                                       // queued behind the kept batch, no extra timer
+    assert.equal(timers.length, 1);
+    for (let k = 0; k < 7; k++) await step();         // keeps failing
+    assert.deepEqual(delays, [1000, 2000, 4000, 8000, 16000, 32000, 60000, 60000, 60000]);
+    assert.deepEqual(bodies[1], [r1, r2]);
+    for (const b of bodies.slice(2)) assert.deepEqual(b, [r1, r2, r3], 'the kept batch first, in order');
+    failing = false;
+    await step();                                     // the retry succeeds: everything sent once, the item goes away
+    assert.deepEqual(bodies.at(-1), [r1, r2, r3]);
+    assert.equal(p.failing(), false); assert.deepEqual(status, [true, false]);
+    p.push({ v: 1, seq: 4 });
+    assert.equal(delays.at(-1), 1000, 'back to the normal batch timer');
+  }
+});
+
+test('BUG-133: the queue cap still applies while retrying (oldest dropped); close() clears the status', async () => {
+  const timers = [], status = [], bodies = [];
+  const fetch = (u, i) => { bodies.push(JSON.parse(i.body).records); return Promise.resolve(bodies.length === 1 ? { ok: true } : { ok: false, status: 507 }); };
+  const p = createTelemetryPoster({ location: LOC, fetch, setTimeout: (fn) => { timers.push(fn); return 1; }, clearTimeout: () => {}, onStatus: (x) => status.push(x) });
   await tick();
-  p.push({ v: 1 }); await f.run();
-  assert.equal(p.state(), 'off');
-  p.push({ v: 1 }); await f.run();
-  assert.equal(n, 2, 'no retry after 507');
+  p.push({ v: 1, seq: 0 }); timers.shift()(); await tick();
+  assert.equal(p.failing(), true);
+  for (let i = 1; i <= 2100; i++) p.push({ v: 1, seq: i });
+  timers.shift()(); await tick();
+  const sent = bodies.at(-1).map((r) => r.seq);
+  assert.equal(sent.length, 2000); assert.equal(sent[0], 101); assert.equal(sent.at(-1), 2100);
+  p.close();
+  assert.equal(p.state(), 'off'); assert.deepEqual(status, [true, false]);
 });
 
 test('TL-1: a throwing fetch, page() or unserialisable record never reaches the caller', async () => {
@@ -132,4 +166,36 @@ test('service: engine records go to the poster untouched; UI stops are added; en
   // a throwing engine never reaches the caller
   const bad = createTelemetryService({ audio: { adapter: { raw, engine: { createTelemetry: () => { throw new Error('x'); } } }, onStop: () => {} }, poster: { push() {}, state: () => 'on', close() {} } });
   assert.doesNotThrow(() => bad.attach(null));
+});
+
+test('BUG-099: the input settings and SPL state are posted at the start and again on every change (flat, stable fields)', async () => {
+  const { createTelemetryService, inputRecord } = await import('../../../src/ui/services/telemetry.js');
+  const { createStore } = await import('../../../src/ui/state/store.js');
+  const pushed = [];
+  const poster = { push: (r) => pushed.push(r), state: () => 'on', close() {} };
+  const audio = { adapter: null, onStop: () => {} };
+  // neutral fixture, no real device values
+  const info = { inputLabel: 'Test mic', micChannel: 1, rawInputOk: true, inputSettings: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 2, sampleRate: 48000 } };
+  const store = createStore({ audio: { openInfo: null }, ui: {} });
+  let slmCb = null;
+  createTelemetryService({ audio, poster, store, onSlm: (fn) => { slmCb = fn; return () => {}; } });
+  const inputs = () => pushed.filter((r) => r.ui && r.ui.input).map((r) => r.ui.input);
+  assert.deepEqual(inputs(), [inputRecord(null, null)], 'at the start: closed, every field present');
+  assert.deepEqual(Object.keys(inputs()[0]), ['open', 'label', 'micChannel', 'rawInputOk', 'echoCancellation', 'noiseSuppression', 'autoGainControl', 'channelCount', 'inputSampleRate', 'splStatus', 'splWarnings']);
+  store.set((s) => ({ ...s, audio: { ...s.audio, openInfo: info } }));
+  assert.deepEqual(inputs()[1], { open: true, label: 'Test mic', micChannel: 1, rawInputOk: true, echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 2, inputSampleRate: 48000, splStatus: null, splWarnings: [] });
+  slmCb({ splStatus: 'uncalibrated', splWarnings: ['mic-gain-unknown'], levelDbfs: -60 });
+  slmCb({ splStatus: 'uncalibrated', splWarnings: ['mic-gain-unknown'], levelDbfs: -59 });   // same state: not repeated
+  assert.equal(inputs().length, 3);
+  assert.deepEqual([inputs()[2].splStatus, inputs()[2].splWarnings], ['uncalibrated', ['mic-gain-unknown']]);
+  store.set((s) => ({ ...s, ui: { x: 1 } }));   // unrelated change: nothing
+  assert.equal(inputs().length, 3);
+  store.set((s) => ({ ...s, audio: { ...s.audio, openInfo: { ...info, inputSettings: { ...info.inputSettings, autoGainControl: true }, rawInputOk: false } } }));
+  assert.deepEqual([inputs().length, inputs()[3].autoGainControl, inputs()[3].rawInputOk], [4, true, false]);
+  store.set((s) => ({ ...s, audio: { ...s.audio, openInfo: null } }));
+  assert.equal(inputs()[4].open, false);
+  // an endpoint that is off gets nothing; a throwing poster never reaches the caller
+  const off = []; createTelemetryService({ audio, poster: { push: (r) => off.push(r), state: () => 'off', close() {} }, store });
+  assert.deepEqual(off, []);
+  assert.doesNotThrow(() => createTelemetryService({ audio, poster: { push() { throw new Error('x'); }, state: () => 'on', close() {} }, store }));
 });

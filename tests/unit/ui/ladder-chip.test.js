@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { ladderStopShort, ladderVerdictText, LADDER_VERDICT_SHORT } from '../../../src/ui/services/ladder.js';
+import { ladderStopShort, ladderVerdictText, LADDER_VERDICT_SHORT, notReachedTip } from '../../../src/ui/services/ladder.js';
 import { MEASUREMENT_TEXT_CODES } from '../../../src/ui/measurement-texts.js';
 
 const src = readFileSync(new URL('../../../src/ui/services/ladder.js', import.meta.url), 'utf8');
@@ -47,8 +47,12 @@ test('AD (gate red): a watchdog stop after the output gate muted (page too busy)
 });
 
 test("team-lead: a stopped driver's chip never says ok (2ae7040 showed '✕ ok' after a watchdog stop)", () => {
-  assert.equal(ladderVerdictText({ verdict: 'ok', confirmed: false }).text, '✕ stopped');
+  // BUG-128 (ux-spec v1.209): a driver the ladder never got to says so; the driver it stopped on names that stop
+  assert.equal(ladderVerdictText({ verdict: 'ok', confirmed: false }).text, '— not reached');
   assert.equal(ladderVerdictText({ verdict: 'ok', confirmed: false, marginDb: 12 }).ok, false);
+  assert.equal(ladderVerdictText({ verdict: 'ok', confirmed: false }, { stopCode: 'watchdog-tripped' }).text, '✕ stopped by watchdog');
+  assert.equal(ladderVerdictText({ verdict: 'ok', confirmed: true, confirmedDbfs: -30 }, { stopCode: 'watchdog-tripped' }).ok, true, 'confirmed stays confirmed');
+  assert.equal(notReachedTip('Sub'), "The level ladder stopped before it got to Sub, so Sub isn't confirmed yet. The reason is in the ladder's stop line.");
   for (const c of [...abortCodes, ...Object.keys(LADDER_VERDICT_SHORT), 'ok']) {
     const v = ladderVerdictText({ verdict: c, confirmed: false });
     assert.doesNotMatch(v.text, /\bok\b/, `${c} → ${v.text}`);

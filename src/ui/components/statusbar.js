@@ -28,6 +28,7 @@ export function StatusBar() {
   const savedAt = useStore((s) => s.ui.savedAt);
   const storage = useStore((s) => s.ui.storage);
   const dsp = useStore((s) => s.design.workerStatus);
+  const telFailing = useStore((s) => s.ui.telemetryFailing === true);   // BUG-133 (ux-spec v1.209): only while the diagnostic log can't be written
   const drift = useStore((s) => s.ui.lastDriftPpm);
   const [more, setMore] = useState(false);   // hooks before the early return (same order on every render)
   const est = useStorageEstimate(savedAt);
@@ -50,9 +51,10 @@ export function StatusBar() {
     <span class="item" data-tip="status.saved" tabindex="0">${savedAt ? `Saved ${hhmm(savedAt)}` : 'Not saved yet'}</span>
     ${storage && storage.supported && !storage.persisted ? html`<span class="lp">${sep}<span class="item warn" data-tip="status.storage" data-tip-value=${`The browser may delete einmessen's data when the disk gets full. Export a session file after each venue; some browsers let you allow it in the site settings. ${sourceLine('storage')}`} tabindex="0">! storage not persistent</span></span>` : null}
     ${su ? html`<span class="lp">${sep}<span class=${`item${su.warn ? ' warn' : ''}`} data-tip="status.storage" data-tip-value=${su.tip} tabindex="0" data-testid="storage-usage">${su.warn ? '! ' : ''}${su.text}</span></span>` : null}
+    ${telFailing ? html`<span class="lp">${sep}<span class="item warn" data-tip="status.telemetry" tabindex="0" data-testid="telemetry-failing">! Diagnostics not saving · retrying</span></span>` : null}
     <button class="item more" aria-expanded=${more} aria-label="More status" data-tip="ctl.status-more" onClick=${() => setMore(!more)}>…</button>
     ${more ? html`<div class="status-more popover" role="dialog" aria-label="Status">
       <div>In: ${session.setup.inputLabel || '—'}</div><div>Drift: ${drift !== undefined && drift !== null ? ppm(drift) : '—'}</div>
-      <div>DSP: ${dsp}</div>${storage && storage.supported && !storage.persisted ? html`<div class="warn">! storage not persistent</div>` : null}</div>` : null}
+      <div>DSP: ${dsp}</div>${storage && storage.supported && !storage.persisted ? html`<div class="warn">! storage not persistent</div>` : null}${telFailing ? html`<div class="warn">! Diagnostics not saving · retrying</div>` : null}</div>` : null}
   </footer>`;
 }
