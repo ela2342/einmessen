@@ -361,6 +361,8 @@ def finish_continuous(page, pos_index):
             break
         page.wait_for_timeout(500)
     check(f"P{pos_index + 1} continuous: {CONT_LOOPS} loops reached before Finish take", loops >= CONT_LOOPS, f"{loops} loops after {time.time() - t0:.0f} s")
+    if pos_index == 0 and os.environ.get("E2E_UI_GATE", "1") == "1":   # the live view DURING a continuous take, for the team lead's look
+        G.shoot(page, "S1" if not os.environ.get("E2E_S2_SHOT") else "S2", "cont-live")
     fin = page.locator("[data-testid=cont-finish]:visible")
     check(f"P{pos_index + 1} continuous: Finish take visible", fin.count() > 0)
     if fin.count():
