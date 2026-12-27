@@ -15,7 +15,7 @@ import { armQe } from '../../lib/topology.js';
 const base = SIM_ROOMS.default;
 async function subLadder(filters) {
   const room = { ...base, channels: { ...base.channels, 2: { ...base.channels[2], filters } } };
-  const governor = new SafetyGovernor({ policy: STRICT_POLICY, attestationFetch: async () => null });
+  const governor = new SafetyGovernor({ policy: STRICT_POLICY });
   const a = createSimAdapter({ room, speed: 50, governor });
   await a.open(); armQe(governor, a.deviceKey());
   const plan = buildPlan({ channels: [{ out: 0, kind: 'main' }, { out: 2, kind: 'sub' }] });   // a sub-only plan needs a timing ref

@@ -219,3 +219,27 @@ test('AD (set3): a batch refused for its content (400, 413, other 4xx) is droppe
   p.push({ v: 1 }); timers.shift()[0](); await tick();
   assert.equal(p.failing(), true); assert.equal(timers[0][1], 2000, '429: retried after 2 s'); assert.equal(p.dropped(), 0);
 });
+
+test('worker-live (telemetry_summary): the page info passes agent (boolean only) and audioMode (live | sim | loopback only)', async () => {
+  const { pageAudioMode } = await import('../../../src/ui/services/telemetry.js');
+  const sent = async (pageObj) => {
+    const f = fakes();
+    createTelemetryPoster({ location: LOC, fetch: f.fetch, setTimeout: f.setTimeout, page: () => pageObj });
+    await tick();
+    return f.calls[0].body.page;
+  };
+  assert.deepEqual(await sent({ appVersion: '1', sessionId: 's', agent: true, audioMode: 'loopback' }), { appVersion: '1', sessionId: 's', agent: true, audioMode: 'loopback' });
+  assert.deepEqual(await sent({ appVersion: '1', sessionId: 's', agent: false, audioMode: 'live' }), { appVersion: '1', sessionId: 's', agent: false, audioMode: 'live' }, 'false is sent, never dropped');
+  assert.deepEqual(await sent({ appVersion: '1', sessionId: 's', audioMode: 'sim' }), { appVersion: '1', sessionId: 's', audioMode: 'sim' }, 'a missing agent stays absent');
+  for (const bad of [{ agent: 'true', audioMode: 'webaudio' }, { agent: 1, audioMode: null }, { agent: null, audioMode: 'LIVE' }, { extra: 'x', device: 'y' }])
+    assert.deepEqual(await sent({ appVersion: '1', sessionId: 's', ...bad }), { appVersion: '1', sessionId: 's' }, JSON.stringify(bad));
+  assert.equal(pageAudioMode({ adapterKind: 'webaudio', loopback: { room: 'r' } }), 'loopback');
+  assert.equal(pageAudioMode({ adapterKind: 'webaudio', loopback: null }), 'live');
+  assert.equal(pageAudioMode({ adapterKind: 'sim' }), 'sim');
+  for (const k of ['mock', 'off', 'engine-error', undefined]) assert.equal(pageAudioMode({ adapterKind: k }), null, String(k));
+  // app.js always sends agent as a boolean, from the same ?agent=1 flag as the engine
+  const { readFileSync } = await import('node:fs');
+  const app = readFileSync(new URL('../../../src/ui/app.js', import.meta.url), 'utf8');
+  assert.match(app, /agent: store\.get\(\)\.ui\.agentSession === true/);
+  assert.match(app, /if \(q\.get\('agent'\) === '1'\) setUi\(\{ agentSession: true \}\);/);
+});
