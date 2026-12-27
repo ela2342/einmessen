@@ -364,6 +364,13 @@ def finish_continuous(page, pos_index):
             break
         page.wait_for_timeout(500)
     check(f"P{pos_index + 1} continuous: {CONT_LOOPS} loops reached before Finish take", loops >= CONT_LOOPS, f"{loops} loops after {time.time() - t0:.0f} s")
+    # the live view names the session's drivers (74f8206 showed "Out 1/2/3" and white curves after the worker-built start)
+    names = driver_names(SETUP_TOPO) if SETUP_TOPO else []
+    live = page.locator("[data-testid=cont-live]")
+    live_txt = live.first.inner_text() if live.count() else ""
+    missing = [n for n in names if n not in live_txt]
+    check(f"P{pos_index + 1} continuous: the live view names the session's drivers", bool(names) and not missing,
+          f"missing {missing} in the live view" if missing else ", ".join(names))
     if pos_index == 0 and os.environ.get("E2E_UI_GATE", "1") == "1":   # the live view DURING a continuous take, for the team lead's look
         G.shoot(page, "S1" if not os.environ.get("E2E_S2_SHOT") else "S2", "cont-live")
     fin = page.locator("[data-testid=cont-finish]:visible")
