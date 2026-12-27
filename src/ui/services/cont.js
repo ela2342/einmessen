@@ -60,7 +60,11 @@ export function createContService({ store, audio, getEngine, getLadder, getLive,
     // below goes back to idle
     publish(null);   // QE + gate 52051864738: cleared before the live view appears, so its very first frame reads 0 loops
     setC((c) => ({ ...c, phase: 'preparing', positionId, startedAt: null, stopReason: null, stopWhere: null, stopMessage: null }));
-    const r = await startPrepared(positionId, outs, gen);
+    let r;
+    // a rejection on the way (engine load, the client, keeping a pending take) is a refusal with its reason, never a
+    // live view stuck in 'preparing' (AD review of the QE harness, team-lead 2026-12-27)
+    try { r = await startPrepared(positionId, outs, gen); }
+    catch (e) { r = { ok: false, reason: (e && (safetyCodeText(e.code, e) || e.message)) || 'Not started: the engine gave no reason.', ...(e && e.code ? { code: e.code } : {}) }; }
     if (!r.ok) setC((c) => (c.phase === 'preparing' ? { ...c, phase: 'idle' } : c));
     return r;
   }

@@ -187,3 +187,20 @@ test('the Measure view renders the failed-take line where the result card would 
   assert.match(v, /const contFailed = contFailedText\(contState\);/);
   assert.match(v, /\$\{!contShown && contFailed && meas\.phase === 'idle' \? html`<div class="card err small" role="alert" data-testid="cont-failed">\$\{contFailed\}<\/div>` : null\}\n\s+\$\{meas\.phase === 'review'/);
 });
+
+test('a start refused or failing during preparation goes back to idle with its reason (shown as the Measure refusal)', async () => {
+  const r = rig();
+  // a rejection while preparing (here: the client) is returned as a refusal, never a live view stuck in 'preparing'
+  const store = r.store;
+  const { createContService } = await import('../../../src/ui/services/cont.js');
+  const svc = createContService({ store, audio: { blockReason: () => null, adapter: { raw: {} }, beginExternal: () => ({}) }, getEngine: async () => ({ startContinuous: () => {}, buildContPlan: () => ({ kind: 'cont', sampleRate: 48000, L: 131072, channels: [] }) }),
+    getLadder: () => ({ handle: {}, summary: { channels: {} } }), getLive: () => ({}), measure: { toReview() {}, keep: async () => {} }, getClient: async () => { throw new Error('engine client failed'); }, raf: () => 1, caf: () => {} });
+  const res = await svc.start('P1');
+  assert.equal(res.ok, false); assert.equal(res.reason, 'engine client failed');
+  assert.equal(store.get().cont.phase, 'idle');
+  // the Measure view shows any refused start as its error line (code 'refused', the reason as the text)
+  const { readFileSync } = await import('node:fs');
+  const v = readFileSync(new URL('../../../src/ui/views/measure.js', import.meta.url), 'utf8');
+  assert.match(v, /services\.cont\.start\(p\.id\)[^\n]*if \(!r\.ok\) store\.set\([^\n]*\[p\.id\]: \{ code: 'refused', message: r\.reason \}/);
+  assert.match(v, /err\.code === 'refused' \? err\.message/);
+});
