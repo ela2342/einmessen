@@ -453,7 +453,7 @@ def measure(page, pos_index=0, attest_before=0):
     cont_take = has_method and METHOD == "cont"
     live_shot = cont_take and pos_index == 0 and os.environ.get("E2E_UI_GATE", "1") == "1" and not CONT_SHOT
     if live_shot:                     # resize now, while nothing plays (team-lead: mid-take resizes tripped S1 at ×4)
-        page.set_viewport_size({"width": CONT_LIVE_SIZE[0], "height": CONT_LIVE_SIZE[1]}); page.wait_for_timeout(300)
+        G.set_vp(page, "before the take (cont-live size)", CONT_LIVE_SIZE[0], CONT_LIVE_SIZE[1]); page.wait_for_timeout(300)
     if cont_take:
         CONT_TAKE.clear(); CONT_TAKE.update(prev=page.evaluate(CONT_STOP_JS).get("stopReason"), seen=False, t=time.time())
     tid(page, "measure-start").click()
@@ -492,7 +492,7 @@ def measure(page, pos_index=0, attest_before=0):
     if cont_take:
         diag["cont"] = page.evaluate(CONT_STOP_JS)                  # stopReason / stopMessage: the take's own end, from the store
     if live_shot:                     # the take has ended (result or failure): back to the gate size, the other sizes now
-        page.set_viewport_size({"width": 1440, "height": 900}); page.wait_for_timeout(200)
+        G.set_vp(page, "after the take", 1440, 900); page.wait_for_timeout(200)
         G.shoot(page, script_label(), "cont-after")
     print("INFO  after the measurement:", json.dumps(diag)[:1200])
     if cont_err is not None:
