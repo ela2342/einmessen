@@ -34,10 +34,20 @@ export function contPrepareWork({ L, fs, hps = [], checks = [] }) {
 /**
  * The continuous plan, prepared off the main thread: buildContPlan's arguments plus the engine client (createEngineClient).
  * Awaits the worker (bounded), primes this thread's sequence cache and the passed shape verdicts, then returns
- * buildContPlan({ channels, sampleRate, tPreS }) — the same plan as without it. Without a client, or on any failure,
+ * buildContPlan({ channels, sampleRate, tPreS }) — the same plan as without it — in a NEW task after the prime (yieldTask). Without a client, or on any failure,
  * buildContPlan builds the sequence here (as before). Never refuses anything buildContPlan wouldn't.
  */
-export async function prepareContinuous({ client = null, channels, sampleRate = 48000, tPreS, boundMs = CONT_PREPARE_BOUND_MS }) {
+// BUG-095 (worker-live, ×4 on 5b618ce: the worker's reply resumed the click's async chain, so the prime and its spot check
+// (dftBin 12.7 ms) ran in ONE task with startContinuous and the governor's check, 167 ms): after the prime, the rest runs in
+// a new task. A MessageChannel message, not setTimeout (a hidden tab clamps timers to ≥ 1 s).
+const nextTask = () => new Promise((resolve) => {
+  if (typeof MessageChannel !== 'function') { setTimeout(resolve, 0); return; }
+  const c = new MessageChannel();
+  c.port1.onmessage = () => { c.port1.close(); c.port2.close(); resolve(); };
+  c.port2.postMessage(0);
+});
+
+export async function prepareContinuous({ client = null, channels, sampleRate = 48000, tPreS, boundMs = CONT_PREPARE_BOUND_MS, yieldTask = nextTask }) {
   const t0 = globalThis.performance?.now?.() ?? Date.now();
   let primed = false, shapesPassed = 0, why = null;
   try {
@@ -58,5 +68,6 @@ export async function prepareContinuous({ client = null, channels, sampleRate = 
     }
   } catch (e) { why = e?.code ?? e?.message ?? 'error'; }
   try { tEvent('cont-prepare', { primed, shapesPassed, why, ms: (globalThis.performance?.now?.() ?? Date.now()) - t0 }); } catch { /* telemetry off */ }
+  await yieldTask();                                                   // the plan and the caller's start: a task of their own
   return buildContPlan({ channels, sampleRate, ...(tPreS !== undefined ? { tPreS } : {}) });
 }

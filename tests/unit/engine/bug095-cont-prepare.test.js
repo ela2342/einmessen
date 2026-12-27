@@ -98,3 +98,17 @@ test('prepareContinuous through the real inline engine client: the op answers, t
   assert.deepEqual(plan, buildContPlan({ channels: chans, sampleRate: fs }));
   client.close?.();
 });
+
+test('prepareContinuous: after the prime the plan and the caller\'s start run in a NEW task (worker-live, ×4: one 167 ms task); the default yield is a MessageChannel message', async () => {
+  const client = fakeClient();
+  _clearContSequences();
+  const order = [];
+  const plan = await prepareContinuous({ client, channels: chans, sampleRate: fs, yieldTask: async () => { order.push(hasContSequence(paramsOf(chans)) ? 'yield after the prime' : 'yield before the prime'); } });
+  assert.deepEqual(order, ['yield after the prime']);
+  assert.deepEqual(plan, buildContPlan({ channels: chans, sampleRate: fs }));
+  // the default: a real macrotask — a microtask queued before it runs first; the ports are closed (nothing keeps the process alive)
+  _clearContSequences();
+  let micro = false; const p = prepareContinuous({ client: fakeClient(), channels: chans, sampleRate: fs });
+  queueMicrotask(() => { micro = true; });
+  await p; assert.equal(micro, true);
+});

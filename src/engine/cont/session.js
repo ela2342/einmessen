@@ -10,6 +10,8 @@ import { CAPTURE_LEAD_S } from '../io/gate-constants.js';
 import { measurementPlanOfCont } from './take.js';
 import { ladderSummary } from '../ladder.js';
 import { buildContPlan } from './stimulus.js';
+import { measurementSummary } from '../measurement-summary.js';
+import { tEvent } from '../telemetry-bus.js';
 
 /**
  * The continuous plan at the ladder's confirmed levels (worker-ui: the UI never computes levels). outs: the outputs in
@@ -153,7 +155,11 @@ export function startContinuous({ adapter, ladder, plan, durationS, record = nul
       for (const w of need) if (w.samples) recording.set(w.samples.subarray(0, Math.min(w.samples.length, n - (w.start - r0))), w.start - r0);
       // the take's content (stimulus phase 0) starts at contentStart (after any governor preamble): that is the pre-roll's end
       const mplan = measurementPlanOfCont(plan, { tPrerollS: (contentStart - r0) / fs, roles: record.roles, timingRefOut: record.timingRefOut, driverIds: record.driverIds });
-      return record.client.analyse(recording, mplan, { meta });
+      const m = await record.client.analyse(recording, mplan, { meta });
+      // diagnostics for defect reports (worker-live: continuous takes emitted none), as measure.js does for block takes:
+      // one small summary per finished analysis, never shown; telemetry never affects the take
+      try { tEvent('measurement-summary', measurementSummary(m, { take: meta.take ?? null })); } catch { /* telemetry off */ }
+      return m;
     },
     on(ev, cb) { if (!listeners.has(ev)) listeners.set(ev, new Set()); listeners.get(ev).add(cb); return () => listeners.get(ev).delete(cb); },
     /** live.subscribe({ layer: 'cont', reference }) for this session; continuations and STOP are forwarded. */
