@@ -95,3 +95,35 @@ test('QE: a new take starts with no feed — never the previous take\'s loops or
   assert.equal(r.svc.latest(), null, 'cleared at the start');
   assert.equal(seen[seen.length - 1], null, 'the view is told at once');
 });
+
+test('BUG-095: the plan is prepared in the engine worker when the engine offers it; a STOP meanwhile cancels the start', async () => {
+  let prepared = null;
+  // a fake engine with prepareContinuous: same plan shape as buildContPlan, after an await
+  const calls = [];
+  const session = { ...makeSession('t', undefined, { channels: LRSUB }), positions: makePositions() };
+  const store = createStore({ ...initialState(), session });
+  let stopGen = 0, release;
+  const audio = { blockReason: () => null, get stopGeneration() { return stopGen; }, adapter: { raw: { openInfo: { sampleRate: 48000 }, nowFrame: () => 0 } },
+    beginExternal: () => ({ active: () => true, end: () => {}, extendTo: () => {} }) };
+  const sess0 = { on: () => () => {}, subscribe: () => { const o = () => {}; o.update = () => {}; return o; }, stop: () => {}, finish: async () => ({}) };
+  const eng = {
+    buildContPlan: () => { calls.push('build'); return { kind: 'cont', sampleRate: 48000, L: 131072, channels: [{ out: 0, levelDbfsRms: -40 }] }; },
+    prepareContinuous: (a) => { calls.push(['prepare', a.client, a.sampleRate]); prepared = a; return new Promise((res) => { release = () => res({ kind: 'cont', sampleRate: 48000, L: 131072, channels: a.channels }); }); },
+    startContinuous: () => { calls.push('start'); return sess0; },
+  };
+  const ladder = { handle: {}, summary: { channels: { 0: { confirmedDbfs: -30 }, 1: { confirmedDbfs: -30 }, 2: { confirmedDbfs: -30 } } } };
+  const svc = createContService({ store, audio, getEngine: async () => eng, getLadder: () => ladder, getLive: () => ({}), getClient: async () => 'client', raf: () => 0, caf: () => {} });
+  const p = svc.start('P1');
+  await new Promise((res) => setTimeout(res, 0));
+  assert.deepEqual(calls[0], ['prepare', 'client', 48000]); assert.ok(!calls.includes('build'), 'not built on the main thread');
+  release(); assert.deepEqual(await p, { ok: true }); assert.ok(calls.includes('start'));
+  assert.deepEqual(prepared.channels.map((c) => c.out), [0, 1, 2]);
+  // a STOP while the worker prepares: nothing starts
+  const svc2 = createContService({ store, audio, getEngine: async () => eng, getLadder: () => ladder, getLive: () => ({}), getClient: async () => 'client', raf: () => 0, caf: () => {} });
+  calls.length = 0;
+  const p2 = svc2.start('P2');
+  await new Promise((res) => setTimeout(res, 0));
+  stopGen++; release();
+  assert.deepEqual(await p2, { ok: false, reason: 'Stopped before it started.' });
+  assert.ok(!calls.includes('start'), 'no output after a STOP during the preparation');
+});
