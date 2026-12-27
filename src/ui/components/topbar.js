@@ -142,12 +142,14 @@ export function TopBar() {
     // look runs in a ResizeObserver callback, i.e. after the browser's own layout, so widths() reads without forcing one (the
     // yield search itself, when the widths did change, still forces its layouts there; AD). A structural change re-arms the
     // observer (re-observed elements are reported once after the next layout), so text that grows inside a box that doesn't
-    // change size is still looked at. A new level is applied in the next frame, outside the
-    // observer's loop (applying it inside resized the observed group again: "ResizeObserver loop completed with undelivered
-    // notifications"); the full search runs only when the deciding widths changed.
-    let sig = null, pend = 0;
-    const applyNextFrame = (pick) => { if (pend) cancelAnimationFrame(pend); pend = requestAnimationFrame(() => { pend = 0; setYieldLevel(pick); }); };
-    const look = () => { if (!el.isConnected) return; const w = widths(); if (w === sig) return; check(applyNextFrame); sig = widths(); };
+    // change size is still looked at. When the deciding widths changed, the full search (its forced layouts) runs in a task
+    // of its own, never inside the observer's callback: worker-live ×4 on 6a5fbb7 found it there, in the frame between the
+    // engine's last ladder render and the result task (the band gives space back at the ladder's end, so the level really
+    // changes). Outside the observer's loop the level is applied directly ("ResizeObserver loop completed with undelivered
+    // notifications" can't happen: nothing changes size inside the callback).
+    let sig = null, tmo = 0;
+    const search = () => { tmo = 0; if (!el.isConnected) return; check(); };
+    const look = () => { if (!el.isConnected) return; const w = widths(); if (w === sig) return; sig = w; if (!tmo) tmo = setTimeout(search, 0); };
     const ro = new ResizeObserver(() => look());
     const observeAll = () => {
       ro.observe(el);
@@ -172,7 +174,7 @@ export function TopBar() {
     });   // band content changes (state, label) can change its width
     mo.observe(el.parentElement, { subtree: true, childList: true });   // team-lead: no characterData (the clock/ramp text ticks); width changes reach the ResizeObserver on the band and the steps
     check(); sig = widths();
-    return () => { ro.disconnect(); mo.disconnect(); if (pend) cancelAnimationFrame(pend); };
+    return () => { ro.disconnect(); mo.disconnect(); if (tmo) clearTimeout(tmo); };
   }, []);
   const yc = YIELD_LEVELS[yieldLevel] || [];
   return html`<header class=${`topbar${live ? ' live' : ''}${yc.map((c) => ` ${c}`).join('')}`} data-testid="topbar"

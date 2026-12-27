@@ -97,14 +97,14 @@ test('the memo\'s premise: every topology writer leaves its (deep-frozen) input 
   }
 });
 
-test('team-lead (ladder-end chain): the top bar looks only in ResizeObserver callbacks (after layout); a structural change re-arms it; a new level is applied in the next frame', async () => {
+test('team-lead (ladder-end chain): the top bar looks only in ResizeObserver callbacks (after layout); a structural change re-arms it; the search runs in its own task', async () => {
   const { readFileSync } = await import('node:fs');
   const tb = readFileSync(new URL('../../../src/ui/components/topbar.js', import.meta.url), 'utf8');
   assert.match(tb, /const ro = new ResizeObserver\(\(\) => look\(\)\);/);
-  assert.match(tb, /const look = \(\) => \{ if \(!el\.isConnected\) return; const w = widths\(\); if \(w === sig\) return; check\(applyNextFrame\); sig = widths\(\); \};/);
+  assert.match(tb, /const look = \(\) => \{ if \(!el\.isConnected\) return; const w = widths\(\); if \(w === sig\) return; sig = w; if \(!tmo\) tmo = setTimeout\(search, 0\); \};/, 'the search runs in a task of its own, coalesced');
+  assert.match(tb, /const search = \(\) => \{ tmo = 0; if \(!el\.isConnected\) return; check\(\); \};/);
   assert.match(tb, /ro\.disconnect\(\); observeAll\(\);\n/, 're-arm: observed afresh, removed nodes drop out');
-  assert.match(tb, /pend = requestAnimationFrame\(\(\) => \{ pend = 0; setYieldLevel\(pick\); \}\);/);
-  assert.match(tb, /return \(\) => \{ ro\.disconnect\(\); mo\.disconnect\(\); if \(pend\) cancelAnimationFrame\(pend\); \};/);
+  assert.match(tb, /return \(\) => \{ ro\.disconnect\(\); mo\.disconnect\(\); if \(tmo\) clearTimeout\(tmo\); \};/);
   // text that grows inside a box that keeps its width: each direct part of the group and of the band is observed itself
   assert.match(tb, /for \(const c of band\.children\) ro\.observe\(c\);/);
   assert.match(tb, /for \(const c of el\.children\) ro\.observe\(c\);/);
