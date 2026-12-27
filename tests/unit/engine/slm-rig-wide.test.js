@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { RigCore, SERIES, WIDE_SERIES, WindowLeq } from '../../live/slm_compare/rigcore.js';
+import { RigCore, SERIES, WIDE_SERIES, WindowLeq, rowsHtml } from '../../live/slm_compare/rigcore.js';
 import { mulberry32 } from '../../lib/rng.js';
 
 const calText = readFileSync(new URL('../../fixtures/mic/7161942.txt', import.meta.url), 'latin1');
@@ -43,4 +43,18 @@ test('rig: the cal-shaped core also runs Z wide (ZwS/ZwF), records carry the met
   for (const r of em) if (r.g === 'on' && r.s === 'ZwS' && r.leq !== null) w.push(r.at, r.leq, r.n);
   const last = em.filter((r) => r.g === 'on' && r.s === 'ZwS').pop();
   assert.ok(Math.abs(w.value() - last.level) < 0.3, `window Leq ${w.value()} vs LZwS ${last.level}`);
+});
+
+test('rig: the table puts REW in the row it measures (both Z rows for its Z), names its mode elsewhere, and adds 30 s Leq rows', () => {
+  const w = () => { const x = new WindowLeq(30); x.push(0, 50, 1); x.push(30, 50, 31); return x; };
+  const leqEm = { AS: w(), CS: w(), ZS: w(), ZwS: w() }, leqRew = w();
+  const lastLv = { ASon: 40.04, ASoff: 40.5, ZSon: 45, ZwSon: 50.2 };
+  const html = rowsHtml({ lastLv, lastRew: { splWeighting: 'Z', filter: 'Slow', spl: 50.3, leqWeighting: 'Z' }, leqEm, leqRew });
+  const row = (label) => html.split('</tr>').find((r) => r.includes(`<th>${label}`));
+  assert.match(row('LZS'), /<td>50\.3<\/td><\/tr>?$|<td>50\.3<\/td>/);
+  assert.match(row('LZwS (Z wide)'), /<td>50\.2<\/td><td><\/td><td>50\.3<\/td>/);
+  assert.match(row('LAS'), /<td>40\.0<\/td><td>40\.5<\/td><td><span class="dim">REW is set to Z Slow<\/span><\/td>/);
+  assert.match(row('LZweq (Z wide), last 30 s'), /<td>50\.0<\/td><td><\/td><td>50\.0<\/td>/);
+  assert.match(row('LAeq, last 30 s'), /REW's Leq is Z-weighted/);
+  assert.match(rowsHtml({ lastLv, lastRew: null, leqEm, leqRew }), /not readable/);
 });

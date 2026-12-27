@@ -5,7 +5,7 @@
 // owner's REW session) and ships everything to the server once a second. PLAYS NOTHING: no source node but the mic, nothing
 // connected to the destination, and the context has no output device (sinkId 'none' where supported).
 // URL parameters: ?mic=<regex on the device label, default umik> &cal=<repo path of the cal file>.
-import { RigCore, SERIES, WIDE_SERIES, WindowLeq, LEQ_WINDOW_S } from './rigcore.js';
+import { RigCore, SERIES, WIDE_SERIES, WindowLeq, rowsHtml } from './rigcore.js';
 import { CAPTURE_PROCESSOR_NAME } from '../../../src/engine/io/gate-constants.js';
 
 const P = new URLSearchParams(location.search);
@@ -103,31 +103,6 @@ async function start() {
     tb.innerHTML = rowsHtml({ lastLv, lastRew, leqEm, leqRew });
   }, SHIP_MS);
   say('running', 'ok');
-}
-
-const MODE = (b) => (b ? `${b.splWeighting} ${b.filter}` : null);
-/** The table: einmessen's meters (IEC and Z wide), REW's value only in the row it measures (REW's Z next to both Z rows,
- *  since REW's Z is the wide one, E-61d) and, in the other rows, what REW is set to; then 30 s Leq rows (REW: its Leq in
- *  its own Leq weighting, from its running Leq). */
-function rowsHtml({ lastLv, lastRew, leqEm, leqRew }) {
-  const f = (v) => (Number.isFinite(v) ? v.toFixed(1) : '–');
-  const rewMode = lastRew ? `${lastRew.splWeighting}${lastRew.filter[0]}` : null;
-  const rewCell = (s) => {
-    if (!lastRew) return '<span class="dim">not readable</span>';
-    const same = s === rewMode || (s.startsWith('Zw') && rewMode === `Z${s[2]}`);
-    return same ? f(lastRew.spl) : `<span class="dim">REW is set to ${MODE(lastRew)}</span>`;
-  };
-  const name = (s) => (s.startsWith('Zw') ? `LZw${s[2]} (Z wide)` : `L${s}`);
-  const order = ['AS', 'AF', 'CS', 'CF', 'ZS', 'ZwS', 'ZF', 'ZwF'];
-  const spl = order.map((s) => `<tr><th>${name(s)}</th><td>${f(lastLv[`${s}on`])}</td><td>${s.startsWith('Zw') ? '' : f(lastLv[`${s}off`])}</td><td>${rewCell(s)}</td></tr>`);
-  const rewLeqW = lastRew?.leqWeighting ?? null;
-  const leq = ['AS', 'CS', 'ZS', 'ZwS'].map((s) => {
-    const w = s.startsWith('Zw') ? 'Z' : s[0], lbl = s.startsWith('Zw') ? 'LZweq (Z wide)' : `L${s[0]}eq`;
-    const r = !lastRew ? '<span class="dim">not readable</span>' : rewLeqW === w ? f(leqRew.value())
-      : `<span class="dim">REW's Leq is ${rewLeqW}-weighted</span>`;
-    return `<tr><th>${lbl}, last ${LEQ_WINDOW_S} s</th><td>${f(leqEm[s].value())}</td><td></td><td>${r}</td></tr>`;
-  });
-  return [...spl, `<tr><td colspan="4" class="dim">Leq over the last ${LEQ_WINDOW_S} s (the figure the two meters agree on best; the moment-to-moment values differ by about ±0.5 dB because REW is read only every 0.2 s)</td></tr>`, ...leq].join('');
 }
 
 $('start').addEventListener('click', () => start().catch((e) => { say(`failed: ${e.message}`, 'bad'); $('start').disabled = false; }));
