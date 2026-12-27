@@ -117,3 +117,12 @@ test('BUG-141: the plot exists before the first event — a placeholder feed wit
   assert.deepEqual(ph.map((p) => p.series.map((s) => s.id)), real.map((p) => p.series.map((s) => s.id)), 'the same series: the first event only changes data');
   assert.ok(Array.from(ph[0].series[1].y).every(Number.isNaN), 'empty');
 });
+
+test('BUG-141 (×4: 135 ms plot build in the start click): the continuous plot builds its panels one per frame', async () => {
+  const fs = await import('node:fs');
+  const g = fs.readFileSync(new URL('../../../src/ui/plot/group.js', import.meta.url), 'utf8');
+  assert.match(g, /if \(!p\.u && this\.opts\.staggerBuild\) \{ this\._queueBuild\(p\); continue; \}/, 'first builds are queued');
+  assert.match(g, /if \(p2\) \{ this\._rebuild\(p2\); \}\n\s+if \(this\._buildQ\.length\) \{ this\._buildPending = true; raf\(step\); \}/, 'one build per animation frame');
+  const v = fs.readFileSync(new URL('../../../src/ui/components/cont-view.js', import.meta.url), 'utf8');
+  assert.match(v, /staggerBuild=\$\{true\}/);
+});
