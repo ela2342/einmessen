@@ -9,7 +9,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { lazyLayoutBuffer, needFrames, filledFrames, LAZY_FILL_FRAMES, ROOMS, SimRoom, MicStream } from '../../../src/engine/io/sim-room.js';
 import { renderLayout, freezeLayout } from '../../../src/engine/io/layout-player-core.js';
-import { contProgram } from '../../../src/engine/io/adapter.js';
+import { contProgram, programFromPlan, pinkProgram, SafetyGovernor } from '../../../src/engine/io/adapter.js';
+import { buildContPlan, contSequence } from '../../../src/engine/cont/stimulus.js';
+import { periodicPinkUnit } from '../../../src/engine/stimulus.js';
+import { buildPlan } from '../../../src/engine/plan.js';
 import { createSimAdapter } from '../../../src/engine/io/sim.js';
 import { simpleTopology } from '../../../src/engine/io/topology-guard.js';
 import { contPlanFromLadder, startContinuous, CONT_FIRST_CHUNK_MIN_S } from '../../../src/engine/cont/session.js';
@@ -170,4 +173,33 @@ test('SP-9/SP-11 (AD): the sim plays a private copy of each layout period — wr
       assert.deepEqual([0, 1].map((o) => a.outputSample(o, f)), before, 'output samples unchanged');
     } finally { pb.stop(); }
   } finally { for (const [p, copy] of restore) p.set(copy); a.stopAll?.(); await a.close(); }
+});
+
+// team-lead (a): pin what makes a holder's write to a checked program harmless for every LATER program — each check builds
+// its own period arrays (scaled copies of the cached unit / sequence), never hands out the cache itself. A future caching
+// optimisation that shares them fails here.
+test('checked periods are per-check arrays, never the engine\'s cache: a write to one check\'s period leaves the next check and the cache bit-identical (cont, plan, pink)', () => {
+  const CTX = { outputLabel: 'Sim output', deviceKey: 'k', maxOutChannels: 8, sampleRate: fs };
+  const g = new SafetyGovernor(); g.arm('k', { topology: simpleTopology([{ out: 0, kind: 'main' }, { out: 1, kind: 'main' }]) });
+  const cplan = buildContPlan({ channels: [{ out: 0, levelDbfsRms: -50 }, { out: 1, levelDbfsRms: -50 }], sampleRate: fs });
+  const mplan = buildPlan({ channels: [{ out: 0 }, { out: 1 }] });
+  const cases = [
+    { kind: 'cont', make: () => contProgram({ plan: cplan, durationS: 10 }), period: (c) => c.layouts.get(0).period,
+      caches: () => { const q = contSequence({ L: cplan.L, fs, hps: [null, null] }); return [q.x, ...q.shaped.values()]; } },
+    { kind: 'plan', make: () => programFromPlan(mplan), period: (c) => c.layouts.get(0).period,
+      caches: () => [periodicPinkUnit({ seed: mplan.channels[0].seed, L: mplan.periodSamples, fs, bandHz: mplan.stimulusBandHz, version: mplan.stimulusVersion, hpHz: mplan.channels[0].stimulusHpHz ?? null }).x] },
+    { kind: 'pink', make: () => pinkProgram({ out: 0, levelDbfsRms: -50, durationS: 5 }), period: (c) => c.buffers.get(0),
+      caches: () => [periodicPinkUnit({ seed: 4242, L: mplan.periodSamples, fs, bandHz: [16, 21000], version: 1 }).x] },
+  ];
+  for (const { kind, make, period, caches } of cases) {
+    const c1 = g.check(make(), CTX), p1 = period(c1);
+    assert.ok(p1 instanceof Float32Array && p1.length > 0, `${kind}: a period`);
+    const cache = caches(), cacheCopies = cache.map((x) => x.slice()), want = p1.slice();
+    for (const x of cache) assert.notEqual(p1.buffer, x.buffer, `${kind}: the checked period is not a cache array`);
+    p1.fill(0.9);                                                        // a holder of the checked program scribbles
+    const p2 = period(g.check(make(), CTX));
+    assert.notEqual(p2.buffer, p1.buffer, `${kind}: the next check has its own array`);
+    assert.ok(bytes(p2).equals(bytes(want)), `${kind}: the next check is bit-identical to the first before the write`);
+    cache.forEach((x, i) => assert.ok(bytes(x).equals(bytes(cacheCopies[i])), `${kind}: cache ${i} untouched`));
+  }
 });
