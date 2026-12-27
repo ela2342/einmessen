@@ -21,7 +21,7 @@ import { WATCHDOG_RMS_ABS_DBFS } from './watchdog.js';
 import { STRICT_POLICY, isPolicy } from './safety-policy.js';
 import { buildProgram, channelPeriod, periodicPinkUnit, pinkUnitKey, planLayouts } from '../stimulus.js';
 import { freezeLayout, prependLayout, renderLayout } from './layout-player-core.js';
-import { buildContPlan, contLayouts } from '../cont/stimulus.js';
+import { buildContPlan, contLayouts, contShapeKey } from '../cont/stimulus.js';
 import { signalShapeIssues, crestDb, CREST_MIN_DB, CREST_MAX_DB } from './signal-shape.js';
 import { buildPlan } from '../plan.js';
 import { verifyRender } from './preview-brand.js';
@@ -62,6 +62,19 @@ export function primeShapePassed({ seed, L, fs, bandHz, version = 1, hpHz = null
   try { tEvent('shape-prime', { key, pass: Array.isArray(issues) && issues.length === 0, issue: Array.isArray(issues) ? (issues[0] ?? null) : 'no verdict' }); } catch { /* telemetry off */ }
   if (!Array.isArray(issues) || issues.length !== 0) return false;
   if (!Number.isInteger(seed) || !Number.isInteger(L) || !Number.isFinite(fs) || !Array.isArray(bandHz) || bandHz.length !== 2) return false;
+  SHAPE_PASSED.add(key);
+  if (SHAPE_PASSED.size > 256) SHAPE_PASSED.delete(SHAPE_PASSED.values().next().value);
+  return true;
+}
+/**
+ * BUG-095 (the Continuous start click at ×4): a PASSED E-12a verdict for one output copy of a continuous plan's sequence,
+ * computed in the engine worker by the same function on the same period (cont/prepare.js: contPeriod at the plan's
+ * level) — the trust model of primeShapePassed. Only a pass is recorded. → true when recorded.
+ */
+export function primeContShapePassed({ seed, rotation, L, fs, hpHz = null }, issues) {
+  const key = Number.isInteger(seed) && Number.isInteger(rotation) && Number.isInteger(L) && Number.isFinite(fs) ? contShapeKey({ seed, rotation, L, fs, hpHz }) : null;
+  try { tEvent('shape-prime', { key, pass: Array.isArray(issues) && issues.length === 0, issue: Array.isArray(issues) ? (issues[0] ?? null) : 'no verdict' }); } catch { /* telemetry off */ }
+  if (key === null || !Array.isArray(issues) || issues.length !== 0) return false;
   SHAPE_PASSED.add(key);
   if (SHAPE_PASSED.size > 256) SHAPE_PASSED.delete(SHAPE_PASSED.values().next().value);
   return true;
@@ -439,7 +452,7 @@ export function windowStarts(from, to) {
  * BUG-095 option 1 (team-lead, AD): the scanBuffer result of a PERIODIC played buffer x[j] = per[(j + phase) mod L],
  * j ∈ [0, N), computed from its one period: the peak over every played sample (all phases appear when N ≥ L, else exactly
  * the played ones), any non-finite sample → NaN / +Infinity like scanBuffer, and the SP-3 RMS over the SAME windowStarts(from,
- * to) from prefix sums of per² over two periods (Float64, exact window sums). Equal to scanBuffer of the materialised buffer
+ * to) from prefix sums of per² over one period (Float64, exact window sums). Equal to scanBuffer of the materialised buffer
  * within float summation error (tested).
  */
 export function scanPeriodic(per, phase, N, from, to) { return scanSegmented(per, phase, [{ start: 0, end: N, gain: 1 }], N, from, to); }
@@ -455,16 +468,18 @@ export function scanPeriodic(per, phase, N, from, to) { return scanSegmented(per
 export function scanSegmented(per, phase, segments, N, from, to) {
   const L = per.length;
   scannedSamples += L;
-  const pre = new Float64Array(2 * L + 1);                              // Σ per² from phase 0, over two periods
+  // BUG-095 (worker-live, ×4: scanPeriodic/scanSegmented 11–29 ms per ramp start, 31.5 ms at the Continuous start): Σ per²
+  // over ONE period (was two, with a modulo per sample) and the peak in the same pass; a window that wraps adds the period's
+  // end and its start (the same sums, within float summation error)
+  const pre = new Float64Array(L + 1);                                  // Σ per² from phase 0
   let perPk = 0, bad = false;
-  for (let i = 0; i < 2 * L; i++) { const v = per[i % L]; pre[i + 1] = pre[i] + v * v; }
-  for (let i = 0; i < L; i++) { const v = per[i], x = v < 0 ? -v : v; if (x > perPk) perPk = x; else if (!(x <= perPk)) bad = true; }
+  for (let i = 0; i < L; i++) { const v = per[i], x = v < 0 ? -v : v; pre[i + 1] = pre[i] + v * v; if (x > perPk) perPk = x; else if (!(x <= perPk)) bad = true; }
   if (bad || !Number.isFinite(pre[L]) || !segments.every((sg) => Number.isFinite(sg.gain))) return { peak: NaN, worstRmsDbfs: Infinity };
   const total = pre[L];
   const sumFrom = (j, len) => {                                         // Σ per² over [j, j + len) of the unit-gain stream
     if (len <= 0) return 0;
     const full = Math.floor(len / L), rest = len - full * L, s0 = (((j + phase) % L) + L) % L;
-    return full * total + (pre[s0 + rest] - pre[s0]);
+    return full * total + (s0 + rest <= L ? pre[s0 + rest] - pre[s0] : (total - pre[s0]) + pre[s0 + rest - L]);
   };
   let pk = 0;
   for (const sg of segments) {
@@ -1249,7 +1264,7 @@ export class SafetyGovernor {
       // BUG-095 (worker-live, ×4 profile on c4894f5: signalShapeIssues' FFT, up to 94 ms per play at ×4): the shape of a periodic
       // pink unit is a property of the unit (level only scales it), so a PASSED verdict is kept per unit key; a
       // measurement period (taken from the buffer itself) is always checked
-      const shapeKey = ref.provenance.kind === 'cont' ? `cont|${ref.provenance.plan.seed}|${ref.provenance.plan.rotation}|${L}|${fs}|${hpHz}`
+      const shapeKey = ref.provenance.kind === 'cont' ? contShapeKey({ seed: ref.provenance.plan.seed, rotation: ref.provenance.plan.rotation, L, fs, hpHz })
         : ref.provenance.kind === 'plan'
         ? (layOk ? pinkUnitKey({ seed: shapeSeed, L, fs, bandHz: ref.provenance.plan.stimulusBandHz, version: ref.provenance.plan.stimulusVersion, hpHz }) : null)
         : pinkUnitKey({ seed: shapeSeed, L, fs, bandHz: [16, 21000], version: hpHz !== null ? 2 : 1, hpHz });

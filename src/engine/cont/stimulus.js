@@ -45,9 +45,39 @@ const seqCache = new Map();
  * for every HP the plan uses. E-03.6 (crest ≤ 14 dB) must hold for EVERY played copy, so the seed advances from 4242
  * until all of them pass (deterministic). → { seed, rotation, x: Float64Array, shaped: Map<hpHz, Float64Array> }.
  */
+const hpListOf = (hps) => [...new Set((hps ?? []).filter((h) => h != null))].sort((a, b) => a - b);
+/** The cache key of contSequence (the same parameters always give the same sequence, bit-exactly). */
+export const contSeqKey = ({ L, fs, hps = [], seed0 = CONT_SEED, bandHz = CONT_BAND_HZ }) => `${seed0}|${L}|${fs}|${bandHz[0]}|${bandHz[1]}|${hpListOf(hps).join(',')}`;
+/** The governor's E-12a shape-verdict key of output copy hpHz of a plan's sequence (level-free, as the pink units'). */
+export const contShapeKey = ({ seed, rotation, L, fs, hpHz }) => `cont|${seed}|${rotation}|${L}|${fs}|${hpHz}`;
+
+/**
+ * BUG-095 (worker-live, ×4: the Continuous start click, a 264 ms main-thread task, contSequence's FFTs and window-RMS pass
+ * the largest part): put a sequence computed in the engine worker (contSequence there, the same code) into this thread's
+ * cache. The trust model of primePinkUnit (AD): once primed, every reader — the plan, the governor's layouts, the stored
+ * take — gets this same sequence, in full (every copy the key names, length L); the governor's safety rests on what it
+ * scans on the PLAYED content. One key → one sequence, forever (a passed shape verdict is cached per seed/rotation).
+ * value: { seed, rotation, scale, x: Float64Array(L), shaped: [[hpHz, Float64Array(L)], …] } → true when primed.
+ */
+export function primeContSequence(params, value) {
+  const key = contSeqKey(params), L = params.L, hpList = hpListOf(params.hps);
+  if (seqCache.has(key) || !value || !Number.isInteger(value.seed) || !Number.isInteger(value.rotation) || !(value.scale > 0 && value.scale <= 1)) return false;
+  const full = (a) => a instanceof Float64Array && a.length === L && a.every(Number.isFinite);
+  const shaped = new Map(Array.isArray(value.shaped) ? value.shaped : []);
+  if (!full(value.x) || shaped.size !== hpList.length || !hpList.every((h) => full(shaped.get(h)))) return false;
+  seqCache.set(key, Object.freeze({ seed: value.seed, rotation: value.rotation, scale: value.scale, x: value.x, shaped }));
+  if (seqCache.size > 16) seqCache.delete(seqCache.keys().next().value);
+  return true;
+}
+
+/** Tests only: forget the cached sequences (so a test sees a cache miss and the prime path). */
+export function _clearContSequences() { seqCache.clear(); }
+/** Whether this thread's cache already holds the sequence (no FFT needed for it). */
+export const hasContSequence = (params) => seqCache.has(contSeqKey(params));
+
 export function contSequence({ L, fs, hps = [], seed0 = CONT_SEED, bandHz = CONT_BAND_HZ }) {
-  const hpList = [...new Set(hps.filter((h) => h != null))].sort((a, b) => a - b);
-  const key = `${seed0}|${L}|${fs}|${bandHz[0]}|${bandHz[1]}|${hpList.join(',')}`;
+  const hpList = hpListOf(hps);
+  const key = contSeqKey({ L, fs, hps, seed0, bandHz });
   const hit = seqCache.get(key);
   if (hit) return hit;
   const { kLo, kHi } = stimulusBins(L, fs, bandHz), df = fs / L;
