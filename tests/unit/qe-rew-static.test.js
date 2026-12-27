@@ -19,6 +19,9 @@ const TOOL = join('tests', 'live', 'rew_input_cal.py');
 const RIG_TOOL = join('tests', 'live', 'slm_compare', 'rew_read.py');
 const RIG_USER = join('tests', 'live', 'slm_compare', 'rig_server.py');
 const RIG_TESTS = join('tests', 'py', 'test_slm_rig.py');                          // offline tests against a mocked REW
+// RE-3 exception (team-lead 2026-12-27): the headless rig-page check names the port only to ASSERT that nothing reaches it;
+// it may never connect to it (checked below: no connecting call on a line that names the port)
+const RIG_PAGE = join('tests', 'e2e', 'slm_rig_page.py');
 const SELF = relative(ROOT, fileURLToPath(import.meta.url));
 const FILES = ['tests', 'tools', 'src'].filter((d) => existsSync(join(ROOT, d))).flatMap((d) => walk(join(ROOT, d))).map((p) => relative(ROOT, p));
 
@@ -29,10 +32,19 @@ test('RE-3 (static): nothing but tests/live/rew_input_cal.py and the rig client 
   assert.ok(existsSync(join(ROOT, TOOL)), 'the tool exists');
   const hits = [];
   for (const f of FILES) {
-    if (f === TOOL || f === RIG_TOOL || f === SELF) continue;
+    if (f === TOOL || f === RIG_TOOL || f === RIG_PAGE || f === SELF) continue;
     readFileSync(join(ROOT, f), 'utf8').split('\n').forEach((l, i) => { if (REW_PORT.test(l)) hits.push(`${f}:${i + 1} ${l.trim().slice(0, 100)}`); });
   }
   assert.deepEqual(hits, [], `port 4735 outside the tool:\n  ${hits.join('\n  ')}`);
+});
+
+test('RE-3 (static): the rig-page check names REW\'s port only to assert nothing reaches it, never to connect', () => {
+  if (!existsSync(join(ROOT, RIG_PAGE))) return;
+  const CONNECT = /(create_connection|\.connect\(|urlopen|HTTPConnection|HTTPSConnection|requests\.(get|post|put|delete)|fetch\(|\.goto\()/;
+  const PORT_NAME = /(\b4735\b|REW_REAL_PORT)/;
+  const hits = [];
+  readFileSync(join(ROOT, RIG_PAGE), 'utf8').split('\n').forEach((l, i) => { if (PORT_NAME.test(l) && CONNECT.test(l)) hits.push(`${RIG_PAGE}:${i + 1} ${l.trim().slice(0, 100)}`); });
+  assert.deepEqual(hits, [], `a connecting call names REW's port:\n  ${hits.join('\n  ')}`);
 });
 
 test('RE-3 (static): nothing imports, spawns or references the tool (it is run once by hand)', () => {
