@@ -31,7 +31,7 @@ test('US-023 stimulusBandSpectrum: Rta centres (24 default, 3 on request), Σ ba
 });
 
 test('US-023 outputLevelNow: follows the governor ramp (strictRamp from −50), null when idle', async () => {
-  const governor = new SafetyGovernor({ policy: STRICT_POLICY, attestationFetch: async () => null });
+  const governor = new SafetyGovernor({ policy: STRICT_POLICY });
   const a = createSimAdapter({ room: 'ideal', speed: 50, governor });
   try {
     await a.open(); armQe(governor, a.deviceKey());

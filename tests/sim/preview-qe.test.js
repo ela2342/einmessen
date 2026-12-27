@@ -26,9 +26,9 @@ function maxGain(h) { const S = rspectrum(h, 1 << 18); let m = 0; for (let k = 0
 const scaled = (h, peakDb = -0.3) => { const g = Math.pow(10, (peakDb - maxGain(h)) / 20); return Float32Array.from(h, (v) => v * g); };
 function design(taps = {}) {
   const n = 2401;
-  const T = { 0: taps[0] ?? scaled(hp(n, 200)), 1: taps[1] ?? scaled(hp(n, 200)), 2: taps[2] ?? scaled(bp(n, 22, 200)) };
+  const T = { 0: taps[0] ?? scaled(hp(n, 120)), 1: taps[1] ?? scaled(hp(n, 120)), 2: taps[2] ?? scaled(bp(n, 30, 120)) };   // the neutral fixture's bands (BUG-079)
   const f = (out, role, driver) => ({ out, role, driver, taps: T[out], sampleRate: fs, preDelaySamples: (T[out].length - 1) / 2, lengthSamples: T[out].length });
-  return { filters: [f(0, 'L', 'drv-tops-l'), f(1, 'R', 'drv-tops-r'), f(2, 'Sub', 'drv-sub')], checks: { cutOnlyPass: true } };
+  return { filters: [f(0, 'L', 'drv-left'), f(1, 'R', 'drv-right'), f(2, 'Sub', 'drv-sub')], checks: { cutOnlyPass: true } };
 }
 
 async function simLadder(outs = [0, 1, 2]) {
@@ -114,15 +114,15 @@ test('AE F-105: before the ladder only Identify (≤ 2 s, ≤ −50 dBFS): 3 s o
 });
 
 // ---------------------------------------------------------------------------------------------------------------- F-106 shape
-test('F-106: owner sub 22–200 Hz band-pass + super-tweeter tops (10–20 kHz) pass; ⅓-oct band-pass refused; chirp (crest < 10 dB) refused', async () => {
+test('F-106: the example sub 30–120 Hz band-pass + super-tweeter mains (10–20 kHz) pass; ⅓-oct band-pass refused; chirp (crest < 10 dB) refused', async () => {
   const t = topo();
   const { a, ladder } = await simLadder();
   try {
     const go = async (d, renderer) => playCode(async () => play(await render({ design: d, topology: t, source: src(), sampleRate: fs, ...(renderer ? { renderer } : {}) }),
       { adapter: a, ladder, design: d, topology: t }));
-    assert.equal(await go(design()), 'ok', 'owner design (tops HP 200, sub BP 22–200)');
+    assert.equal(await go(design()), 'ok', 'the example design (mains HP 120, sub BP 30–120)');
     const st = scaled(bp(2401, 10000, 20000));
-    assert.equal(await go(design({ 0: st, 1: st })), 'ok', 'super-tweeter 10–20 kHz on both tops');
+    assert.equal(await go(design({ 0: st, 1: st })), 'ok', 'super-tweeter 10–20 kHz on both mains');
     const third = scaled(bp(19201, 891, 1122));
     const c = await go(design({ 0: third }));
     assert.equal(c, 'preview-signal-shape', `⅓-oct band-pass at 1 kHz: ${c}`);
@@ -140,7 +140,7 @@ test('F-106: owner sub 22–200 Hz band-pass + super-tweeter tops (10–20 kHz) 
 });
 
 test('F-106 (1) / PV-9: taps with +1 dB in one band are refused at render (taps-invalid)', async () => {
-  const h = Float64Array.from(scaled(hp(2401, 200), -0.3)), b = bp(2401, 1800, 2200);
+  const h = Float64Array.from(scaled(hp(2401, 120), -0.3)), b = bp(2401, 1800, 2200);
   const boosted = Float32Array.from(h, (v, i) => v + 0.6 * b[i]);   // ≈ +1 dB around 2 kHz on top of −0.3 dB
   assert.ok(maxGain(boosted) > 0.5, `fixture really boosts: ${maxGain(boosted).toFixed(2)} dB`);
   await assert.rejects(render({ design: design({ 0: boosted }), topology: topo(), source: src(), sampleRate: fs }), (e) => e.code === 'taps-invalid');

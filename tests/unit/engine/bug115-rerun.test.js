@@ -47,7 +47,7 @@ test('BUG-115 (ladder end to end, sim): a differing re-run quantum in the ramp s
   const { buildPlan, SafetyGovernor, STRICT_POLICY, SIM_ROOMS } = await import('../../../src/engine/index.js');
   const { armQe } = await import('../../lib/topology.js');
   const { quietRoom } = await import('./_ladder.js');
-  const governor = new SafetyGovernor({ policy: STRICT_POLICY, attestationFetch: async () => null });
+  const governor = new SafetyGovernor({ policy: STRICT_POLICY });
   const a = createSimAdapter({ room: quietRoom(SIM_ROOMS.default), speed: 20, governor });
   await a.open(); armQe(governor, a.deviceKey());
   const capture = a.capture.bind(a), ports = [];

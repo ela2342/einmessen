@@ -18,6 +18,13 @@ export const TELEMETRY_RETRY_FIRST_MS = 2000;     // BUG-133: first retry after 
 export const TELEMETRY_RETRY_MAX_MS = 60000;      // … doubling up to a minute
 
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1']);
+const AUDIO_MODES = Object.freeze(['live', 'sim', 'loopback']);
+/** The page's audio path for the telemetry envelope: 'loopback' | 'live' (WebAudio) | 'sim'; null when not known (mock, off, engine error). */
+export function pageAudioMode(audio) {
+  if (!audio) return null;
+  if (audio.loopback) return 'loopback';
+  return audio.adapterKind === 'webaudio' ? 'live' : audio.adapterKind === 'sim' ? 'sim' : null;
+}
 /** BUG-133 + AD: what can pass later (the server full or busy, rate-limited) is retried; any other refusal is not. */
 const RETRYABLE = (status) => Number.isInteger(status) && (status >= 500 || status === 429);
 
@@ -27,7 +34,7 @@ export function telemetryOriginOk(loc) {
 }
 
 /**
- * deps: { location, fetch, page: () => ({ appVersion, sessionId }), setTimeout, clearTimeout, now, onStatus(failing) }
+ * deps: { location, fetch, page: () => ({ appVersion, sessionId, agent?, audioMode? }), setTimeout, clearTimeout, now, onStatus(failing) }
  * Returns { push(record), close(), state(), failing() } — state() is for tests only ('off' | 'probing' | 'on').
  */
 export function createTelemetryPoster(deps = {}) {
@@ -37,7 +44,8 @@ export function createTelemetryPoster(deps = {}) {
   const off = () => { state = 'off'; queue = []; status(false); if (timer !== null) { try { clearT(timer); } catch { /* ignore */ } timer = null; } };
   const pageInfo = () => {
     try { const p = page() || {}; return { appVersion: typeof p.appVersion === 'string' ? p.appVersion : null, sessionId: typeof p.sessionId === 'string' ? p.sessionId : null,
-                                         ...(p.audioMode === 'loopback' ? { audioMode: 'loopback' } : {}) }; }   // QE loopback runs never mix with live
+                                         ...(typeof p.agent === 'boolean' ? { agent: p.agent } : {}),                     // worker-live: boolean only
+                                         ...(AUDIO_MODES.includes(p.audioMode) ? { audioMode: p.audioMode } : {}) }; }   // one of the three, else absent
     catch { return { appVersion: null, sessionId: null }; }
   };
   const post = (records) => {

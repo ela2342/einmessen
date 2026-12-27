@@ -14,7 +14,7 @@ import { quietRoom } from './_ladder.js';
 const client = createEngineClient({ mode: 'inline' });
 
 async function measureWithHp(hpHz, room) {
-  const governor = new SafetyGovernor({ policy: STRICT_POLICY, attestationFetch: async () => null });
+  const governor = new SafetyGovernor({ policy: STRICT_POLICY });
   const a = createSimAdapter({ room, speed: 50, governor });
   try {
     await a.open(); armQe(governor, a.deviceKey());

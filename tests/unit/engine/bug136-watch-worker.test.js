@@ -28,7 +28,7 @@ test('BUG-136: every presence correlation of the watch and the chain check goes 
   } };
   let a = null;
   const T0 = Date.parse('2026-12-24T19:00:00Z');
-  const governor = new SafetyGovernor({ policy: STRICT_POLICY, attestationFetch: async () => null, clock: () => T0 + (a ? a.nowFrame() / FS * 1000 : 0) });
+  const governor = new SafetyGovernor({ policy: STRICT_POLICY, clock: () => T0 + (a ? a.nowFrame() / FS * 1000 : 0) });
   a = createSimAdapter({ room: room(), speed: 10, governor });
   try {
     await a.open(); armQe(governor, a.deviceKey());

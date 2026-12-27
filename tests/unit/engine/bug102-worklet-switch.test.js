@@ -27,7 +27,7 @@ const attest = (g) => (info) => { g.attestChain({ source: 'operator', verdict: '
 
 /** The sim adapter with its captures served by ONE real CaptureProcessor (the live worklet's semantics). */
 async function workletRig() {
-  const governor = new SafetyGovernor({ policy: STRICT_POLICY, attestationFetch: async () => null });
+  const governor = new SafetyGovernor({ policy: STRICT_POLICY });
   const a = createSimAdapter({ room: quietRoom(SIM_ROOMS.default), speed: 2, governor });
   await a.open(); armQe(governor, a.deviceKey());
   a.pace = () => () => {};                                              // a device clock: it never waits for the checks

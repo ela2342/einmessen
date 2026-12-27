@@ -49,7 +49,21 @@ export const CONT_FIRST_CHUNK_MIN_S = CONT_CONTINUE_LEAD_S + 3;
  * stop() discards.
  * Events: 'chunk' { startFrame, endFrame }, 'stopped' { reason: 'user'|'stopped'|'ended'|'error', code?, message? }.
  */
-export function startContinuous({ adapter, ladder, plan, durationS, record = null }) {
+/**
+ * BUG-095/147 (team-lead: the LoAF catch, a 163 ms task at the Continuous start, engine and UI in one task): the
+ * synchronous start's own duration as the 'cont-start' telemetry event { ok, code, outs, ms } (as cont-prepare's ms), so a
+ * profile run splits that task into the engine's share and the caller's. Diagnostics only: the start itself is unchanged.
+ */
+export function startContinuous(args) {
+  const t0 = globalThis.performance?.now?.() ?? Date.now();
+  const report = (ok, code) => { try { tEvent('cont-start', { ok, code, outs: Array.isArray(args?.plan?.channels) ? args.plan.channels.map((c) => c.out) : null, ms: (globalThis.performance?.now?.() ?? Date.now()) - t0 }); } catch { /* telemetry off */ } };
+  let s;
+  try { s = startContinuousSync(args); } catch (e) { report(false, e?.code ?? 'internal'); throw e; }
+  report(true, null);
+  return s;
+}
+
+function startContinuousSync({ adapter, ladder, plan, durationS, record = null }) {
   if (plan?.kind !== 'cont') throw new SafetyError('program', 'a continuous plan is required');
   const fs = adapter.openInfo?.sampleRate;
   if (!fs) throw new SafetyError('not-open', 'adapter not open');

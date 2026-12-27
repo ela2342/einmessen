@@ -1,0 +1,13 @@
+{
+  "_comment": "Neutral public parameter set for the synthetic design tests (BUG-079, team lead 2026-12-27): the generic example's frequencies (src/contracts/golden/topology-example.json: crossover 120 Hz LR4, sub protection HP 30 Hz LR8) and generic bands, so the tests that need no measurement run in CI without the owner's rig values (those live only in tests/fixtures/private/). Overlaid onto a preset; the roll-off anchors are derived (F-30a).",
+  "channels": [
+    {"out": 0, "role": "L", "kind": "main"},
+    {"out": 1, "role": "R", "kind": "main"},
+    {"out": 2, "role": "Sub", "kind": "sub"}
+  ],
+  "crossover": {"type": "lr", "order": 4, "fcHz": 120},
+  "subHighpass": {"fcHz": 30, "order": 8},
+  "correction": {"bandsHz": {"main": [90, 12000], "sub": [30, 160]}},
+  "level": {"bandsHz": {"main": [180, 10000], "sub": [35, 90]}},
+  "alignment": {"bandHz": [54, 240]}
+}
