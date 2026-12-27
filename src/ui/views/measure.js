@@ -17,7 +17,7 @@ import { num, ms as fmtMs, ppm, clock, hhmm, freq, freqRange, samples as fmtSamp
 import { gradeInfo, lagSpread, likelyCause, makePositions, nextPosition, runVerdict, isUnverified, verificationReasonText, positionSequence, sequenceNextText, sequenceDoneText } from '../services/measure.js';
 import { MEASUREMENT_CODES } from '../../contracts/measurement.js';
 import { measurementCodeText, measurementCodeShort, invalidTakeText, invalidKeepTip } from '../measurement-texts.js';
-import { isContTake, snrFromText, NOT_USED_IN_CONT, loopReadout, CONT_METHOD_NOTE, SHORT_TAKE_NOTE, contPeriods, measureMethod, plannedLoopText } from '../state/cont.js';
+import { isContTake, snrFromText, NOT_USED_IN_CONT, loopReadout, CONT_METHOD_NOTE, SHORT_TAKE_NOTE, contPeriods, measureMethod, plannedLoopText, contFailedText } from '../state/cont.js';
 import { startVerb, NO_POSITION_LABEL, NO_POSITION_WHY } from '../state/start-label.js';   // dashboard start label
 import { activeMeasurements, positionTakeInfo, takeValidity, takeInvalidText, takeNoteTexts, takeNotes, chainGainNoteText } from '../state/takes.js';
 import { RunMonitor } from '../components/run-monitor.js';
@@ -413,6 +413,7 @@ function MeasureMain() {
 
 function MeasureMainExact() {
   const contPhase = useStore((s) => (s.cont ? s.cont.phase : 'idle'));
+  const contState = useStore((s) => s.cont || null);
   const ready = useStore(readyToMeasure);
   const st = useStore(setupStatus);
   const session = useStore((s) => s.session);
@@ -441,11 +442,13 @@ function MeasureMainExact() {
   const running = meas.phase === 'countdown' || meas.phase === 'playing' || meas.phase === 'analysing' || contPhase !== 'idle';
   const showMonitor = monitorShown(meas);
   const contShown = contPhase !== 'idle';
+  const contFailed = contFailedText(contState);
   return html`<div class="measure"><${ModeSwitch} />
     ${running ? html`<${GuidanceLine} />` : html`<${Guidance} />`}
     <${RunPanel} />
     ${showMonitor ? html`<${RunMonitor} />` : null}
     ${contShown ? html`<${ContLive} />` : null}
+    ${!contShown && contFailed && meas.phase === 'idle' ? html`<div class="card err small" role="alert" data-testid="cont-failed">${contFailed}</div>` : null}
     ${meas.phase === 'review' && meas.pendingResult ? html`<${ResultCard} pr=${meas.pendingResult} />` : null}
   </div>`;
 }

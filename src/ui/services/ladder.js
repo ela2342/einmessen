@@ -120,6 +120,24 @@ export function watchdogText(reason, driver, levelDbfs = null) {
 }
 
 /**
+ * BUG-064 (ux-spec v1.209 §5.6 `watchdog-after-end`): a trip while nothing plays, right after an Identify or level check
+ * ended (remembered until the next start, no timer). {middle}/{action} from the §5.6 reason table, without the driver.
+ */
+const AFTER_END = {
+  'mic-peak': ['the mic peaked near full scale.', 'Lower the amplifier gain or move the mic, then repeat the level ladder.'],
+  'mic-rms-abs': ['it got too loud at the mic (above the safety limit).', 'Check the amplifier gain, then repeat the level ladder.'],
+  'mic-rms-expected': ['the mic heard much more than expected.', 'Something in the chain changed (amplifier gain, routing); check it, then repeat the level ladder.'],
+  'mic-lost': ['the mic input disappeared.', 'Reconnect the mic and reopen audio.'],
+  'mic-silent': ['the mic went silent.', 'Check the mic and its cable, then repeat.'],
+};
+export function watchdogAfterEndText(reason, { kind, driver, levelDbfs = null }) {
+  const [middle, action] = AFTER_END[reason] || ['the mic level was out of range.', 'Check the chain, then repeat the level ladder.'];
+  const program = kind === 'levelCheck' ? 'the level check' : 'Identify';
+  const lv = Number.isFinite(levelDbfs) ? ` (${r1(levelDbfs)} dBFS)` : '';
+  return `! The acoustic watchdog tripped just after ${program}${driver ? ` on ${driver}` : ''} ended${lv}: ${middle} The output was already silent, so nothing more played. ${action}`;
+}
+
+/**
  * createLadderService({ store, audio, getEngine, planFor }) → { run(), stop(), durationS(eng) }.
  * State in store.ladder: { phase: 'idle'|'running'|'done'|'failed', rows: { [out]: { steps: [], status } }, current, error, startedAt, totalS }.
  */
@@ -202,7 +220,7 @@ export function createLadderService({ store, audio, getEngine, planFor }) {
     const handle = audio.beginExternal({ kind: 'ladder', label: 'Level ladder', outs, levelDbfs: x.steps[x.steps.length - 1], durationS: x.totalS,
       outputEndsS: x.totalS + 1 }, () => myCtl.abort());
     const t0 = Date.now();
-    let endsAt = t0 + (x.totalS + 1) * 1000, waitAt = null, remS = 0;   // D-056 chain waits shift the backstop
+    let endsAt = t0 + (x.totalS + 1) * 1000, waitAt = null, remS = 0;   // the silent wait for the operator's check shifts the backstop
     pausedBefore = null;
     setL(() => ({ phase: 'running', invalidated: null, result: null, levels: null, rows: Object.fromEntries(outs.map((o) => [o, { steps: [], status: 'pending' }])), current: { out: outs[0], step: 0 },
       steps: x.steps, error: null, startedAt: Date.now(), totalS: x.totalS, ramp: null, joint: outs.length > 1 ? { status: 'pending' } : null }));
@@ -224,7 +242,6 @@ export function createLadderService({ store, audio, getEngine, planFor }) {
           const t = Date.now();
           if (w && !waitAt) { waitAt = t; remS = Math.max(0, endsAt - t) / 1000; handle.extendTo(remS + 180 + 1, (t - t0) / 1000 + remS + 180); }
           else if (!w && waitAt) { endsAt = t + remS * 1000; handle.extendTo(remS, (t - t0) / 1000 + remS); waitAt = null; }
-          setL((l) => ({ ...l, chainWait: w }));
         }, (n) => { pausedBefore = n; }, (mc) => {   // GOAL (2): shown while the ladder is still silent, only when flagged
           if (ctl !== myCtl || !micCheckFlagged(mc)) return;
           setL((l) => ({ ...l, micCheck: mc }));
@@ -286,16 +303,11 @@ export function createLadderService({ store, audio, getEngine, planFor }) {
     }
     const lr = get().ladder && get().ladder.ramp;
     const wayOf = (o) => { const c = s.setup.channels.find((q) => q.out === o); return c ? (c.way || c.kind || c.role || null) : null; };
-    if (res.code === 'chain-wait-timeout') {   // ux-spec v1.66 §5.6 (2): never the engine's own message
-      const lw = get().ladder && get().ladder.chainWait;
-      const drv = (lw && lw.driver) || (res.channel !== null && res.channel !== undefined ? nameOf(typeof res.channel === 'object' ? res.channel.out : res.channel) : 'the next driver');
-      const text = `✕ Ladder ended before ${drv}: no fresh chain check arrived within 3 minutes. Nothing was played on ${drv}. Start the ladder again to continue.`;
-      setL((l) => ({ ...l, phase: 'failed', result, current: null, ramp: null, chainWait: null, error: { text, code: 'chain-wait-timeout' } }));
-      return { ok: false, reason: text, code: 'chain-wait-timeout' };
-    }
-    if (res.code === 'aborted' && pausedBefore) {   // ux-spec v1.62 §5.6: the operator ended the sequence at a pause
-      const text = `Ladder ended before ${pausedBefore}: no chain check. Start the ladder again to continue.`;
-      setL((l) => ({ ...l, phase: 'failed', result, current: null, ramp: null, chainWait: null, error: { text, code: 'chain-pause-ended' } }));
+    // ux-spec v1.62 §5.6: the operator ended the sequence at a pause; v1.215: an engine timeout on that pause reads the same
+    if ((res.code === 'aborted' && pausedBefore) || res.code === 'chain-wait-timeout') {
+      const drv = pausedBefore || (res.channel !== null && res.channel !== undefined ? nameOf(typeof res.channel === 'object' ? res.channel.out : res.channel) : 'the next driver');
+      const text = `Ladder ended before ${drv}: no chain check. Start the ladder again to continue.`;
+      setL((l) => ({ ...l, phase: 'failed', result, current: null, ramp: null, error: { text, code: 'chain-pause-ended' } }));
       return { ok: false, reason: text, code: 'chain-pause-ended' };
     }
     const err = ladderAbortText(res, nameOf, { lastLevelDbfs: lr ? lr.levelDbfs : null, lastOut: lr && lr.out !== null && lr.out !== undefined ? lr.out : null, wayOf, capDbfs: audio.adapter.governor?.policy?.capDbfsRms, gateTripped: (audio.lastGateTripAt || 0) >= ladderStartedAt, gateFirst: (audio.lastGateTripAt || 0) >= ladderStartedAt && (audio.lastGateTripAt || 0) <= (audio.lastWatchdogAt || Infinity) });
@@ -327,8 +339,8 @@ export function createLadderService({ store, audio, getEngine, planFor }) {
   let pausedBefore = null;
   /**
    * Architecture §3.1 A, OA-5/OA-6, ux-spec v1.62 §5.6: the ladder's per-program wait in silence. beforeProgram = the
-   * operator path (the pause panel; true only after a fresh check + Continue); onWaiting = display, and a GO file that
-   * arrives first closes the panel. Shared by the verify ladder (exported via the service).
+   * operator path (the pause panel; true only after a fresh check + Continue); onWaiting = the silent wait (the backstop
+   * follows it) and the mic check. Shared by the verify ladder (exported via the service).
    */
   function chainHooks(nameOf, onWait = () => {}, onPausedBefore = () => {}, onMicCheck = () => {}) {
     return {
@@ -339,8 +351,9 @@ export function createLadderService({ store, audio, getEngine, planFor }) {
       },
       onWaiting: (w) => {
         if (w && w.state === 'mic-check') { onMicCheck(w.micCheck || w); return; }   // GOAL (2): before any sound, display only
-        onWait(w.state === 'waiting-chain' ? { outs: w.outs, levelDbfs: w.levelDbfs, driver: w.outs.map(nameOf).join(' + ') } : null);
-        if (w.state === 'resumed') { onPausedBefore(null); if (w.by === 'file' && audio.cancelChainPause) audio.cancelChainPause(); }
+        // the engine's silent wait before a program above −35 (the operator's pause): only the backstop follows it (US-020)
+        onWait(w.state === 'waiting-chain' ? { outs: w.outs, levelDbfs: w.levelDbfs } : null);
+        if (w.state === 'resumed') onPausedBefore(null);
       },
     };
   }
@@ -529,15 +542,20 @@ export const LADDER_VERDICT_SHORT = {
   'ladder-loud': 'louder than expected', 'watchdog-tripped': 'stopped by watchdog',
 };
 
-/** "✓ confirmed · 18 dB above room noise" / "✓ confirmed · low confidence" / "✕ {stop}" from r.channels[out] ({ verdict, marginDb, confirmed }); else null. */
-export function ladderVerdictText(v) {
+/** "✓ confirmed · 18 dB above room noise" / "✓ confirmed · low confidence" / "— not confirmed" / "✕ {stop}" from r.channels[out] ({ verdict, marginDb, confirmed }); else null. */
+export function ladderVerdictText(v, { stopCode = null } = {}) {
   if (!v || !v.verdict) return null;
   // ux-spec v1.145: a negative margin is normal (detected by correlation below the room noise)
   const mTxt = !Number.isFinite(v.marginDb) ? '' : Math.round(v.marginDb) >= 0 ? ` · ${r0(v.marginDb)} dB above room noise` : ` · detected ${r0(-v.marginDb)} dB below room noise`;
   if (v.confirmed && (v.lowConfidence === 'rise' || v.lowConfidence === 'detect')) return { ok: true, text: LOW_CONFIDENCE_CHIP };   // ux-spec v1.192
   if (v.verdict === 'ok' && v.confirmed) return { ok: true, text: `✓ confirmed${Number.isFinite(v.confirmedDbfs) ? ` at ${r0(v.confirmedDbfs)} dBFS` : ''}${mTxt}` };
+  // BUG-128 (ux-spec v1.214): its own steps passed but it isn't confirmed. The ladder's own stop on this driver (stopCode:
+  // lad.error.code when lad.error.channel is this out) stays a ✕ with that stop; a stop that names no driver → not confirmed
+  if (v.verdict === 'ok' && !v.confirmed) return stopCode ? { ok: false, text: `✕ ${ladderStopShort(stopCode)}` } : { ok: false, notConfirmed: true, text: NOT_CONFIRMED_CHIP };
   return { ok: false, text: `✕ ${ladderStopShort(v.verdict)}` };
 }
+export const NOT_CONFIRMED_CHIP = '— not confirmed';
+export const notConfirmedTip = (driver) => `${driver} passed its own steps, but the level ladder stopped later, so ${driver} isn't confirmed. The reason is in the ladder's stop line.`;
 
 
 /**
