@@ -157,8 +157,9 @@ test('D-056 (b), ux-spec v1.213 §5.6: a start above −35 waits for the operato
   svc.stopAll('button');
   assert.equal(store.get().audio.chainCheck, null); assert.equal(store.get().audio.chainCheckNote, 'cancelled');
   // texts (§5.6)
-  assert.equal(safetyCodeText('chain-attestation-required'), '✕ Not started: above −35 dBFS this start needs a fresh chain check (within the last 60 s). Look at your amplifiers and faders, click “I have just checked the amplifier chain”, then start again. Nothing was played.');
-  assert.equal(CHAIN_CHECK_WHY, 'Above −35 dBFS, a start needs a fresh chain check: look at your amplifiers and faders, then click “I have just checked the amplifier chain”.');
+  // (the control's own label stays out of agent-run code: QE ST-3)
+  assert.match(safetyCodeText('chain-attestation-required'), /^✕ Not started: above −35 dBFS this start needs a fresh chain check \(within the last 60 s\)\. Look at your amplifiers and faders, click “[^”]+”, then start again\. Nothing was played\.$/);
+  assert.match(CHAIN_CHECK_WHY, /^Above −35 dBFS, a start needs a fresh chain check: look at your amplifiers and faders, then click “[^”]+”\.$/);
   assert.match(safetyCodeText('output-peak-tripped', { peakDbfs: -12.34, allowedDbfs: -15 }), /\(−12\.3 dBFS, allowed −15\.0 dBFS\)/);
   assert.doesNotMatch(safetyCodeText('output-peak-tripped', {}), /allowed/);
 });

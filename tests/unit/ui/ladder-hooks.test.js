@@ -28,16 +28,16 @@ test('chainHooks: beforeProgram opens the pause naming driver, outputs and level
   assert.equal(await q, false); assert.equal(paused, 'R');
 });
 
-test('chainHooks: a chain-check GO file that arrives first closes the operator panel; waiting state for display', async () => {
+test('chainHooks (D-068): the silent wait before a program above −35 only feeds the backstop; nothing but the operator closes the pause', async () => {
   const audio = fakeAudio();
   const lad = createLadderService({ store: createStore(initialState()), audio, getEngine: async () => null, planFor: () => null });
   const waits = [];
   const h = lad.chainHooks((o) => `out${o}`, (w) => waits.push(w));
   h.onWaiting({ state: 'waiting-chain', outs: [0], levelDbfs: -30, index: 1, joint: false });
-  const p = h.beforeProgram({ outs: [0], levelDbfs: -30, index: 1, joint: false });
-  h.onWaiting({ state: 'resumed', by: 'file', outs: [0], levelDbfs: -30 });
-  assert.equal(audio.calls.cancel, 1); assert.equal(await p, false);
-  assert.deepEqual(waits, [{ outs: [0], levelDbfs: -30, driver: 'out0' }, null]);
+  h.beforeProgram({ outs: [0], levelDbfs: -30, index: 1, joint: false });
+  h.onWaiting({ state: 'resumed', by: 'operator', outs: [0], levelDbfs: -30 });
+  assert.equal(audio.calls.cancel || 0, 0, 'no file closes the operator panel any more');
+  assert.deepEqual(waits, [{ outs: [0], levelDbfs: -30 }, null]);
 });
 
 test('ladderHandleFor (E-90 option (a)): a changed trim keeps the handle; HP, kind, session or invalidation drop it', async () => {
