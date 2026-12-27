@@ -173,13 +173,16 @@ export function createSimAdapter(opts = {}) {
   /**
    * gate 52118299337 / the render tick (worker-live: pbGainAt/pbGainCore 67 + 36 ms of a 216 ms tick): the gain of chunk pb
    * over frames [o, o + m) when it is provably ONE constant — inside the fade-in/ramp … fade-out plateau, no STOP reaching
-   * it, no hold, not cancelled (and for the mic path: no expander / standby / gain-step test hook) — else null (the caller
-   * then evaluates per sample, as before). There pbGainAt is exactly broken × 1 (programGainAt and envelopeGainAt are 1
-   * on the plateau), so the products are bit-identical to the per-sample path.
+   * it, no hold, not cancelled, an envelope that ends at exactly 0 dB (and for the mic path: no expander / standby /
+   * gain-step test hook) — else null (the caller then evaluates per sample, as before). There pbGainAt is exactly broken × 1
+   * (programGainAt and envelopeGainAt are 1 on the plateau), so the products are bit-identical to the per-sample path.
    */
   function steadyGain(pb, o, m, path) {
     if (pb.cancelled || pb.hold) return null;
     const prog = pb.program, fd = prog.fade, knots = prog.envelope?.knots;
+    // the AD: after the last knot the envelope holds THAT knot's dB (envelopeDbAt), and an envelope may end below 0 dB
+    // (envelopeIssue allows it) — only an envelope that ends at exactly 0 dB is 1 on the plateau
+    if (knots?.length && knots[knots.length - 1][1] !== 0) return null;
     const from = Math.max(fd.fadeInEndFrame, knots?.length ? knots[knots.length - 1][0] : 0), to = pb.noFadeOut ? fd.endFrame : fd.fadeOutStartFrame;
     if (o < from || o + m > to) return null;
     if (pb.stopFrame != null && pb.startFrame + o + m > pb.stopFrame) return null;
@@ -428,6 +431,8 @@ export function createSimAdapter(opts = {}) {
     /** true while any chunk is scheduled or sounding (Setup's room-noise capture refuses then). */
     get isPlaying() { return !!playback && !playback.chain.finished; },
     /** US-023 (display only): { [out]: dBFS } played now (declared level + the governor's envelope), or null. */
+    /** Tests only: the sim's gain functions (steadyGain's invariant against the per-sample gain). */
+    _gainHooks() { return { steadyGain, pbGainAt, pathGainAt }; },
     outputLevelNow() { return playback && !playback.chain.finished && !playback.chain.stopped ? levelNowOf(playback.program, playback.startFrame, nowFrame()) : null; },
     /**
      * Sim-only test hook H-1 (QE S2, E-94 multi-position): move the mic to another position inside ONE audio session.

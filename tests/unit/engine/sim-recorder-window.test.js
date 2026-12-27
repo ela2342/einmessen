@@ -39,7 +39,7 @@ test('each window costs about the same early and late in a long program (linear,
   const cost = (startS) => { const t0 = performance.now(); new MicStream(room, [part(startS * fs)], 2 * fs).produce(2 * fs); return performance.now() - t0; };
   cost(5);                                                              // warm
   const early = Math.min(cost(5), cost(6)), late = Math.min(cost(90), cost(91));
-  assert.ok(late < 3 * early + 20, `a window at 90 s costs ${late.toFixed(1)} ms against ${early.toFixed(1)} ms at 5 s`);
+  assert.ok(late < 5 * early + 60, `a window at 90 s costs ${late.toFixed(1)} ms against ${early.toFixed(1)} ms at 5 s (the old path: ≈ 9×)`);   // loose: wall time on loaded runners (the AD)
 });
 
 test('a 75 s sim Continuous take with a recorder: every 2 s window arrives within one window of real time, and finish() stores the take', { timeout: 300000 }, async () => {
@@ -60,5 +60,32 @@ test('a 75 s sim Continuous take with a recorder: every 2 s window arrives withi
     assert.ok(lag.length >= 35, `${lag.length} windows`);
     const worst = Math.max(...lag);
     assert.ok(worst <= 2, `every window within one window (2 s) of real time: worst ${worst.toFixed(2)} s`);
+  } finally { await a.close(); }
+});
+
+test('steadyGain (sim.js) is never wrong: where it gives a constant, pbGainAt and pathGainAt equal it at every frame — envelopes ending at 0 dB and below 0 dB (the AD), fades, a STOP, a hold, noFadeOut', async () => {
+  const a = createSimAdapter({ room: 'ideal', speed: 20 });
+  await a.open();
+  try {
+    const { steadyGain, pbGainAt, pathGainAt } = a._gainHooks();
+    const F = 2400, n = 10 * fs;
+    const prog = (knots) => ({ fade: { fadeFrames: F, fadeInEndFrame: F, fadeOutStartFrame: n - F, endFrame: n }, envelope: knots ? { knots } : null, levelDbfsRms: { 0: -40 }, buffers: new Map([[0, new Float32Array(1)]]) });
+    const pbs = [
+      { program: prog(null), startFrame: 1000 },
+      { program: prog([[F, -20], [F + 48000, 0]]), startFrame: 1000 },
+      { program: prog([[F, -20], [F + 48000, -6]]), startFrame: 1000 },          // ends below 0 dB, before the fade-out (the AD's case)
+      { program: prog([[F, -20], [F + 48000, 0]]), startFrame: 1000, stopFrame: 1000 + 5 * fs },
+      { program: prog([[F, -20], [F + 48000, 0]]), startFrame: 1000, hold: { i: 3 * fs, g: 0.5 } },
+      { program: prog(null), startFrame: 1000, noFadeOut: true },
+    ];
+    let constants = 0;
+    for (const pb of pbs) for (let o = 0; o + 4096 <= n; o += 4096) for (const path of [false, true]) {
+      const g = steadyGain(pb, o, 4096, path);
+      if (g === null) continue;
+      constants++;
+      for (let i = o; i < o + 4096; i += 97) assert.equal((path ? pathGainAt : pbGainAt)(pb, i), g, `frame ${i}: steadyGain ${g} ≠ the per-sample gain`);
+    }
+    assert.ok(constants > 100, `the fast path is used (${constants} blocks)`);
+    assert.equal(steadyGain(pbs[2], 4 * fs, 4096, false), null, 'an envelope ending at −6 dB: never the constant 1');
   } finally { await a.close(); }
 });
