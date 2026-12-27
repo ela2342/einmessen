@@ -129,8 +129,8 @@ export function slipScan(y1, est, first, last, L, debug = null) {   // exported 
   for (let i = 0; i < d.length; i++) {
     const pure = i > 0 && Math.abs(d[i].v - d[i - 1].v) <= CONT_SLIP_PURE_TOL;
     const cur = plateaus[plateaus.length - 1];
-    if (pure && cur && cur.to === d[i - 1].s) { cur.to = d[i].s; cur.sum += d[i].v; cur.n++; }
-    else if (pure) plateaus.push({ from: d[i - 1].s, to: d[i].s, sum: d[i - 1].v + d[i].v, n: 2 });
+    if (pure && cur && cur.to === d[i - 1].s) { cur.to = d[i].s; cur.sum += d[i].v; cur.n++; cur.vs.push(d[i].v); }
+    else if (pure) plateaus.push({ from: d[i - 1].s, to: d[i].s, sum: d[i - 1].v + d[i].v, n: 2, vs: [d[i - 1].v, d[i].v] });
   }
   for (const p of plateaus) p.level = p.sum / p.n;
   if (debug) { debug.d = d.map((x) => [x.s, +x.v.toFixed(3)]); debug.plateaus = plateaus.map((p) => ({ ...p })); }
@@ -144,8 +144,12 @@ export function slipScan(y1, est, first, last, L, debug = null) {   // exported 
   const bounds = [], zones = [], offsets = [0], steps = [];
   for (let k = 1; k < plateaus.length; k++) {
     const A = plateaus[k - 1], B = plateaus[k];
-    let step = B.level - A.level;
-    if (!(Math.abs(step) > 0.3)) { B.sum += A.sum; B.n += A.n; B.level = (B.sum) / B.n; B.from = A.from; continue; }   // no slip between them
+    // the AE: the step LOCALLY — A's last ≤ 3 pure windows against B's first ≤ 3 — not the plateau means: a residual ε
+    // error in the ε-only resampling enters a mean-based step as ε × the distance between the plateau centres (minutes on a
+    // long take); a few windows either side of the slip keep it out, still against the one fixed reference
+    const tail = A.vs.slice(-3), head = B.vs.slice(0, 3);
+    let step = head.reduce((x, y) => x + y, 0) / head.length - tail.reduce((x, y) => x + y, 0) / tail.length;
+    if (!(Math.abs(step) > 0.3)) { B.sum += A.sum; B.n += A.n; B.level = (B.sum) / B.n; B.from = A.from; B.vs = A.vs.concat(B.vs); continue; }   // no slip between them
     if (Math.abs(step - Math.round(step)) <= CONT_SLIP_INTEGER_TOL) step = Math.round(step);
     const z0 = A.to + L, z1 = B.from;                                   // the slip lies in [A's last window end, B's first window start]
     zones.push([z0 - hop, z1 + hop]); bounds.push((z0 + z1) / 2); steps.push(step);

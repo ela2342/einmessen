@@ -92,3 +92,23 @@ test('E-104 (the AD): slipScan on a slip inside the take\'s first period — no 
   const early = scan([{ atS: 2.8, samples: -1 }]);
   assert.equal(early.unmeasured, true, 'the first period isn\'t clean: unmeasured');
 });
+
+test('E-104 (the AE): the step is measured LOCALLY — a residual ε error before the scan (0.5 ppm on a 60 s take, the bias of 0.05 ppm over 10 min) doesn\'t reach it: still exactly −1', { timeout: 300000 }, async () => {
+  const { slipScan } = await import('../../../src/engine/cont/take.js');
+  const { ContEstimator } = await import('../../../src/engine/cont/estimator.js');
+  const { resampleDrift, kernelForRate } = await import('../../../src/engine/dsp/resample.js');
+  const cp = buildContPlan({ channels: [{ out: 0, kind: 'main', levelDbfsRms: -35 }, { out: 1, kind: 'main', levelDbfsRms: -35 }] });
+  const P0 = Math.round(0.5 * fs), N = 60 * fs, F = Math.round(0.05 * fs);
+  const prog = new Map([...contLayouts(cp, N)].map(([o, l]) => [o, renderLayout(l)]));
+  const y = Float32Array.from(new SimRoom({ driftPpm: 8, insertions: [{ atS: 50, samples: -1 }], channels: { 0: { delayMs: 10 }, 1: { delayMs: 12.5 } }, noise: { rmsDbfs: -90, color: 'pink', seed: 5 } })
+    .render(prog, -P0, P0 + N + Math.round(0.2 * fs), (i) => (i < F ? i / F : i >= N - F ? (N - 1 - i) / F : 1)));
+  const est = new ContEstimator({ plan: cp, startFrame: P0, averaging: 'inf', hop: 4096, lagOnly: true, storedTake: true });
+  for (let o = 0; o < 20 * fs; o += 32768) est.push(o, y.subarray(o, Math.min(y.length, o + 32768)));   // arrivals only
+  const e = new ContEstimator({ plan: cp, startFrame: P0, averaging: 'inf' }); e.dShift = est.dShift; e.arrivals = est.arrivals;
+  const first = P0 + F + Math.max(...est.arrivals.filter((a) => a.valid).map((a) => a.lagSamples)) + cp.delta;
+  // the true drift is 8 ppm; resampled with 8.5 ppm, the plateaus before and after the slip tilt by 0.5 ppm — their means'
+  // difference would carry ≈ 0.5e-6 × (the centres' distance ≈ 30 s × 48 k) ≈ 0.7 samples on top of the step
+  const sc = slipScan(resampleDrift(y, 8.5e-6, P0, kernelForRate(fs)), e, first, y.length - F, cp.L);
+  assert.deepEqual(sc.steps, [-1], `the step stays a whole −1 (${sc.steps})`);
+  assert.equal(sc.unmeasured, false);
+});
