@@ -127,3 +127,56 @@ test('ux-spec v1.215 §5.6: an engine timeout on the operator pause (chain-wait-
   const v = readFileSync(new URL('../../../src/ui/services/verify.js', import.meta.url), 'utf8');
   assert.match(v, /\(\(lad\.code === 'aborted' && pausedBefore\) \|\| lad\.code === 'chain-wait-timeout'\)\)[\s\S]{0,200}`Run ended before \$\{pausedBefore \|\| names\}: no chain check\. Nothing was saved\.`/);
 });
+
+test('team-lead (ladder-end chain): after the engine returns, the ladder yields once before handling its result; the output has ended first', async () => {
+  const order = [];
+  let ended = false;
+  const eng = { runLevelLadder: async () => { order.push('engine'); setTimeout(() => order.push(`timer (output ended: ${ended})`), 0); return { ok: false, code: 'aborted', channel: null }; },
+    createEngineClient: () => ({}), LADDER_STEPS_DBFS: [-50, -35], ladderDurationS: () => 30 };
+  const audio = { ...fakeAudio(), blockReason: () => null, beginExternal: () => ({ end() { ended = true; }, extendTo() {}, active: () => !ended }),
+    adapter: { raw: { sessionToken: 't' }, governor: { policy: { capDbfsRms: -20 } } } };
+  const store = createStore(initialState());
+  store.set((s) => ({ ...s, session: { id: 's', setup: { levelDbfsRms: -35, channels: [{ out: 0, name: 'L', kind: 'main' }] } } }));
+  const off = store.subscribe((s) => { if (s.ladder && s.ladder.phase === 'failed' && !order.includes('result')) order.push('result'); });
+  const lad = createLadderService({ store, audio, getEngine: async () => eng, planFor: () => ({ channels: [{ out: 0 }], levelDbfsRms: -35 }) });
+  await lad.run();
+  off();
+  assert.deepEqual(order, ['engine', 'timer (output ended: true)', 'result'], 'a due timer (the heartbeat) runs between the engine and the result');
+});
+
+test('AD (ladder hop): audio closed, the session switched or a new run during the hop never leaves this result stored as valid', async () => {
+  const { ladderValidity } = await import('../../../src/ui/services/measure.js');
+  const mk = (during) => {
+    const store = createStore(initialState());
+    store.set((s) => ({ ...s, audio: { ...s.audio, status: 'open' }, session: { id: 's1', setup: { levelDbfsRms: -35, channels: [{ out: 0, name: 'L', kind: 'main' }] } } }));
+    const raw = { sessionToken: 't1', governor: { policy: { capDbfsRms: -20 } } };
+    const audio = { ...fakeAudio(), blockReason: () => null, beginExternal: () => ({ end() {}, extendTo() {}, active: () => false }), adapter: { raw, governor: { policy: { capDbfsRms: -20 } } }, applyLadderLevels: () => true };
+    let lad;
+    const eng = { runLevelLadder: async () => { setTimeout(() => during({ store, raw, lad }), 0); return { ok: true, handle: { h: 1 }, summary: { channels: { 0: { confirmedDbfs: -40 } } }, channels: { 0: { verdict: 'ok', confirmed: true } }, warnings: [] }; },
+      createEngineClient: () => ({}), LADDER_STEPS_DBFS: [-50, -35], ladderDurationS: () => 30 };
+    lad = createLadderService({ store, audio, getEngine: async () => eng, planFor: () => ({ channels: [{ out: 0 }], levelDbfsRms: -35 }) });
+    return { store, raw, lad };
+  };
+  // 1. audio closed (and reopened with a new token) during the hop: shown, stale, nothing written into the session
+  { const r = mk(({ store, raw }) => { store.set((s) => ({ ...s, audio: { ...s.audio, status: 'closed' } })); raw.sessionToken = 't2'; store.set((s) => ({ ...s, audio: { ...s.audio, status: 'open' } })); });
+    await r.lad.run();
+    const c = r.lad.current();
+    assert.equal(c.invalidatedBy, 'audio closed'); assert.equal(c.token, 't1', 'the token from before the hop');
+    assert.equal(r.store.get().session.setup.levelLadder, undefined, 'no summary written');
+    assert.deepEqual(ladderValidity(c, r.raw, null), { state: 'stale', what: 'audio was reopened' }); }
+  // 2. the session switched during the hop: nothing written into the other session, no ladder kept
+  { const r = mk(({ store }) => store.set((s) => ({ ...s, session: { id: 's2', setup: { levelDbfsRms: -35, channels: [{ out: 0, name: 'L', kind: 'main' }] } } })));
+    const res = await r.lad.run();
+    assert.equal(res.code, 'session-changed'); assert.equal(r.lad.current(), null);
+    assert.equal(r.store.get().session.id, 's2'); assert.equal(r.store.get().session.setup.levelLadder, undefined); assert.equal(r.store.get().ladder.phase, 'idle'); }
+  // 3. a second Start during the hop joins the run in flight (BUG-102 guard), so no second run can take over meanwhile
+  { let n = 0, second = null;
+    const r = mk(({ lad }) => { if (n++ === 0) second = lad.run(); });
+    const p1 = r.lad.run();
+    const first = await p1;
+    assert.equal(await second, first, 'joined, the same result'); assert.equal(n, 1, 'one engine ladder'); }
+  // 4. nothing changed: stored as valid, summary written (the normal path)
+  { const r = mk(() => {});
+    assert.equal((await r.lad.run()).ok, true);
+    assert.equal(r.lad.current().invalidatedBy, undefined); assert.ok(r.store.get().session.setup.levelLadder); }
+});
