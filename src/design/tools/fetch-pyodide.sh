@@ -25,6 +25,9 @@ DEST="$ROOT/vendor/pyodide"
 MANIFEST="$ROOT/src/design/tools/pyodide-${VERSION}.sha256"
 README="$DEST/README.md"
 
+# BUG-146: a CDN hiccup (503) must not fail a CI gate: retry for up to ~1 min per file with a fixed delay; a hard failure
+# still fails the script (and nothing unverified is ever installed: every file is checked against the manifest below)
+CURL=(curl -fsSL --connect-timeout 20 --retry 6 --retry-delay 10 --retry-connrefused)
 sha256() { if command -v sha256sum >/dev/null; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi; }
 [ -f "$MANIFEST" ] || { echo "no manifest $MANIFEST" >&2; exit 1; }
 
@@ -47,7 +50,7 @@ if check_dir "$DEST" quiet; then echo "vendor/pyodide already matches $(basename
 
 mkdir -p "$DEST"
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
-for f in "${CORE[@]}"; do echo "fetch $f"; curl -fsSL --retry 2 -o "$tmp/$f" "$BASE$f"; done
+for f in "${CORE[@]}"; do echo "fetch $f"; "${CURL[@]}" -o "$tmp/$f" "$BASE$f"; done
 
 # Packages + their dependencies from the lock file; each wheel also against the lock's sha256.
 python3 -I - "$tmp/pyodide-lock.json" "${PACKAGES[@]}" > "$tmp/wheels.txt" <<'PY'
@@ -66,12 +69,12 @@ for p in seen:
     print(lock[p]["file_name"], lock[p]["sha256"])
 PY
 while read -r file hash; do
-  echo "fetch $file"; curl -fsSL --retry 2 -o "$tmp/$file" "$BASE$file"
+  echo "fetch $file"; "${CURL[@]}" -o "$tmp/$file" "$BASE$file"
   got="$(sha256 "$tmp/$file")"
   [ "$got" = "$hash" ] || { echo "SHA-256 mismatch for $file (lock $hash, got $got)" >&2; exit 1; }
 done < "$tmp/wheels.txt"
 
-echo "fetch LICENSE (Pyodide, MPL-2.0)"; curl -fsSL --retry 2 -o "$tmp/LICENSE-pyodide.txt" "$LICENSE_URL"
+echo "fetch LICENSE (Pyodide, MPL-2.0)"; "${CURL[@]}" -o "$tmp/LICENSE-pyodide.txt" "$LICENSE_URL"
 python3 -I - "$tmp" <<'PY'
 import glob, os, sys, zipfile
 tmp = sys.argv[1]
