@@ -55,3 +55,22 @@ test('E-104: the lag model — one ε over every segment (each segment\'s lags o
   const m0 = takeLagModel({ slips: [], slipSteps: [], lagLog, model: { a: 0, b: 0 } });
   assert.deepEqual(m0.bounds, []); assert.deepEqual(m0.offsets, [0]);
 });
+
+test('E-104 (the AD): two slips about one period apart — the segment between them has no slip-free period, so the step is measured ACROSS it (both slips once); arrivals as without the slips. A slip before the first complete loop: its step is unmeasured, recorded (cont.slipStepUnmeasured, the step null), never a block', { timeout: 300000 }, async () => {
+  const clean = await take({ ...ROOMS.slip, insertions: [] });
+  const two = await take({ ...ROOMS.slip, insertions: [{ atS: 15, samples: -1 }, { atS: 18, samples: -1 }] });
+  assert.equal(two.status, 'ok', JSON.stringify(two.analysis?.errors));
+  assert.ok(two.analysis.cont.slipsRepaired >= 2, `both slips repaired (${two.analysis.cont.slipsRepaired})`);
+  assert.equal(two.analysis.cont.slipStepUnmeasured, false, 'segment 0 has periods: every later segment is tied to r = 0');
+  for (const ca of clean.channels) {
+    const cb = two.channels.find((c) => c.out === ca.out);
+    assert.ok(Math.abs(cb.tPeakS - ca.tPeakS) <= 1e-5, `out ${ca.out}: tPeakS ${cb.tPeakS} vs ${ca.tPeakS} (≤ 0.01 ms: −2 samples in total, none guessed as 0)`);
+  }
+  const early = await take({ ...ROOMS.slip, insertions: [{ atS: 1.5, samples: -1 }] });
+  assert.equal(early.status, 'ok', JSON.stringify(early.analysis?.errors));
+  if (early.analysis.cont.slipsRepaired >= 1) {
+    assert.equal(early.analysis.cont.slipStepUnmeasured, true, 'a slip before the first complete loop: unmeasured, said so');
+    assert.equal(early.analysis.cont.slipStepsSamples[0], null, 'the step is null, never a guessed 0');
+    assert.ok(early.analysis.cont.periods >= 2, 'the take after it is used');
+  }
+});

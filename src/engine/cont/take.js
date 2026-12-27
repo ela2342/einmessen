@@ -107,26 +107,35 @@ function slipOffsets(y1, starts, bounds, est, L) {
     for (let j = kLo; j <= kHi; j++) { acc.re[j] += Hr[j]; acc.im[j] += Hi[j]; }
     acc.n++;
   }
-  const offsets = [0];
-  for (let k = 1; k < sums.length; k++) {
-    const A = sums[k - 1], B = sums[k];
-    let step = 0;
-    if (A && B) {
-      const Cr = new Float64Array(K), Ci = new Float64Array(K);
-      for (let j = kLo; j <= kHi; j++) { Cr[j] = B.re[j] * A.re[j] + B.im[j] * A.im[j]; Ci[j] = B.im[j] * A.re[j] - B.re[j] * A.im[j]; }   // B · conj(A)
-      const r = irfft(Cr, Ci, L); let m = 0, best = -Infinity;
-      for (let i = -64; i <= 64; i++) { const v = r[(i + L) % L]; if (v > best) { best = v; m = i; } }
-      let num = 0, den = 0;
-      for (let j = kLo; j <= kHi; j++) {
-        const ph = 2 * Math.PI * ((j * m) % L) / L, c = Math.cos(ph), sn = Math.sin(ph), re = Cr[j] * c - Ci[j] * sn, im = Cr[j] * sn + Ci[j] * c, w = Math.hypot(re, im);
-        if (w > 0) { num += w * j * Math.atan2(im, re); den += w * j * j; }
-      }
-      step = m + (den > 0 ? -(num / den) * L / (2 * Math.PI) : 0);
-      if (Math.abs(step - Math.round(step)) <= CONT_SLIP_INTEGER_TOL) step = Math.round(step);
+  const delay = (A, B) => {                                            // B's delay relative to A (samples)
+    const Cr = new Float64Array(K), Ci = new Float64Array(K);
+    for (let j = kLo; j <= kHi; j++) { Cr[j] = B.re[j] * A.re[j] + B.im[j] * A.im[j]; Ci[j] = B.im[j] * A.re[j] - B.re[j] * A.im[j]; }   // B · conj(A)
+    const r = irfft(Cr, Ci, L); let m = 0, best = -Infinity;
+    for (let i = -64; i <= 64; i++) { const v = r[(i + L) % L]; if (v > best) { best = v; m = i; } }
+    let num = 0, den = 0;
+    for (let j = kLo; j <= kHi; j++) {
+      const ph = 2 * Math.PI * ((j * m) % L) / L, c = Math.cos(ph), sn = Math.sin(ph), re = Cr[j] * c - Ci[j] * sn, im = Cr[j] * sn + Ci[j] * c, w = Math.hypot(re, im);
+      if (w > 0) { num += w * j * Math.atan2(im, re); den += w * j * j; }
     }
-    offsets.push(offsets[k - 1] + step);
+    return m + (den > 0 ? -(num / den) * L / (2 * Math.PI) : 0);
+  };
+  // the AD (review of 4bf861a): never a guessed step. A segment WITHOUT slip-free periods (two slips close together, a slip
+  // near the end) uses none of its periods, so its own offset doesn't matter: each segment that HAS periods is measured
+  // against the previous one that has (two close slips → their combined step, each slip counted once). Only if the reference
+  // segment 0 (r = 0) has none, the later segments can't be tied to the take's time axis: their steps stay unmeasured
+  // (null), the take keeps them on the first measured segment's axis, and cont.slipStepUnmeasured says so.
+  const offsets = [0], steps = bounds.map(() => null);
+  let prev = sums[0] ? 0 : null, unmeasured = !sums[0];
+  for (let k = 1; k < sums.length; k++) {
+    if (!sums[k]) { offsets.push(offsets[k - 1]); continue; }            // no period of its own: unused
+    if (prev === null) { offsets.push(0); prev = k; continue; }        // the first measured segment (segment 0 had none)
+    let d = delay(sums[prev], sums[k]);
+    if (Math.abs(d - Math.round(d)) <= CONT_SLIP_INTEGER_TOL) d = Math.round(d);
+    offsets.push(offsets[prev] + d);
+    if (k - prev === 1) steps[k - 1] = d;                              // one slip between them: its own step
+    prev = k;
   }
-  return offsets;
+  return { offsets, steps, unmeasured };
 }
 
 /**
@@ -182,7 +191,11 @@ export function analyseCont(recording, mplan, opts = {}) {
   // E-104 (the AE): the lag model with its repaired slips — one ε over the whole take; the step at each slip measured from
   // the data (below); none: exactly as before
   const lm = takeLagModel(e1, { L, hop: trackHop });
-  if (lm.bounds.length && !opts.testHooks?.disableDriftCorrection) lm.offsets = slipOffsets(resampleDrift(recording, lm.b, P0, kernel), starts, lm.bounds, est, L);
+  let slipSteps = null, slipStepUnmeasured = false;
+  if (lm.bounds.length && !opts.testHooks?.disableDriftCorrection) {
+    const so = slipOffsets(resampleDrift(recording, lm.b, P0, kernel), starts, lm.bounds, est, L);
+    lm.offsets = so.offsets; slipSteps = so.steps; slipStepUnmeasured = so.unmeasured;   // recorded in cont (the AD); never a block
+  }
   let eps = lm.b, epsRes = 0, iterations = 0, y = recording;
   if (!opts.testHooks?.disableDriftCorrection) for (;;) {
     y = resampleStepped(recording, eps, P0, kernel, lm.bounds, lm.offsets);
@@ -260,6 +273,6 @@ export function analyseCont(recording, mplan, opts = {}) {
     stimulus: channels.map((c) => c.stimulus), spareRows: [], kLo: est.kLo, kHi: est.kHi, L, fs, channels,
     cont: { periods: P, slotSamples: D, hopSamples: plan.hop, tailDbByOut: Object.fromEntries(channels.map((c) => [c.out, c.tailDb])),
             lagReliableFraction, slipsRepaired: e1.slips.length,
-            ...(e1.slips.length ? { slipStepsSamples: lm.offsets.slice(1).map((a, k) => a - lm.offsets[k]), slipPeriodsDropped: candidates - starts.length } : {}) },
+            ...(e1.slips.length ? { slipStepsSamples: slipSteps ?? lm.bounds.map(() => null), slipPeriodsDropped: candidates - starts.length, slipStepUnmeasured } : {}) },
   };
 }
