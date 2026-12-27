@@ -11,7 +11,7 @@ import { createSessionService } from './services/session.js';
 import { setHpRule, reprojectSetup } from './services/routing.js';
 import { setDriverStyles, driverStyleMap } from './plot/styles.js';
 import { createAudioService, resolveAdapter } from './services/audio.js';
-import { createTelemetryPoster, createTelemetryService } from './services/telemetry.js';   // D-059
+import { createTelemetryPoster, createTelemetryService, pageAudioMode } from './services/telemetry.js';   // D-059
 import { APP_VERSION } from './version.js';
 import { registerServiceWorker } from './sw-register.js';
 import { TopBar, GUIDE_BUTTON_MAX_VH } from './components/topbar.js';
@@ -201,7 +201,9 @@ async function boot() {
   // D-059 (AD §64): telemetry to the page's own test server only (tests/serve.py), off without it; observer only
   try {
     const poster = createTelemetryPoster({ location: window.location, fetch: window.fetch.bind(window),
-      page: () => ({ appVersion: APP_VERSION, sessionId: store.get().session?.id ?? null, ...(store.get().audio.loopback ? { audioMode: 'loopback' } : {}) }),
+      // worker-live (telemetry_summary): agent always as a boolean (?agent=1, as the engine's agentSession), audioMode
+      // whenever it's known; QE loopback runs never mix with live
+      page: () => ({ appVersion: APP_VERSION, sessionId: store.get().session?.id ?? null, agent: store.get().ui.agentSession === true, ...(pageAudioMode(store.get().audio) ? { audioMode: pageAudioMode(store.get().audio) } : {}) }),
       onStatus: (failing) => store.set((s) => ({ ...s, ui: { ...s.ui, telemetryFailing: !!failing } })) });   // BUG-133: the status bar item only
     services.telemetry = createTelemetryService({ audio: services.audio, poster, store, onSlm: onLiveSlm });   // BUG-099: + input / SPL state
     services.telemetry.attach(null);
