@@ -1,6 +1,6 @@
 # einmessen — Architecture
 
-Status: **v1.1 — final; §11 = D-032/033/034/035 decided; §12 = US-008 final (render-then-play, D-036); §13 = dashboard/takes/verify; §14 = US-007 live TF; §15 = D-063 SPL levels DRAFT; §16 = D-064 overrides DRAFT; §18 = implementation plan for §16** (v1.0.1: AD V-2, calibrated design curves; v1.0.2: engine-spec v1.2 — cut-only trim, post-roll
+Status: **v1.1 — final; §11 = D-032/033/034/035 decided; §12 = US-008 final (render-then-play, D-036); §13 = dashboard/takes/verify; §14 = US-007 live TF; §15 = D-063 SPL levels DRAFT; §16 = D-064 overrides level-cap + black-box-cap; §18 = implementation plan for §16** (v1.0.1: AD V-2, calibrated design curves; v1.0.2: engine-spec v1.2 — cut-only trim, post-roll
 rule, 4-ch rows; v1.0.3: design-spec v1.1 — presets dj/dj-lowlatency/live, crossover phase, per-filter latency) (architect, 2026-12-22). Reviews: ux-specialist (§5), advocatus-diaboli (A-1…A-17),
 audio-engineer (ruling on §3/§4/§7, 2026-12-22). Method details: `docs/engine-spec.md` + D-015 (AE). **Binding where this
 document and engine-spec disagree on a contract (format, timing, cal location, cap behaviour): this document; on method:
@@ -293,8 +293,8 @@ data). An empty output selection still can't arm (`no-outputs-selected`).
 **AD condition (challenges.md §92, binding):** this keeps BUG-033's *routing* intent but not its *protection* intent — with
 required HP 0 and SAFE-2 n/a, full-band pink could reach −20 dBFS into an undeclared tweeter or a small top. Therefore:
 - **black-box outputs are capped at ≤ −35 dBFS RMS** (the unattested region) until a speaker description exists for them;
-- the ladder adds an **HF-only check** (a tweeter-like response — energy only at high frequencies — → `unexpected-speaker`
-  stop), per the AE; the existing full-range identity rule (D ≤ +15) only catches too much bass.
+- the ladder reports an **HF-only check** (a tweeter-like response — energy only at high frequencies) as data on the
+  ladder result; it stops nothing.
 - **BB-3 (AD §97, fail-safe default):** "black-box" is the **default**, not a flag the caller must remember. A driver counts
   as *described* only if it carries an explicit user-description marker set by the Speakers editor (`described: true`) or
   confirmed protection / way data entered by the user; every other driver — including topologies built without
@@ -302,8 +302,8 @@ required HP 0 and SAFE-2 n/a, full-band pink could reach −20 dBFS into an unde
   marker and no protection data → −35.
 - **BUG-033 / US-025 reading (confirmed):** the governor keeps requiring a topology object at `arm()`; under D-065 the UI
   supplies the black-box topology when the user hasn't described speakers.
-- **Owner answer (deferring to D-064):** BB-1 (black-box cap ≤ −35) and BB-2 (HF-only check) stand as the default; BB-1 is
-  **overridable** like every block ("I understand and accept the risk", §16). The per-output "full-range" confirmation is
+- **Owner answer (deferring to D-064):** BB-1 (black-box cap ≤ −35) stands as the default; it is
+  overridable with `black-box-cap` ("I understand and accept the risk", §16). The per-output "full-range" confirmation is
   **not** built.
 
 **Chain attestation above the old cap (D-056 amendment CC20-1; AD §44 AT-1…AT-3, binding):** the strict policy carries
@@ -1951,175 +1951,109 @@ Owner request: "both mics go to the same location, a measurement is taken throug
   average) — better at LF and faster, worse at HF (capsule-spacing combs above ≈ 5 kHz); needs the dual-input drift
   handling (US-007). Not needed for v1.
 
-## 16. D-064: operator override for every safety block — DESIGN DRAFT
+## 16. D-064: operator overrides — `level-cap` and `black-box-cap`
 
-Status: **DRAFT v3** (architect, 2026-12-24), docs only. AD risk notes in §16.5; UX in ux-spec v1.95 §5.7; AE fact check pending. Owner principle: "Every time safety prevents something, there should be the
-possibility to say 'I understand and accept the risk', with ample visual indication to the override being active."
-Relation to D-058 ("no unlock path"): file, URL, setting and console stay forbidden; D-064 adds **one** path — a deliberate
-operator action in the UI (orchestrator to record the supersession).
+Status: **approved by the owner (2026-12-26) for exactly two overrides**: `level-cap` (above the −20 dBFS cap) and
+`black-box-cap` (above −35 dBFS on an output without a speaker description). Owner principle: "Every time safety prevents
+something, there should be the possibility to say 'I understand and accept the risk', with ample visual indication to the
+override being active." Further overrides only on her request. Relation to D-058 ("no unlock path"): file, URL, setting
+and console stay forbidden; D-064 adds **one** path, a deliberate operator action in the UI. Re-derived on main 44917b5
+from the stops that exist in the code.
 
 ### 16.1 Mechanism
 - **One override registry in the engine**, in memory only, as a **`#private` field** of the governor with a single
-  `grantOverride(rule, params)` method (AD H1: a plain object would be writable from the console; a QE static check
-  asserts no other write path and no grant call outside the dialog handler).
-  Entry: `{ grantedAt, kind: 'disable' | 'raise-to', value? }`. Every refusal/stop check consults it; an active override turns the refusal
-  into **"allowed under override"** (the check still runs, its result is recorded as `overridden`).
-- **Scope:** per rule, per page session. Ends on reload, session change, device change, `close()`, or an explicit "End
-  override". Never persisted, never exported as a setting, never copied by session import.
-- **Granting = one dialog:** it names the rule, what will be allowed and the concrete risk in plain words, with the
-  button **"I understand and accept the risk"**.
-- **"Override all blocks for this session"**: one clearly marked action (the same dialog listing every rule) that grants
-  every overridable rule at once; same scope and end conditions; the indication says "ALL safety blocks overridden".
-- **Agents never grant:** overrides are **refused** in agent sessions (`?agent=1`, set by every harness); the CLAUDE.md
-  rule plus the QE static check (no grant call outside the dialog handler) are the barrier, as for all agent-forbidden
-  actions; D-024 stays (no page code during live sound).
-- **Parameters:** `disable` (the rule doesn't block) or `raise-to` (the rule's limit is replaced by an operator-chosen value,
-  e.g. cap −20 → −12 dBFS). `raise-to` values stay bounded by physics/correctness ceilings where one exists (0 dBFS
-  digital full scale; the device's real channel count).
+  `grantOverride(rule, { value })` method (a plain object would be writable from the console; a QE static check asserts
+  no other write path and no grant call outside the dialog handler). Entry: `{ rule, kind: 'raise-to', value, grantedAt }`.
+- **The policy object stays immutable** (D-058). The governor exposes the effective limits instead:
+  `effectiveCapDbfs()` = the `level-cap` value if granted, else `policy.capDbfsRms`; `outputCapDbfs(out)` = for an
+  undescribed output `min(effectiveCapDbfs(), the black-box-cap value if granted, else −35)`, else `effectiveCapDbfs()`.
+  Every reader of the cap reads these (§18.1), never `policy.capDbfsRms` or `STRICT_POLICY` directly.
+- **Scope:** per page session. Ends on reload, session change, device change, `close()`, or "End override". Never
+  persisted, never exported as a setting, never copied by session import.
+- **Granting = one dialog** with the rule, the chosen value, the plain facts of §16.2 and the button **"I understand and
+  accept the risk"**. Only while silent ("Stop first to change safety rules"); ending is always possible, also while
+  playing (the running program keeps its checked level; the next start uses the normal cap).
+- **Agents never grant:** refused in agent sessions (`?agent=1`, set by every harness); the CLAUDE.md rule and the QE
+  static check are the barrier, as for all agent-forbidden actions.
 
-- **Only while silent:** overrides are granted only while no output plays ("Stop first to change safety rules"; UX
-  §5.7, confirmed) — a stop rule has already stopped the output when it fires, and a start refusal happens in silence, so
-  nothing needs granting mid-program; this also matches `setTopology`'s `'busy'` rule. Ending an override is always
-  possible, also while playing.
-- UI: ux-spec v1.95 §5.7.
-
-### 16.2 Inventory and per-rule override (proposal)
-| Rule (code) | Override does | Notes |
+### 16.2 The two overrides and what still bounds the level (from the code on main 44917b5)
+| Override | Value | Replaces |
 |---|---|---|
-| Level cap `level-above-cap` (−20, D-056) | raise-to (≤ 0 dBFS) | ramp rate still applies unless overridden too |
-| Black-box cap `black-box-cap` (≤ −35 until a speaker description — `described: true`, BB-3 — BB-1, AD §92) | raise-to (≤ the normal cap −20, or further only with the level-cap override) | owner chose override instead of a per-output confirmation |
-| HF-only ladder check `unexpected-speaker` (tweeter-like, BB-2) | accept the verdict and continue | part of the ladder verdicts row |
-| Ramp rate (≤ 6 dB / 10 s, D-050) | disable / raise-to (dB/s) | |
-| Signal types (pink/multinoise) | disable (allow sweeps; programme = US-009) | |
-| Stimulus protection HP (E-03b), `unprotected-hf-driver`, `protection-unconfirmed` | disable per driver | |
-| SAFE-2 per-driver Pe limit; no-source refusal (SG-6) | disable per driver | |
-| Chain attestation > −35 (CC20-1), `chain-wait-timeout` | disable | |
-| Arming checklist (`not armed`) | — | not a block: it *is* the operator's acknowledgement |
-| Ladder handle required (WD-1) / ladder before runs | disable (run without ladder; then watchdog (c) has no expectation → (c) off) | |
-| Mic input rule (WD-2: explicit, ≠ output, not a loopback device, ambient ≥ −110) | disable | (c)/(b) then see whatever the input delivers |
-| Watchdog (a) mic peak, (b) mic RMS, (c) correlated > expected + 10, (d) sensor lost | disable per sub-rule | |
-| Hearing limits / venue profile (§15.8) | raise-to (≤ the 115 dB SPL ceiling?) [owner question] | |
-| Ladder verdicts (no-signal, unexpected-speaker, sudden-onset, …) | accept the verdict and continue | |
-| Measurement validity (clipping, clock-slip, drift-inconsistent …) | keep the take as "accepted with warnings" | the data may be wrong — marked everywhere |
-| Preview checks (taps > 0 dB, route gain > 0 dB) | disable | |
-| Verify plausibility `verify-implausible` | disable | |
-| Export cut-only block (D-002) | [owner question: is cut-only a *safety* rule or a method principle?] | |
-| Gate dead-man (main-thread heartbeat), hidden-tab stop, single-instance lock | [owner question — see AD] | these stop a runaway when the UI can't |
-| Provenance / branded renders / continuation handles | architect proposes not overridable — they refuse an *unknown signal*, not a risk; overriding means playing something einmessen didn't generate — **owner question** | |
-| STOP / Esc | — | an operator action, not a safety block |
+| `level-cap` | raise-to, above −20 up to 0 dBFS RMS | the cap −20 (D-056) everywhere it is read (`level-above-cap`) |
+| `black-box-cap` | raise-to, above −35 up to `effectiveCapDbfs()` | BB-1's −35 for outputs without a speaker description (`black-box-cap`) |
+
+**Still in force with either override (unchanged, not overridable here):**
+- **The ladder:** it ramps from −50 dBFS at ≤ 0.6 dB/s (D-050) and climbs only as high as needed (early stop at +30 dB
+  over the room), up to the output's effective cap; during the climb it stops at a mic peak ≥ −10 dBFS (`ladder-peak`)
+  or a mic RMS above the absolute limit (`ladder-loud`). A measurement after it plays at most the level the ladder
+  confirmed (`level-above-confirmed`) and starts with the 50 ms fade (D-050 amendment 3).
+- **Peaks:** the governor refuses a program whose real buffer peak exceeds `min(effective cap + 14.1, −3 dBFS, declared
+  level + 14.1)` (`peak`), and the audio-thread gate mutes on an output peak above `min(checked peak + 1 dB, −3 dBFS)`.
+  **Plain fact:** with einmessen's pink noise (crest up to 14 dB) the −3 dBFS peak ceiling is reached at roughly −17 …
+  −15 dBFS RMS, whatever the `level-cap` value; a higher value is accepted but programs louder than that are refused
+  (`peak`).
+- **The acoustic watchdog:** mic peak ≥ −6 dBFS, mic RMS (300 ms) > −25 dBFS, mic RMS > expected + 10 dB, mic lost or
+  silent → stop.
+- **SAFE-2:** a driver with confirmed power data plays at most its limit from the entered chain gain
+  (`level-above-driver-limit`); confirmed power data without a chain gain → refused (`driver-limit-unknown-gain`).
+- **Chain attestation** above −35 dBFS (operator, one per sequence, §3.1): a confirmation, not a level bound.
+- **Stimulus protection high-pass** (E-03b): shapes the spectrum, not the level.
+
+**Grant texts (plain facts, UX to word):**
+- `black-box-cap`: "The −35 dBFS limit is the last thing that treats an output without a speaker description
+  differently. With this override it plays like a described output, up to {value} dBFS." (The ladder's HF-only check
+  is shown as data and stops nothing.)
+- `level-cap` on an output without a speaker description (both overrides): "Only the value you choose, the slow ramp of
+  the level ladder, the −3 dBFS peak gate and the acoustic watchdog limit the level. einmessen knows nothing about the
+  speaker or amplifier behind this output." (A described output with confirmed power data keeps its SAFE-2 limit.)
 
 ### 16.3 Recording
-- Every result carries `overrides: [{ rule, kind, value?, grantedAt }]` active at its time: measurements (`analysis`),
-  ladder results, designs (`result`), exports (`meta.json` + a prominent README line), live/preview runs.
-- **Field names (ratified):** measurements carry `analysis.overrides: [{ rule, kind, value?, grantedAt }]` (worker-engine);
-  `DesignResult.overrides` = the overrides active at design time (snapshot before any work; an unreadable override state
-  refuses the run); **`DesignResult.inputOverrides = [{ measurementId, rule, kind, grantedAt }]`** = the overrides under which
-  its input takes were made or accepted (collected **in the Python design** from the inputs' `analysis.overrides`, because only there is the final input set
-  known after the invalid/unverified exclusions; always present, `[]` when none; malformed → fail closed), with the
-  warning `design-input-overridden` ("N take(s) were taken/accepted under an operator override"). Export `meta.json` and
-  README name both.
-- Telemetry/log events `override-granted` / `override-ended` / `allowed-under-override` (with the rule's check result).
-- Session export keeps the *history* (what was overridden when), never an active override.
+- Every result carries `overrides: [{ rule, kind, value, grantedAt }]` active at its time: measurements
+  (`analysis.overrides`), ladder results, designs (`DesignResult.overrides`), exports (`meta.json` + a README line),
+  live/preview runs. `DesignResult.inputOverrides = [{ measurementId, rule, kind, value, grantedAt }]` names the overrides its
+  input takes were made under (collected in the Python design; `[]` when none), with the warning
+  `design-input-overridden`. Measurement metadata records the effective cap (`capDbfsRms`) next to the policy kind.
+- Events `override-granted` / `override-ended`; session export keeps the history, never an active override.
 
 ### 16.4 UI (UX to design)
-- While any override is active: a **coloured frame around the whole app**, a **banner** "Safety override active: {rules} ·
-  End all", the **window title** prefixed "⚠ OVERRIDE", the output band and STOP area badged, the safety chip red.
-- Each refusal message offers "Override… (I understand and accept the risk)" next to the normal fix.
-- "End override" per rule and "End all" always one click; ending never needs verification.
+- While an override is active: a coloured frame around the app, a banner "Safety override active: {rule} {value} dBFS ·
+  End", the window title prefixed "⚠ OVERRIDE", the output band badged.
+- The two refusals (`level-above-cap`, `black-box-cap`) offer "Override… (I understand and accept the risk)" with a
+  target-level field, next to the normal fix; only while silent.
+- "End" always one click, never needs confirmation.
 
-### 16.5 Owner questions (nothing excluded yet; AD risk notes, challenges.md §80)
-**Proposed exclusions (correctness or last-resort, not risk) — exclude, or make overridable too?**
-- Architect: device no-fallback (sinkId), program/context rate mismatch, foreign signals (provenance / branded renders /
-  continuation handles).
-- AD adds: the gate dead-man heartbeat and the hidden-tab stop (they cover the moment the operator can't act), the
-  single-instance lock, STOP / ramp-down integrity, the gate's output peak trip (−3 dBFS), policy immutability, and the
-  `?audio=live` guard.
+## 18. Implementation plan for §16 (`level-cap`, `black-box-cap`)
 
-**Per-rule risks (AD Q1–Q14):**
-- Q1 cap raise-to: stay bounded by SAFE-2's L_max unless SAFE-2 is overridden too; show the watts.
-- Q2 ramp: keep a minimum ramp even under override.
-- Q3 output device (the most dangerous): an **output without an entered chain gain** can be
-  arbitrarily loud at the same dBFS (e.g. an interface that bypasses the usual attenuation: tens of dB more, hundreds of
-  watts into small speakers). Proposal: unknown or changed output ⇒ its chain gain is **unknown** ⇒ SAFE-2 treats it
-  as "no source", the start is limited to −50 dBFS, and the ladder measures it first (§19.4).
-- Q4 channels: other channels reach engineer-headphone / IEM tracks — a hearing risk to people; name them in the dialog.
-- Q5 sweeps/sines: keep the HP and SAFE-2 for them.
-- Q6 HP disable: only with a hard ceiling (≤ −50 dBFS).
-- Q7 SAFE-2: show L_max and Pe_max in the dialog.
-- Q8 chain attestation: the one-click ReaVerb toggle (HZ-1) makes this especially risky.
-- Q9/Q10 no ladder / loopback mic: blinds the whole acoustic watchdog while it looks healthy — the dialog must say so.
-- Q11 watchdog (a)/(b): the only fast guard when attestation is operator-only.
-- Q12 accepting "unexpected speaker".
-- Q13 venues (§15.8).
-- Q14 combinations: show the summed consequence of the active overrides as a warning (warn only).
-- Low risk: measurement validity, verify plausibility, preview taps (boosts); D-002 cut-only — method or safety? (it affects
-  mugge's levels later).
+Status: docs only; worker-engine builds after the AD's review. lane/override (0dc4559) is a reference only (it models the
+deleted idle switch-off).
 
-## 18. Implementation plan for §16 (overrides)
-
-Status: ready to build after the dress rehearsal is green. Docs only. Owner questions that are still open get a
-**conservative default** so nothing is blocked; the default is replaced by the owner's answer when it comes.
-
-### 18.1 Files and interfaces
-| Lane | File (new / changed) | Content |
+### 18.1 Files and interfaces (every reader of the cap on main 44917b5)
+| Lane | File | Change |
 |---|---|---|
-| E | `src/contracts/overrides.js` (new) | `OVERRIDE_RULES` registry `{ code: { kind: 'disable' \| 'raise-to', bound?, excludedByDefault } }`, `Override` typedef, `validateOverrideGrant()` |
-| E | `src/engine/io/adapter.js` (governor) | `#overrides` private registry; `grantOverride(code, params)`, `endOverride(code)`, `endAll()`, `activeOverrides()`; only while silent; refused with `?agent=1`; every check consults it and reports `overridden` |
-| E | `src/engine/index.js` | export the above; events `override-granted/-ended`, `allowed-under-override` |
-| D | `src/design/client.js` | attach `overrides` (from the engine) to `DesignResult` |
-| U | `src/store/db.js`, `src/store/export-filters.js` | `overrides` into `meta.json` + README line; session export keeps override *history* only |
-| U | `src/ui/components/override-*.js`, `src/styles` | grant dialog (one button "I understand and accept the risk"), "override all for this session", global indication (frame, strip, banner, title, badges), "Override…" next to each refusal, End controls — ux-spec §5.7 |
-| Q | `tests/unit/engine/overrides.test.js`, `tests/e2e/override_flow.py`, static checks in `tests/run.js` | below |
+| E | `src/contracts/overrides.js` (new) | `OVERRIDE_RULES = { 'level-cap': { kind: 'raise-to', above: policy cap, max: 0 }, 'black-box-cap': { kind: 'raise-to', above: −35, max: 'effective cap' } }`, `validateOverrideGrant()` |
+| E | `src/engine/io/adapter.js` (governor) | `#overrides`; `grantOverride`, `endOverride`, `endAll`, `activeOverrides`; `effectiveCapDbfs()`; `outputCapDbfs(out)` with the override (l. 701); the cap reads in the program check (l. 1223, 1241), with the ramp preamble (l. 1426), live TF (l. 1033), continuous (l. 1041), pink / pink-set (l. 1055, 1061), preview (l. 1096–1105) and black-box (l. 1224) use them; the peak bound `min(effective cap + PEAK_CREST_DB, OUTPUT_PEAK_CEILING_DBFS, declared + CREST_LIMIT_DB)` replaces `PEAK_LIMIT_DBFS` (l. 41, 1236, 1424), which is tied to the strict cap; unchanged without an override (−5.9 dBFS) |
+| E | `src/engine/plan.js` (l. 90), `src/engine/ladder.js` (l. 88, 271, 278, 285), `src/engine/io/preview.js` (l. 90–94, 143–158), `src/engine/measure.js` (l. 50) | take the effective cap from the governor instead of `policy.capDbfsRms` / `STRICT_POLICY.capDbfsRms`; measure records it |
+| E | `src/engine/index.js` | export; events `override-granted` / `override-ended` |
+| D | `src/design/client.js`, design py | `DesignResult.overrides`, `inputOverrides` (§16.3) |
+| U | `src/ui/services/audio.js` (l. 159), `ladder.js` (l. 155), `verify.js` (l. 141), `engine-bridge.js` (l. 17) | read `effectiveCapDbfs()` / `outputCapDbfs(out)` |
+| U | `src/ui/components/override-*.js`, `src/store/*` | the grant dialog with the §16.2 texts, the indication, End; `overrides` in `meta.json` / README |
 
-### 18.2 Tasks, order, blockers
-| # | Task | Lane | Depends on | Blocked by owner question? → default |
-|---|---|---|---|---|
-| T1 | Contract `overrides.js` + golden fixtures | E | — | no |
-| T3 | Governor override registry + per-rule hooks (disable / raise-to, bounds) | E | T1 | §16.5 exclusions + Q1–Q14 → **default: all proposed exclusions excluded; bounds per AD (cap ≤ SAFE-2 L_max, HP-off ≤ −50, device override ⇒ gain unknown ⇒ ≤ −50); overrides last the session (D-064)** |
-| T5 | Recording: overrides in all results, meta, logs | E, D, U | T3 | no |
-| T6 | UI override dialog + indication + Override… placements | U | T3 | no |
-| T8 | QE tests + static checks | Q | T3–T6 | no |
+### 18.2 Order
+1. worker-engine: contract + governor (registry, effective caps, peak bound) + every engine reader + recording, one change
+   set (same governor files as the chain-check GO deletion, §19.4).
+2. worker-ui: readers, dialog, indication, store/export; UX words the §16.2 texts.
+3. QE: static checks and the e2e below.
 
-Build order: T1 → T3 → T5 → T6 → T8. One worker-engine lane (T1, T3, T5, all in `src/contracts` +
-`src/engine`), worker-ui after the APIs (T6, store part of T5), QE alongside.
-
-### 18.4 Kickoff after S2 — ready task list for D-064 (overrides)
-Defaults for open owner questions as in §18.2. Each task is done when its acceptance tests (in brackets) pass in `tests/run.js unit sim` on a clean detached checkout
-of a named commit hash (test-plan §1.0) and the AD has reviewed
-the safety-touching ones.
-
-| Order | Who | Task | Acceptance |
-|---|---|---|---|
-| 1 | worker-engine | `src/contracts/overrides.js`: `OVERRIDE_RULES` from the §16.2 inventory incl. `black-box-cap` (BB-1, raise-to ≤ −20 unless the cap is overridden too); `excludedByDefault: true` for the §16.5 proposed exclusions; bounds per §18.2 defaults; `validateOverrideGrant` + golden | contracts unit tests; every refusal code in the engine maps to a rule or an explicit "not overridable" entry (static) |
-| 2 | worker-engine | governor `#overrides` + `grantOverride/endOverride/endAll/activeOverrides`; only while silent; `?agent=1` refuses; every check consults it and reports `overridden`; overrides last the session (D-064); events `override-granted/-ended`, `allowed-under-override` | §18.3 override list (while playing, agent session, bounds, End always works) |
-| 3 | worker-engine + worker-design | recording: `overrides` in measurement `analysis`, ladder results, live/preview runs; `DesignResult.overrides` | each result type carries the active overrides (unit) |
-| 4 | worker-ui | store: `overrides` + README line in `meta.json` / export; session export keeps history only | export/meta unit tests; import never restores an active override |
-| 5 | worker-ui | UI per ux-spec §5.7: "Override…" next to each refusal (only while silent), the one-dialog grant ("I understand and accept the risk"), "override all for this session", the global indication (frame, strip, banner, title, badges), End controls | e2e in sim (owner-role test session, not `?agent=1`): grant → indication visible → End → gone; no Override… while playing |
-| 6 | QE | static checks (no other write path to the registry; no grant call outside the dialog handler; agent flag in every harness URL) + e2e | `tests/run.js static`, e2e green |
-
-### 18.5 Freeze exception: the first two overrides only (`level-cap`, `black-box-cap`) — lane/override
-Owner: "I explicitly asked for an override option. Can I override the −35 dBFS? Or the −20?" Everything else in §16 stays
-paused. Minimal slice:
-- **Contracts (worker-engine):** `OVERRIDE_RULES` with exactly two entries — `level-cap` (raise-to, value ≤ 0 dBFS; still
-  bounded by SAFE-2's L_max where confirmed power data exists) and `black-box-cap` (raise-to ≤ the active level cap, or
-  further only together with `level-cap`).
-- **Governor (worker-engine):** `#overrides` private registry, `grantOverride(code, { value })`, `endOverride`,
-  `endAll`, `activeOverrides()`; granted only while silent; refused with `?agent=1`; lasts the session (ends on reload,
-  session or device change, `close()`, End); the cap checks read the overridden value; ramp, ladder, watchdog, gate and
-  chain attestation unchanged; events `override-granted/-ended`; `analysis.overrides` on measurements and ladder results.
-- **Human barrier:** the grant dialog ("I understand and accept the risk", plain-words risk incl. the watts where known).
-  The agent barrier is `?agent=1` + the CLAUDE.md rule + a QE static check (no grant call outside the dialog handler).
-- **UI (worker-ui):** "Override…" on the two refusals (only while silent), a target-level field, the conspicuous indication
-  while active (frame, banner "Safety override active: level cap raised to −12 dBFS · End", window-title prefix,
-  output-band badge), End always one click; results and exports show "made under override".
-- **Tests:** grant refused while playing / with `?agent=1`; raise-to honoured and bounded (SAFE-2, ≤ 0 dBFS, black-box ≤
-  level cap unless both); ends on reload/device change; End works while playing; results carry `overrides`.
-
-### 18.3 Test list (minimum)
-- Overrides: grant refused while playing; refused with `?agent=1`; no write
-  path besides `grantOverride` (static); each rule's `disable`/`raise-to` honoured within its bound; excluded rules can't
-  be granted; override ends on reload/session/device/close; "override all" grants all overridable only; every
-  result/meta/log carries `overrides`; End always works, also while playing.
+### 18.3 Tests (minimum)
+- Without an override every limit is bit-identical to today (cap −20, black-box −35, peak bound −5.9 dBFS).
+- `level-cap` −15: a −16 dBFS program passes the cap check; a program whose real peak exceeds −3 dBFS is refused
+  (`peak`); the ladder can confirm above −20; a run above the confirmed level is still refused.
+- `black-box-cap` −25 on an undescribed output: plays to −25; above → `black-box-cap`; the value can't exceed the
+  effective cap.
+- SAFE-2 still binds a confirmed driver under `level-cap`; the watchdog and the gate still trip.
+- Grant refused while playing and with `?agent=1`; ends on reload/session/device/`close()`; End works while playing; no
+  write path besides `grantOverride` and no grant call outside the dialog handler (static); no reader of
+  `policy.capDbfsRms` / `STRICT_POLICY.capDbfsRms` outside the governor (static); every result carries `overrides`.
 
 ## 19. BUG-079: neutralising the contract goldens (plan for worker-engine + owners of the dependents)
 
