@@ -19,7 +19,7 @@
 //   ctx.destination, and the room's output is the mic (no getUserMedia). Only the loopback test policy and the loopback
 //   identities are accepted there; in live mode that policy is refused as non-deployable.
 
-import { SafetyGovernor, liveTfProgram, MAX_DURATION_S, LIVE_TF_MIN_S, levelNowOf } from './adapter.js';
+import { SafetyGovernor, continuationProgram, CONTINUED_KINDS, MAX_DURATION_S, LIVE_TF_MIN_S, levelNowOf } from './adapter.js';
 import { resolveLadderWatch, ladderConfirmation, ladderStepInfo } from '../ladder.js';
 import { watchSpec } from './watchdog.js';
 import { SafetyError } from './safety-error.js';
@@ -28,7 +28,7 @@ import { isDeployablePolicy, micInputAllowed, programmeInputAllowed, sampleRateA
 import { assertAdapterAllowed, audioMode } from './audio-mode.js';
 import { createLoopbackRoom, loopbackRoomFromSearch, loopbackRoomLabel } from './loopback-room.js';
 import { assertLiveVerifyAllowed } from './verify-gate.js';
-import { GATE_WORKLET_URL, createGateNode, createChunkNodes, scheduleChunkAutomation, applyHold, holdMessage } from './webaudio-chunk.js';
+import { GATE_WORKLET_URL, LAYOUT_PLAYER_WORKLET_URL, createGateNode, createChunkNodes, scheduleChunkAutomation, applyHold, holdMessage } from './webaudio-chunk.js';
 import { playingEvent, notPlayingEvent } from './playing-event.js';
 import { tEvent } from '../telemetry-bus.js';
 import { GATE_HEARTBEAT_MS, CAPTURE_PROCESSOR_NAME, GATE_FADE_MS, CAPTURE_MIN_LEAD_S, COHERENT_TRIP_REASONS, WATCHDOG_IDLE_TAIL_S, MAX_STALE_QUANTA } from './gate-constants.js';
@@ -226,6 +226,7 @@ export function createWebAudioAdapter(opts = {}) {
         if (!rawInputOk) throw new SafetyError('raw-input-not-confirmed', `input processing (echo cancellation, noise suppression, auto gain) not reported off: ${JSON.stringify(st)}`);
         await ctx.audioWorklet.addModule(GATE_WORKLET_URL);
         await ctx.audioWorklet.addModule(new URL('./capture-worklet.js', import.meta.url));
+        await ctx.audioWorklet.addModule(LAYOUT_PLAYER_WORKLET_URL);          // BUG-095 (B): a failed load fails open() — no fallback
         const disc = { channelCount: nOut, channelCountMode: 'explicit', channelInterpretation: 'discrete' };
         const master = new GainNode(ctx, { gain: 0, ...disc });
         const gate = createGateNode(ctx, nOut);
@@ -404,9 +405,7 @@ export function createWebAudioAdapter(opts = {}) {
       if (durationS !== undefined && !(Math.round(durationS * FS) <= maxFrames)) throw new SafetyError('duration', 'the continuation would schedule the stop > 120 s ahead (CC-4)');
       const d = durationS ?? Math.floor((maxFrames - Math.round(0.5 * FS)) / FS);
       if (!(d >= LIVE_TF_MIN_S)) throw new SafetyError('duration', `Extend: at most ${(maxFrames / FS).toFixed(1)} s possible now (CC-4)`);
-      const pv = A.program.provenance;
-      const programB = liveTfProgram({ out: pv.out, levelDbfsRms: pv.levelDbfsRms, durationS: d, seed: pv.seed, sampleRate: pv.sampleRate, stimulusHpHz: pv.stimulusHpHz,
-                                       phaseOffset: (pv.phaseOffset + A.frames - (A.program.preambleFrames ?? 0)) % A.program.periodSamples }, { continuation: true });
+      const programB = continuationProgram(A.program, d);               // E-54: live TF or §14 continuous, same phase rule
       const checked = governor.check(programB, { outputLabel: s.info.outputLabel, deviceKey: s.deviceKey, maxOutChannels: s.info.maxOutChannels, sampleRate: FS,
                                                  continuation: { prev: A.program } });
       if (checked.playFrames > maxFrames) throw new SafetyError('duration', 'the continuation would schedule the stop > 120 s ahead (CC-4)');
@@ -581,13 +580,20 @@ export function createWebAudioAdapter(opts = {}) {
     const n = program.playFrames;
     // E-70 (RA-4) envelope on its own stage e_i (src → e → g → master), the fades on g_i, src.start/stop at once (E-10):
     // webaudio-chunk.js (the same code runs in the QE's OfflineAudioContext check)
-    const { src, e, g } = createChunkNodes(ctx, program, nOut, FS);
+    const { src, e, g } = createChunkNodes(ctx, program, nOut, FS, t0);   // a layout program: the player, its start fixed at t0
     g.connect(master);
     const fd = program.fade;
     const { end, fadeOutStartS } = scheduleChunkAutomation({ src, e, g }, program, t0, FS);
     const chunk = { src, g, program, startFrame: Math.round(t0 * FS), frames: n, session, ended: false, continued: false };
     let resolveChunk;
     const done = new Promise((r) => { resolveChunk = r; });
+    // BUG-095 (B, AD): a player fault is never silent — stop everything and fail the run with its own code (the measurement
+    // aborts; nothing silent is stored as a take). onended follows (LayoutPlayerSource).
+    if (program.layouts) src.onerror = () => {
+      try { console.error('einmessen layout player: process() failed; playback stopped'); } catch { /* no console */ }
+      adapter.stopAll();
+      emit('error', { code: 'aborted', message: 'the measurement player on the audio thread failed; playback was stopped (player-failed)' });
+    };
     src.onended = () => {
       chunk.ended = true; src.disconnect(); e?.disconnect(); g.disconnect();
       resolveChunk(session.stopped ? 'stopped' : chunk.continued ? 'continued' : 'ended');
@@ -606,7 +612,7 @@ export function createWebAudioAdapter(opts = {}) {
     const holdAt = (levelDbfs, { chainDelayS } = {}) => {
       if (!s || playing !== session || session.stopped || chunk.ended) throw new SafetyError('hold-not-now', 'the program is not playing');
       if (held) throw new SafetyError('hold-not-now', 'already holding');
-      if (program.provenance.kind === 'live-tf') throw new SafetyError('hold-not-now', 'no hold on live-TF chunks (continuations own their fades)');
+      if (CONTINUED_KINDS.has(program.provenance.kind)) throw new SafetyError('hold-not-now', 'no hold on continued chunks (live TF, continuous: continuations own their fades)');
       const t = s.ctx.currentTime + 128 / FS;
       const { holdDb, atFrame: f } = applyHold({ e, g }, program, chunk.startFrame, t, levelDbfs, { fs: FS, fadeOutStartS, end });
       s.gate.port.postMessage(holdMessage(t, holdDb, chainDelayS));
@@ -615,7 +621,7 @@ export function createWebAudioAdapter(opts = {}) {
       return held;
     };
     let handle = null;
-    if (program.provenance.kind === 'live-tf') { handle = Object.freeze({ kind: 'einmessen-continuation', endFrame: chunk.startFrame + n }); continuations.set(handle, { chunk, used: false }); }
+    if (CONTINUED_KINDS.has(program.provenance.kind)) { handle = Object.freeze({ kind: 'einmessen-continuation', endFrame: chunk.startFrame + n }); continuations.set(handle, { chunk, used: false }); }
     // EE-1: only a ladder program's playback can switch rule (c) (active = our speaker dominates)
     const setRelativeWatch = ladderStepInfo(ladder) ? (active) => { if (s && playing === session) s.gate.port.postMessage({ type: 'relative', suspended: !active }); } : undefined;
     // E-94 PC-1: a measurement (plan) program may only TIGHTEN its (c) signal expectation (quieter position)
@@ -623,7 +629,8 @@ export function createWebAudioAdapter(opts = {}) {
     const pub = Object.freeze({ startFrame: chunk.startFrame, durationFrames: n, stop: () => { if (playing === session) playing.stop(); }, done, holdAt, setRelativeWatch, lowerSignalExpectation,
                                 continuation: handle, fadeOutStartFrame: chunk.startFrame + fd.fadeOutStartFrame,
                                 preambleFrames: program.preambleFrames ?? 0, programStartFrame: chunk.startFrame + (program.preambleFrames ?? 0),
-                                envelope: program.envelope ?? null, rampMode: program.rampMode });
+                                envelope: program.envelope ?? null, rampMode: program.rampMode,
+                                layouts: program.layouts ?? null });   // BUG-095 (B): the checked layouts as played (position/chain checks)
     session.stop = () => { session.stopped = true; rampDown(); };
     return prev ? { public: pub, chunk } : pub;
   }

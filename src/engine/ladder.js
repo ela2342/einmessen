@@ -17,7 +17,7 @@
 // 30 min. Callers never pass numbers: the ADAPTER asks resolveLadderExpectation(handle, checkedProgram, adapter) for the
 // watchdog expectation of a program the governor has regenerated. Ladder steps use single-use step handles.
 
-import { pinkProgram, pinkSetProgram, SafetyError, envelopeDbAt, RAMP_FLOOR_DBFS, RAMP_RATE_DB_PER_S, strictPreambleS, rampFrames } from './io/adapter.js';
+import { pinkProgram, pinkSetProgram, SafetyError, envelopeDbAt, RAMP_FLOOR_DBFS, RAMP_RATE_DB_PER_S, strictPreambleS, rampFrames, primeShapePassed } from './io/adapter.js';
 import { CaptureAssembler } from './io/capture-assembler.js';
 import { CAPTURE_CHUNK_FRAMES } from './io/gate-constants.js';
 // BUG-124 (worker-live, loopback e0951b7: the Sub ladder's check stream 'registered-late' by 64 frames although the
@@ -33,7 +33,7 @@ const bounded = (p, ms) => new Promise((resolve, reject) => {
 });
 import { PRESENCE_WINDOW_S, PRESENCE_MAX_LAG_S, IDENTITY_LOW_HZ, IDENTITY_HIGH_HZ } from './presence.js';
 import { stats } from './ladder-dsp.js';
-import { rfft } from './dsp/fft.js';
+import { rfft, primeFftPlan, hasFftPlan } from './dsp/fft.js';
 import { isVerifyReference, plausibilityRules, checkPlausibility, PLAUSIBILITY } from './verify.js';
 import { NoiseEstimator } from './roomnoise.js';
 import { STRICT_POLICY } from './io/safety-policy.js';
@@ -339,7 +339,18 @@ async function runLevelLadderOnce({ adapter, client, channels, onStep = () => {}
   };
   // BUG-095: plans built before the first check (bounded too: a cold plan only costs time, a hung worker never blocks)
   try { await bounded(client.warm?.(fs) ?? Promise.resolve(), LADDER_DSP_MIN_BOUND_MS); } catch { /* the batches carry their own bound */ }
-  try { rfft(new Float32Array(PERIOD_SAMPLES_BY_RATE[fs]), PERIOD_SAMPLES_BY_RATE[fs]); } catch { /* only a warm-up */ }   // BUG-095: the governor's shape-check FFT plan, built before the first sound (≈ 11 ms at ×4)
+  // BUG-095: the governor's shape-check FFT plans (rfft of one period: sizes L/2 and L). worker-live's profile: building them
+  // here cost ≈ 57 ms on the main thread at the ladder start; they're built in the engine worker and installed here
+  // (primeFftPlan spot-checks them). Fallback, if the worker can't: build them here, still before the first sound.
+  {
+    const L = PERIOD_SAMPLES_BY_RATE[fs];
+    let primed = false;
+    try {
+      const tabs = client.fftPlans ? await bounded(client.fftPlans([L >> 1, L]), LADDER_DSP_MIN_BOUND_MS) : [];
+      primed = tabs.length === 2 && tabs.map((t) => primeFftPlan(t) || hasFftPlan(t.n)).every(Boolean);
+    } catch { /* fall back below */ }
+    if (!primed) try { rfft(new Float32Array(L), L); } catch { /* only a warm-up */ }
+  }
   // BUG-095 (worker-live's 4× profile: the programme build at each ramp start, ≈ 70 ms unthrottled): the channels' periodic
   // pink units are computed in the engine worker before the first sound and put into this thread's cache (pure and
   // deterministic: the same unit the programme would build). Bounded; on any failure the programme builds them itself.
@@ -347,7 +358,13 @@ async function runLevelLadderOnce({ adapter, client, channels, onStep = () => {}
     const params = channels.map((c) => ({ seed: 4242 + 17 * c.out, L: PERIOD_SAMPLES_BY_RATE[fs], fs, bandHz: [16, 21000], version: c.stimulusHpHz != null ? 2 : 1, hpHz: c.stimulusHpHz ?? null }));
     const units = client.pinkUnits ? await bounded(client.pinkUnits(params), LADDER_DSP_MIN_BOUND_MS * 2) : [];
     units.forEach((u, i) => primePinkUnit(params[i], u));
-  } catch { /* the programme builds its own units */ }
+    // BUG-095 (worker-live, ×4: ≈ 220 ms per channel's first play): the governor's E-12a shape check of these units, run in
+    // the engine worker (the same function, the same unit at the channel's top level); only a pass is recorded (primeShapePassed)
+    if (client.shapeChecks) {
+      const verdicts = await bounded(client.shapeChecks(params.map((p, i) => ({ ...p, levelDbfsRms: topFor(channels[i]) }))), LADDER_DSP_MIN_BOUND_MS * 2);
+      verdicts.forEach((v, i) => primeShapePassed(params[i], v?.issues));
+    }
+  } catch { /* the programme builds its own units; the governor checks them itself */ }
   // E-70c: the ambient = the median of the 0.5 s windows of 2 s of silence; their spread > 6 dB → 'noisy-room'
   const ambientOf = async (band, out = null) => {
     const x = await captureWindow(adapter, client, adapter.nowFrame() + Math.round(LADDER_CAPTURE_LEAD_S * fs), Math.round(LADDER_AMBIENT_E70C_S * fs), 'ambient');
@@ -1042,6 +1059,29 @@ function firstArrival(chs) {
   const a = chs.map((c) => c?.arrivalS);
   return a.length && a.every((v) => Number.isFinite(v) && v >= 0) ? Math.min(...a) : null;
 }
+/** §14: planParts for a continuous plan — per channel its own (confirmed) level instead of plan level + trim. */
+function contParts(d, plan) {
+  let amb = 0, sum = 0;
+  for (const ch of plan.channels) {
+    const c = d.channels[ch.out];
+    if (!d.outs.has(ch.out) || !c) throw new SafetyError('ladder-stale', `output ${ch.out + 1} was not part of the ladder`);
+    assertConfirmed(c, ch.out, ch.levelDbfsRms);
+    if ((c.stimulusHpHz ?? null) !== (ch.stimulusHpHz ?? null)) throw new SafetyError('ladder-stale', `stimulus HP of output ${ch.out + 1} changed since the ladder`);
+    if (c.kind !== ch.kind) throw new SafetyError('ladder-stale', `kind of output ${ch.out + 1} changed since the ladder`);
+    amb = Math.max(amb, c.ambientP95Ms ?? c.ambientMs);
+    sum += channelPower(c, ch.levelDbfsRms);
+  }
+  if (plan.channels.length > 1) for (const st of d.sets ?? []) {          // E-94 ⚑: a headroom-limited joint step caps the set
+    if (!st.limitedBy || !plan.channels.every((ch) => st.outs.includes(ch.out))) continue;
+    for (const ch of plan.channels) {
+      const cap = st.levels[ch.out];
+      if (Number.isFinite(cap) && ch.levelDbfsRms > cap + 1e-9)
+        throw new SafetyError('level-above-confirmed', `${ch.levelDbfsRms.toFixed(1)} dBFS on output ${ch.out + 1} is above what the level ladder confirmed for these outputs playing together (${cap.toFixed(1)} dBFS, limited by the mic's headroom); lower the level to it.`,
+          { out: ch.out, levelDbfsRms: ch.levelDbfsRms, confirmedDbfs: cap, limitedBy: st.limitedBy.code });
+    }
+  }
+  return { ambMs: amb, sigMs: sum, arrivalS: firstArrival(plan.channels.map((ch) => d.channels[ch.out])) };
+}
 const planExpectation = (d, plan) => { const p = planParts(d, plan); return db10(p.ambMs + p.sigMs); };
 
 /**
@@ -1084,6 +1124,16 @@ export function resolveLadderWatch(handle, checked, adapter) {
     throw new SafetyError('ladder-untrusted', 'not an engine-issued ladder handle (copied, serialised or forged)');
   const pv = checked.provenance;
   const parts = (p) => ({ expected: db10(p.ambMs + p.sigMs), ambMs: p.ambMs, sigMs: p.sigMs, arrivalS: p.arrivalS ?? null });
+  // engine-spec §14 (E-108): a continuous measurement — a RUN handle of this session, every output confirmed at ≥ its level
+  // (same kind and HP as at the ladder), the measurement's channel-sum expectation (E-70a), the earliest arrival for (c)
+  if (pv?.kind === 'cont') {
+    if (!handle) throw new SafetyError('ladder-required', 'a measurement needs the level ladder of this audio session (E-14b c)');
+    const d = data.get(handle);
+    if (d.kind !== 'run') throw new SafetyError('ladder-untrusted', 'a step handle cannot start a measurement');
+    if (d.verify) throw new SafetyError('ladder-stale', 'a verify ladder cannot start a design measurement');
+    checkRun(d, adapter);
+    return parts(contParts(d, pv.plan));
+  }
   if (checked.signalType === 'multinoise') {
     if (!handle) throw new SafetyError('ladder-required', 'a measurement needs the level ladder of this audio session (E-14b c)');
     const d = data.get(handle);

@@ -1,9 +1,10 @@
 // BUG-095 (worker-live's 4× profile: the heartbeat gaps ≥ 200 ms were the ladder's own DSP on the main thread — the
 // ambient stats, every check's presence correlation and the trip's short windows): the ladder's spectral work, pure, so it
 // runs in the engine worker (rpc op 'ladderDsp') and, for tests and the inline client, anywhere. Node and browser.
-import { rfft } from './dsp/fft.js';
+import { rfft, fftPlanTables } from './dsp/fft.js';
 import { bandPresence, PRESENCE_MAX_LAG_S, PRESENCE_WINDOW_S } from './presence.js';
-import { periodicPinkUnit } from './stimulus.js';
+import { periodicPinkUnit, channelPeriod } from './stimulus.js';
+import { signalShapeIssues } from './io/signal-shape.js';
 
 const db10 = (x) => 10 * Math.log10(Math.max(x, 1e-300));
 
@@ -51,8 +52,29 @@ export function warmLadderDsp(fs, windowsS = [PRESENCE_WINDOW_S, 4]) {
   return windowsS;
 }
 
+/** BUG-095: the FFT plan tables of the given sizes (fft.js fftPlanTables), built here for the main thread's governor. */
+export function fftPlans(sizes) { return sizes.map((n) => fftPlanTables(n)); }
+
 /**
  * BUG-095: the ladder's per-channel periodic pink units (E-03), computed in the engine worker before the ladder plays, so
  * the main thread only scales and repeats them (stimulus.js primePinkUnit). params: [{ seed, L, fs, bandHz, version, hpHz }].
  */
-export function ladderPinkUnits(params) { return params.map((p) => periodicPinkUnit(p)); }
+export function ladderPinkUnits(params) {
+  // COPIES (worker-live's ×4 telemetry: every worker shape verdict failed with "crest NaN dB"): the rpc reply TRANSFERS
+  // its typed arrays, and returning the cached units themselves detached this thread's own cache — the next shapeChecks
+  // then checked an empty unit. As fftPlanTables does, the cache stays intact and the copies travel.
+  return params.map((p) => {
+    const u = periodicPinkUnit(p);
+    return { ...u, x: u.x.slice(), ...(u.xUnfiltered ? { xUnfiltered: u.xUnfiltered.slice() } : {}) };
+  });
+}
+
+/**
+ * BUG-095 (worker-live, 821c62c ×4: the first play per channel paid ≈ 220 ms for signalShapeIssues' FFT on the main
+ * thread): the governor's E-12a shape check of each ladder channel's period — the SAME function on the SAME deterministic
+ * unit (channelPeriod at the channel's level) — run here before the ladder plays. → [{ issues: string[] }] per param.
+ * params: [{ seed, L, fs, bandHz, version, hpHz, levelDbfsRms }].
+ */
+export function ladderShapeChecks(params) {
+  return params.map((p) => ({ issues: signalShapeIssues(channelPeriod(p).period, p.fs, p.bandHz, p.hpHz ?? null) }));
+}

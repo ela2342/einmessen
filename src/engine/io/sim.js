@@ -2,7 +2,7 @@
 // time, output through a SimRoom. Pure JS (no DOM/WebAudio); works in Node and the browser. Capture chunks go to a
 // MessagePort exactly like the capture worklet's, so the engine worker path is identical.
 
-import { SafetyGovernor, programGainAt, envelopeGainAt, holdFor, holdExpectDelayS, liveTfProgram, MAX_DURATION_S, LIVE_TF_MIN_S, levelNowOf, loopBuffer } from './adapter.js';
+import { SafetyGovernor, programGainAt, envelopeGainAt, holdFor, holdExpectDelayS, continuationProgram, CONTINUED_KINDS, MAX_DURATION_S, LIVE_TF_MIN_S, levelNowOf, loopBuffer } from './adapter.js';
 import { interpAt, kernelForRate } from '../dsp/resample.js';
 import { fftConvolve, MicStream, LazyConv, burstGainAt } from './sim-room.js';
 import { resolveLadderWatch, ladderConfirmation, ladderStepInfo } from '../ladder.js';
@@ -184,7 +184,8 @@ export function createSimAdapter(opts = {}) {
   /** Schedule one chunk (governor-checked program) at `start` in `chain`; returns the public Playback. */
   function schedule(checked, start, chain, prev = null, ladder = null) {
     // SP-9/SP-11: schedule only private copies of the governor's regenerated buffers
-    // (BUG-095: a looped program — one period + its phase — is materialised here; the sim is a test adapter)
+    // (BUG-095: a looped program — one period + its phase — is materialised here; the sim is a test adapter; a layout
+    // program's buffers view renders its layouts with the player's own code, layout-player-core.js)
     const program = { ...checked, buffers: new Map([...checked.buffers].map(([k, v]) => [k, checked.periodLoop ? loopBuffer(v, checked.periodLoop.phase, checked.playFrames) : Float32Array.from(v)])) };
     let resolveDone;
     const pb = {
@@ -200,7 +201,7 @@ export function createSimAdapter(opts = {}) {
     pb.holdAt = (levelDbfs, { chainDelayS } = {}) => {
       if (pb.finished || chain.stopped || pb.stopFrame !== null) throw new SafetyError('hold-not-now', 'the program is not playing');
       if (pb.hold) throw new SafetyError('hold-not-now', 'already holding');
-      if (pb.program.provenance?.kind === 'live-tf') throw new SafetyError('hold-not-now', 'no hold on live-TF chunks (continuations own their fades)');
+      if (CONTINUED_KINDS.has(pb.program.provenance?.kind)) throw new SafetyError('hold-not-now', 'no hold on continued chunks (live TF, continuous: continuations own their fades)');
       const f = Math.max(nowFrame(), chain.wdFrame ?? 0) + 128, i = f - pb.startFrame;   // the next quantum not yet judged/rendered
       const { holdDb } = holdFor(pb.program, i, levelDbfs);
       pb.hold = { i, g: Math.pow(10, holdDb / 20), db: holdDb, levelDbfs, atFrame: f };
@@ -231,7 +232,7 @@ export function createSimAdapter(opts = {}) {
     playback = pb;
     history.push(pb); if (history.length > 8) history.shift();
     outputTap = checked;                                               // QE Q-PROV: exactly the regenerated program
-    if (checked.provenance.kind === 'live-tf') {                         // CC-2: adapter-issued, frozen, single use
+    if (CONTINUED_KINDS.has(checked.provenance.kind)) {                  // CC-2: adapter-issued, frozen, single use
       pb.handle = Object.freeze({ kind: 'einmessen-continuation', endFrame });
       continuations.set(pb.handle, { pb, used: false });
     }
@@ -244,7 +245,7 @@ export function createSimAdapter(opts = {}) {
     return Object.freeze({ startFrame: pb.startFrame, durationFrames: pb.durationFrames, stop: pb.stop, done: pb.done, holdAt: pb.holdAt, setRelativeWatch, lowerSignalExpectation,
                            continuation: pb.handle, fadeOutStartFrame: start + program.fade.fadeOutStartFrame,
                            preambleFrames: checked.preambleFrames ?? 0, programStartFrame: start + (checked.preambleFrames ?? 0),
-                           envelope: checked.envelope ?? null, rampMode: checked.rampMode });
+                           envelope: checked.envelope ?? null, rampMode: checked.rampMode, layouts: checked.layouts ?? null });   // BUG-095 (B)
   }
 
   /**
@@ -254,7 +255,10 @@ export function createSimAdapter(opts = {}) {
    * cfg.insertions (atS relative to F0) + white room noise at cfg.noise.rmsDbfs. One acoustic render per chunk, cached
    * and redone when its gain schedule changes (continuation, STOP).
    */
-  function audioClockLivePort() {
+  /** BUG-137: the sim's one mic clock — the drift of a playback counts from its chain's first sample. */
+  const driftOrigin = (pb) => pb.chain?.pbs?.[0]?.startFrame ?? pb.startFrame;
+
+  function audioClockLivePort() {   // (the drift origin: driftOrigin(pb), shared with capture())
     const { port1, port2 } = new MessageChannel();
     const F0 = nowFrame(), CH = CAPTURE_CHUNK_FRAMES, eps = (cfg.driftPpm ?? 0) * 1e-6, kernel = kernelForRate(fs);
     const ins = [...(cfg.insertions ?? [])].sort((a, b) => a.atS - b.atS).map((x) => ({ at: F0 + Math.round(x.atS * fs), samples: x.samples }));
@@ -311,15 +315,14 @@ export function createSimAdapter(opts = {}) {
       const deadline = (globalThis.performance?.now?.() ?? Date.now()) + 8;
       chunks: while (next + CH <= nowFrame()) {
         // make every needed acoustic sample final first (budgeted); resume next tick if the budget runs out
-        const tEnd = F0 + (next + CH - F0) / (1 + eps) + 2;
-        for (const pb of pbs) { const c = entry(pb); if (!ready(c, Math.ceil(tEnd - pb.startFrame) + HW, deadline)) break chunks; }
+        for (const pb of pbs) { const O = driftOrigin(pb), tEnd = O + (next + CH - O) / (1 + eps) + 2, c = entry(pb); if (!ready(c, Math.ceil(tEnd - pb.startFrame) + HW, deadline)) break chunks; }
         const d = new Float32Array(CH);
         for (let j = 0; j < CH; j++) {
           const r = next + j;
           let shift = 0; for (const x of ins) if (r >= x.at) shift += x.samples;
-          const t = F0 + (r - shift - F0) / (1 + eps);
           let v = nz * rnd();
           for (const pb of pbs) {
+            const O = driftOrigin(pb), t = O + (r - shift - O) / (1 + eps);   // BUG-137: the capture's drift origin (the chain's start)
             const a = cache.get(pb).acc, u = t - pb.startFrame;
             if (u < -64 || u > a.length + 64) continue;
             v += eps === 0 && Number.isInteger(u) ? (u >= 0 && u < a.length ? a[u] : 0) : interpAt(a, u, kernel);
@@ -501,9 +504,7 @@ export function createSimAdapter(opts = {}) {
       if (!program) {
         const d = durationS ?? Math.floor((maxFrames - Math.round(0.5 * fs)) / fs);
         if (!(d >= LIVE_TF_MIN_S)) throw new SafetyError('duration', `Extend: at most ${(maxFrames / fs).toFixed(1)} s possible now (CC-4)`);
-        const pv = A.checked.provenance;
-        program = liveTfProgram({ out: pv.out, levelDbfsRms: pv.levelDbfsRms, durationS: d, seed: pv.seed, sampleRate: pv.sampleRate, stimulusHpHz: pv.stimulusHpHz,
-                                  phaseOffset: (pv.phaseOffset + A.durationFrames - (A.checked.preambleFrames ?? 0)) % A.checked.periodSamples }, { continuation: true });
+        program = continuationProgram(A.checked, d);                    // E-54: live TF or §14 continuous, same phase rule
       }
       const checked = governor.check(program, { outputLabel: open.out.label, deviceKey: open.deviceKey, maxOutChannels: open.info.maxOutChannels, sampleRate: fs,
                                                 continuation: { prev: A.checked } });
@@ -518,7 +519,7 @@ export function createSimAdapter(opts = {}) {
      * Render the mic signal for [startFrame, startFrame + nFrames) and post it as frame-stamped chunks on `port`
      * once the virtual clock has passed the end. Returns { done: Promise<void> }.
      */
-    capture(startFrame, nFrames, port) {
+    capture(startFrame, nFrames, port, copts = {}) {   // copts.throughStop (§14 recorder): a stop of its playback is no gap (the worklet records on)
       if (!open) throw new SafetyError('not-open', 'adapter not open');
       const end = startFrame + nFrames;
       // BUG-013/BUG-008: a capture belongs to the playbacks that were running when it was created or started after it —
@@ -549,7 +550,7 @@ export function createSimAdapter(opts = {}) {
           if (ended) { resolve(); return; }                                // CL-1: ended by its owner (abort)
           if (!open) { port.postMessage({ type: 'gap', frame: 0, reason: 'closed' }); resolve(); return; }   // adapter closed mid-capture
           const pbs = mine();
-          const stopped = pbs.find((p) => p.stopFrame != null && p.stopFrame < end);
+          const stopped = copts.throughStop ? null : pbs.find((p) => p.stopFrame != null && p.stopFrame < end);
           if (stopped && nowFrame() >= stopped.stopFrame) {
             // flush the mic up to the stop frame first (like the worklet, which has delivered it by then): a consumer that
             // classifies why it stopped (E-70c sudden-onset) must see the audio before the stop, whatever the sim's load
@@ -567,7 +568,10 @@ export function createSimAdapter(opts = {}) {
           }
           if (!stream) {
             pbsAtRender = mine();
-            const parts = pbsAtRender.length ? pbsAtRender.map((pb, i) => ({ buffers: pb.program.buffers, r0: startFrame - pb.startFrame, gainAt: (k) => pathGainAt(pb, k) }))
+            // BUG-137 (the page: live − stored = +0.349 ms): ONE mic clock. The drift counts from the playback CHAIN's first
+            // sample — for the capture here and for the live stream (audioClockLivePort) alike; a continuation sits at its
+            // offset inside the chain (before, each capture counted from its own playback, the live stream from the port's creation)
+            const parts = pbsAtRender.length ? pbsAtRender.map((pb, i) => { const O = driftOrigin(pb); return { buffers: pb.program.buffers, r0: startFrame - O, off: pb.startFrame - O, gainAt: (k) => pathGainAt(pb, k) }; })
                                               : [{ buffers: new Map(), r0: 0, gainAt: () => 0 }];
             stream = new MicStream(room, parts, nFrames);
           }

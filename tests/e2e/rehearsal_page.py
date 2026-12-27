@@ -12,7 +12,7 @@ copy of her session without the confirmation bindings): skipped cleanly when it 
 the protection confirms and the pause-panel attestation happen in the SIMULATOR only (never live, CLAUDE.md).
 Each check prints PASS/FAIL; exit 1 on any failure.
 """
-import json, os, sys, time
+import json, os, re, sys, time
 from playwright.sync_api import sync_playwright
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from owner_rig import create_session, _open_routing
@@ -22,7 +22,13 @@ BASE = os.environ.get("E2E_BASE", "http://127.0.0.1:8766")
 ROOM = os.environ.get("E2E_ROOM", "default")
 AUDIO = os.environ.get("E2E_AUDIO", "sim")                      # 'sim' (SimAdapter) | 'loopback' (the real WebAudio adapter into an in-browser room)
 # E2E_SIMSPEED=1 runs the sim in real time, so the UI's wall-clock timers (backstops) see real durations: BUG-108 hid at 20×
-SIMSPEED = os.environ.get("E2E_SIMSPEED", "20")
+# a Continuous take needs simspeed 1 in the sim: at 20× the live worker starves (BUG-134) and the loop count never moves.
+# So without an explicit E2E_SIMSPEED, Continuous runs at 1× and Blocks at 20× (the CI gate needs no setting of its own).
+SIMSPEED = os.environ.get("E2E_SIMSPEED") or ("1" if os.environ.get("E2E_METHOD", "cont") == "cont" else "20")
+# ux-spec v1.206 (ui-cont): "Method: Continuous · Blocks". E2E_METHOD=cont|blocks picks it when the page offers the choice
+# (default cont, what she'll use); a continuous take runs until "Finish take", pressed after E2E_CONT_LOOPS loops (default 3).
+METHOD = os.environ.get("E2E_METHOD", "cont")
+CONT_LOOPS = int(os.environ.get("E2E_CONT_LOOPS", "3"))
 URL = (f"{BASE}/index.html?audio=loopback&room={ROOM}&agent=1" if AUDIO == "loopback" else f"{BASE}/index.html?audio=sim&simspeed={SIMSPEED}&room={ROOM}")
 FIX = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "fixtures", "private", "owner-session-topology.json")
 # CI / public runs (worker-live's CI gate): E2E_TOPOLOGY=<path> to a neutral fixture, e.g. tests/fixtures/rew-reference-topology.json
@@ -321,6 +327,69 @@ def ended_by_alert(al):
                                  "stopped keeping up", "Output stopped", "Stopped at", "heartbeat missed", "lost audio"))
 
 
+CONT_SHOT = []                                                         # the live-view shot is taken once per run
+
+
+def finish_continuous(page, pos_index):
+    """A continuous take runs until Finish take: wait until the status shows CONT_LOOPS loops, then press Finish take."""
+    t0 = time.time(); loops = 0; limit = 600.0                             # outer cap; tightened once the loop length is known
+    # the take must start counting from 0: the status may still show the previous take for a moment (seen on 2e1ecee: P2
+    # read "3 loops" at 0 s and finished an empty take). Wait until this take's own count is below N first.
+    first_txt, fresh = None, False
+    while time.time() - t0 < 30:
+        st = page.locator("[data-testid=cont-status]")
+        txt = st.first.inner_text() if st.count() else ""
+        first_txt = first_txt or txt
+        m = re.search(r"(\d+)\s+loops?", txt)
+        if m and int(m.group(1)) < CONT_LOOPS:
+            fresh = True; break
+        page.wait_for_timeout(200)
+    # AD: judge the FIRST status (she sees it at 0 s and may press Finish then); the wait above only lets the run go on
+    m0 = re.search(r"(\d+)\s+loops?", first_txt or "")
+    first_count = int(m0.group(1)) if m0 else 0                          # no count shown yet counts as fine
+    check(f"P{pos_index + 1} continuous: the take's FIRST status shows a count below {CONT_LOOPS} (no stale count from the previous take)",
+          first_count < CONT_LOOPS, f"first status seen: {first_txt!r}; fresh count reached: {fresh}")
+    while time.time() - t0 < limit:
+        st = page.locator("[data-testid=cont-status]")
+        txt = st.first.inner_text() if st.count() else ""
+        m = re.search(r"(\d+)\s+loops?", txt)
+        loops = int(m.group(1)) if m else 0
+        ls = re.search(r"changes show within\s+([\d.]+)\s*s", txt)          # the loop length (AD: bound the wait by the take)
+        if ls:
+            limit = min(600.0, CONT_LOOPS * float(ls.group(1)) * 3 + 60)
+        if loops >= CONT_LOOPS:
+            break
+        al = " ".join(page.evaluate("() => [...document.querySelectorAll('[role=alert]')].map((e) => e.innerText)"))
+        if ended_by_alert(al):
+            break
+        page.wait_for_timeout(500)
+    check(f"P{pos_index + 1} continuous: {CONT_LOOPS} loops reached before Finish take", loops >= CONT_LOOPS, f"{loops} loops after {time.time() - t0:.0f} s")
+    # the live view names the session's drivers (74f8206 showed "Out 1/2/3" and white curves after the worker-built start)
+    # each output's row names THAT output (AD: a whole-view containment check misses swapped names and one-letter roles).
+    # Names by out from the CURRENT session: its topology's drivers, or (a black-box session) its channels.
+    by_out = page.evaluate(f"""async () => {{ const st = {CTX}.store.get().session?.setup || {{}};
+        const m = {{}};
+        for (const d of (st.topology?.drivers || [])) if (d.name && Number.isInteger(d.out)) m[d.out] = d.name;
+        if (!Object.keys(m).length) for (const c of (st.channels || [])) if (Number.isInteger(c.out)) m[c.out] = c.name || c.role;
+        return m; }}""")
+    wrong = {}
+    for out, name in sorted(by_out.items(), key=lambda kv: int(kv[0])):
+        row = page.locator(f"[data-testid=cont-row-{out}]")
+        txt = row.first.inner_text() if row.count() else ""
+        first_line = txt.strip().splitlines()[0].strip() if txt.strip() else ""
+        if first_line != name:
+            wrong[out] = first_line or "(no row)"
+    check(f"P{pos_index + 1} continuous: each output's row names that output", bool(by_out) and not wrong,
+          f"expected {by_out}, rows show {wrong}" if wrong else ", ".join(f"{o}: {n}" for o, n in sorted(by_out.items(), key=lambda kv: int(kv[0]))))
+    if pos_index == 0 and os.environ.get("E2E_UI_GATE", "1") == "1" and not CONT_SHOT:   # the live view DURING the run's first continuous take
+        # named by the script (S1 / S2), once per run: S2's later black-box session (generic Out 1-3) must not overwrite it
+        G.shoot(page, "S2" if "rehearsal_page_s2" in os.path.basename(sys.argv[0]) else "S1", "cont-live"); CONT_SHOT.append(True)
+    fin = page.locator("[data-testid=cont-finish]:visible")
+    check(f"P{pos_index + 1} continuous: Finish take visible", fin.count() > 0)
+    if fin.count():
+        fin.first.click()
+
+
 def measure(page, pos_index=0, attest_before=0):
     """Measure one position from the Measure page. → (card text, take summary | None)."""
     attest = attest_before
@@ -331,9 +400,15 @@ def measure(page, pos_index=0, attest_before=0):
         opt.wait_for(state="visible", timeout=5000); opt.click()
     except Exception:
         pass
+    meth = page.locator(f"[data-testid=measure-method-{METHOD}]")
+    has_method = meth.count() > 0
+    if has_method and meth.first.get_attribute("aria-pressed") != "true":
+        meth.first.click(); page.wait_for_timeout(300)
     page.wait_for_function(f"() => ({ENABLED})('measure-start')", timeout=30000)
     n0 = page.evaluate(f"async () => Object.keys({CTX}.store.get().measurements || {{}}).length")
     tid(page, "measure-start").click()
+    if has_method and METHOD == "cont":
+        finish_continuous(page, pos_index)
     t1, card_t, unv, al = time.time(), "", False, ""
     while time.time() - t1 < 900:
         assert_sim(page)
@@ -443,7 +518,13 @@ def main():
         if gate:
             G.check_controls(page, "measure", G.MEASURE, check); G.shoot(page, "S1", "measure")
             page.evaluate("location.hash = '#/dashboard'"); page.wait_for_timeout(800)
-            G.check_controls(page, "dashboard", G.DASHBOARD, check); G.shoot(page, "S1", "dashboard")
+            G.check_controls(page, "dashboard", G.DASHBOARD, check)
+            # the dashboard's live spectrum doesn't draw at simspeed 20 (the live-analysis worker saturates; worker-ui), so its
+            # screenshot comes from the loopback run (or simspeed 1), which shows what she'd see (team lead 2026-12-26)
+            if AUDIO == "loopback" or SIMSPEED == "1":
+                G.shoot(page, "S1", "dashboard")
+            else:
+                print("INFO  dashboard screenshot skipped at simspeed " + SIMSPEED + ": take it from the loopback run")
             G.hero(page, "einmessen-dashboard")
             print(f"INFO  screenshots: {G.screens_dir()}")
         long_report(page, "S1", dump=os.environ.get("E2E_LONGTASK_DUMP"))

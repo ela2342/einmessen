@@ -56,7 +56,7 @@ test('every module in src/engine and src/contracts imports in Node without DOM/W
   const files = [];
   const walk = (d) => { for (const n of readdirSync(d)) { const p = join(d, n); if (statSync(p).isDirectory()) walk(p); else if (n.endsWith('.js')) files.push(p); } };
   walk(join(root, 'engine')); walk(join(root, 'contracts'));
-  const browserOnly = new Set(['worker.js', 'capture-worklet.js', 'gate-worklet.js']);   // entry files with top-level self/registerProcessor
+  const browserOnly = new Set(['worker.js', 'capture-worklet.js', 'gate-worklet.js', 'layout-player-worklet.js']);   // entry files with top-level self/registerProcessor
   for (const f of files) {
     if (browserOnly.has(f.split('/').pop())) continue;
     await import(pathToFileURL(f).href);

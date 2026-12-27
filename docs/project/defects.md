@@ -1553,6 +1553,8 @@ Critical and high defects block DoD.
 
 **See BUG-135 (high):** on a slower machine (the CI runner, no throttling) the measurement start blocks about 300 ms, the gate trips and no take is stored.
 
+**Update (2026-12-26):** on main's `7b4b4c0` code, unthrottled on CI, takes were stored in 2 of 3 runs; run 51955440860 tripped the gate in S1 (345 ms) and S2 (226 ms). The class stays open: see BUG-135 and BUG-136.
+
 ## BUG-096: The first merged-tree sim run on 7335e89 hung (2285 s against about 305 s normally), the rerun was green (2026-12-25)
 
 **Severity:** medium
@@ -1702,7 +1704,7 @@ Critical and high defects block DoD.
 ## BUG-104: The Dashboard STATUS card still shows "Ladder (valid 30 min)": the deleted 30-minute ladder staleness is still in the code (2026-12-25)
 
 **Severity:** low
-**Status:** reopened (still on main `9d2cfba`); fix on `lane/ui-main` `bbc5042`, awaiting CI, the gate and the UX review
+**Status:** fixed on main: `bbc5042` (worker-ui: the texts, the constant and the 30 s re-check deleted, with `ladder-no-expiry.test.js`) and `e910cce` (the UI gate fails on any time-based validity text); verification pending: the QE's next gate (reconciled against git, 2026-12-27)
 **Found in:** the Dashboard STATUS card text (preview build 18d728f, sim)
 **Affects:** US-020 / US-010; the owner's decision that the 10-minute and 30-minute timers go
 **Found by:** quality-engineer (screenshot `/tmp/qe-hero-18d728f/einmessen-dashboard.png`)
@@ -1807,7 +1809,7 @@ Critical and high defects block DoD.
 ## BUG-110: The export README names "drv-3" instead of the driver's name (2026-12-25)
 
 **Severity:** medium (the export is the product's deliverable; a wrong label in its README misleads the person loading the filters)
-**Status:** open
+**Status:** fixed on main: `0761966` and `86900ba` (the export README names the drivers, never drv-N; UX reviewed); verification pending: the QE's main_flow (reconciled against git, 2026-12-27)
 **Found in:** export README; the QE's main_flow on lane/pages `a2bcc71` and `de8cb43` (same code as main at the time)
 **Affects:** US-005
 **Found by:** quality-engineer (main_flow), reported by worker-live; the QE agrees it is a product defect
@@ -1837,7 +1839,7 @@ Critical and high defects block DoD.
 ## BUG-112: The output choice is limited to BlackHole; no other output can be chosen (2026-12-25)
 
 **Severity:** high (a violation of "einmessen is universal, no dependency on her setup"; with any other interface the tool is unusable)
-**Status:** open (gate: fixed before the next owner build; diagnosed by the architect, below)
+**Status:** fixed on main in the D-068 set: `395cc2d`, `553aee7`, `9ff0e5c` (device choice with no device-name or channel-count lock; the chain gain as the topology's user-entered per-output field); verification pending: the loopback gate; live verification (her laptop speakers) pending her return (reconciled against git, 2026-12-27)
 **Found in:** `src/engine/io/safety-policy.js` (the strict policy) and its enforcement points (below)
 **Affects:** US-019, US-025 (no dependency on a concrete setup); BUG-079 (rig names in product code), arch 19.4 (device names out of code)
 **Found by:** the owner, live (via team-lead): "not allow me to choose any output but blackhole"
@@ -1869,7 +1871,7 @@ Critical and high defects block DoD.
 ## BUG-114: A checks-stalled stop during the P1 measurement never reaches the UI: no result and no failure for 900 s (2026-12-25)
 
 **Severity:** high (a stop that the user cannot see; the page hangs silently during a measurement)
-**Status:** open (gate: fixed before the next owner build)
+**Status:** fixed on main: `8025d8f` (UI: a safety stop during a measurement or verify run is shown) and `5ceae0f` (engine: the sim's pace release, no false stall under load); verification pending: the gate (reconciled against git, 2026-12-27)
 **Found in:** the position watch's new checks-stalled stop (engine) and its path to the UI (to be diagnosed); seen on main `ce96129`
 **Affects:** US-001, US-005 (measurement flow); the stall rule E-70e (v1.114) and the position watch (E-94)
 **Found by:** quality-engineer (the UI gate on main `ce96129`; log `/tmp/qe-gate-6c3b56e.log`), via team-lead
@@ -1907,7 +1909,7 @@ Critical and high defects block DoD.
 ## BUG-116: In the loopback S2 run, position P1 was stopped by gate-heartbeat-missed; the sim runs show main-thread tasks of 232 and 237 ms at the measurement start (BUG-095 class) (2026-12-25)
 
 **Severity:** high (a measurement is stopped by the heartbeat watchdog in the sim at load 8 to 11; gate before the next owner build; same class as BUG-095)
-**Status:** open (gate: fixed before the next owner build)
+**Status:** fixed on main: `45038ef` (the governor check scans every played sample once), `b472a27` and `bb1e3b5` (the pinning tests); verification pending: the unthrottled gate (S1 and S2, 3 of 3 runs) (reconciled against git, 2026-12-27)
 **Found in:** the LOOPBACK run S2 of the QE's owner-build gate on main `b17a871` (log `/tmp/qe-owner-gate-loop.log`): the heartbeat stop; the long main-thread tasks were measured in the SIM runs S1 and S2 (log `/tmp/qe-owner-gate-sim.log`), where they only failed the longtask check; related to BUG-095 (the S2 position watch costs about 17 ms of main thread per channel every 0.5 s) and BUG-096
 **Affects:** US-001 (multi-position measurement); the owner-build gate
 **Found by:** quality-engineer (the owner gate), via team-lead
@@ -1948,7 +1950,7 @@ Critical and high defects block DoD.
 ## BUG-120: Ladder: after the first channel's early-stop hold, the next channel's ramp does not rise on the WebAudio path (2026-12-25)
 
 **Severity:** high (likely the "second speaker" live bug: the level search stops working on the second speaker; gate before the next owner build)
-**Status:** open
+**Status:** fixed on main: `b0856da` (the energy early stop fires only where the confirm gate can pass) and `d25f07f` (test); verification: the L-P24 proof, worker-live's loopback run with her fixture on the final hash (reconciled against git, 2026-12-27)
 **Found in:** the loopback (real WebAudio path) ladder, main `c193645` (CI gate run 51823638788 plus 3 local runs; dump `/tmp/worker-live/ladder-loop.json`); suspect: the HOLD-1 hold state (`webaudio-chunk.js` `applyHold` / `pb.holdAt`)
 **Affects:** US-001, US-005 (the ladder over all speakers); README "Status" (the known second-speaker problem)
 **Found by:** worker-live (via team-lead)
@@ -1984,7 +1986,7 @@ Critical and high defects block DoD.
 ## BUG-122: The ladder result chip shows the raw engine code ("capture-gap Tops L") instead of a readable text (2026-12-25)
 
 **Severity:** low-medium (it is a UI text defect: a user sees an engine code, which breaks the rule that every text is for a smart 18-year-old, D-054)
-**Status:** open (owner: worker-ui right after engine-fix lands; the UX reviews the text)
+**Status:** fixed on main: `7ad6273` (the ladder grid never shows a raw engine code); verification pending: the gate's raw-code scan (reconciled against git, 2026-12-27)
 **Found in:** the ladder result chip in the UI; found by the owner-build gate's raw-code scan on `f261833` (CI run 51831933019)
 **Affects:** US-001, US-020 (the ladder); D-054 (no jargon, every text explained)
 **Found by:** the gate (quality-engineer), via team-lead
@@ -1999,7 +2001,7 @@ Critical and high defects block DoD.
 ## BUG-123: After a short early flush the capture worklet stamps the next chunk 128 frames too early (the source of BUG-115) (2026-12-25)
 
 **Severity:** high (it is the source of BUG-115, the ladder's capture-gap stop on the real WebAudio path; follow-up required by the AD)
-**Status:** fixed on main `4e4ee5b` (engine-fix `9c6d9c6`: the worklet's own frame clock), proven on loopback with her fixture (0 gaps in 4 runs); live verification pending her next run (L-P24)
+**Status:** fixed on main: `79464eb` (the capture worklet stamps from its own frame clock) and `9b3f9b3`; proven on loopback with her fixture (0 gaps in 4 runs); live verification pending her next run (L-P24) (reconciled against git, 2026-12-27)
 **Found in:** the capture worklet (worker-live's probe on `f261833`): after a short early flush of 3072 frames the next chunk is stamped 128 frames too early; the chunk stamps run (1571840, 3072) then (1574784, 128) then (1575040, 4096), where the second should start at 1574912
 **Affects:** US-001, US-005 (every measurement path that reads the capture stream); BUG-115
 **Found by:** worker-live (the probe), via team-lead
@@ -2016,7 +2018,7 @@ Critical and high defects block DoD.
 ## BUG-124: In loopback the Sub ladder stopped with 'capture-late': the stream registration reached the audio thread 64 frames after its start (2026-12-25)
 
 **Severity:** medium (it fails closed, but it stops a normal ladder; a BUG-095-class main-thread and port latency under load; before her build if it recurs on `9c6d9c6`)
-**Status:** open (worker-engine's own small set after engine-fix)
+**Status:** fixed on main: `9b3f9b3` (the ladder's check streams start `LADDER_CAPTURE_LEAD_S` = 0.6 s ahead) with `ed9eaf4` and `2ae7040` (tests); verification pending: the loopback gate (reconciled against git, 2026-12-27)
 **Found in:** the loopback run, default room, `e0951b7`, run 1 (the Sub ladder); related to BUG-095 and BUG-116 (main-thread work under load) and BUG-115 (the capture-gap family)
 **Affects:** US-001, US-005 (the ladder's check streams); the loopback gate
 **Found by:** the loopback gate run on `e0951b7` (via team-lead)
@@ -2033,7 +2035,7 @@ Critical and high defects block DoD.
 ## BUG-125: In loud rooms, after a green ladder and joint step, P1 is refused: "level ladder out of date: -50 above the joint-confirmed -51.6, limited by mic headroom" (2026-12-25)
 
 **Severity:** medium-high (it fails closed, but a loud room cannot get from the ladder to the first measurement; not her room, which is green end to end)
-**Status:** open (worker-ui; the AD: the governor's refusal is correct)
+**Status:** fixed on main: `f31d329` (follow-up: a joint set lowered for another reason than mic headroom gets its note too) and the base set it follows (worker-ui to confirm the base hash); verification pending: the loopback loud-room case (reconciled against git, 2026-12-27)
 **Found in:** loopback, default room, `9c6d9c6`; the CI gate run 51835163642 was red on it (worker-live's proof)
 **Affects:** US-001, US-005, US-014 (room-noise robustness: it must work in a normal noisy room, D-060/D-062); BUG-124 (same set)
 **Found by:** worker-live (the proof on `9c6d9c6`), via team-lead
@@ -2067,7 +2069,7 @@ Critical and high defects block DoD.
 ## BUG-127: In the normal monitor dock at 1440x780 the SPL block's last line (the calibration badge and notes) is cut off at the dock's bottom edge (2026-12-25)
 
 **Severity:** low-medium (a visible half-cut line on her real viewport; the block scrolls, so nothing is lost; it is the kind of defect the UI gate's screenshot check exists for, L-P20)
-**Status:** open (the fix is in worker-ui's current `lane/ui-main` set, with the Z variant, BUG-122 and BUG-125)
+**Status:** fixed on main: `de25c6b` (nothing in the normal dock's SPL block is shown half, ux-spec v1.176); verification pending: the UI gate's layout sweep (reconciled against git, 2026-12-27)
 **Found in:** the normal monitor dock at 1440x780, the SPL block: the line below the A / C / Z and Slow / Fast rows ("approx. dB SPL (from the cal file)" with the dBFS part, then the cal notes) is cut at the bottom edge of the dock
 **Affects:** US-002, US-010, US-015 (the SPL readout); related to BUG-111 (the compact strip at small heights, fixed) and BUG-100
 **Found by:** worker-ui (via team-lead); pre-existing
@@ -2096,7 +2098,7 @@ Critical and high defects block DoD.
 ## BUG-129: The ladder ends under the watchdog's stop code for every audio error, gate trips included, and a later error overwrites the earlier one (2026-12-25)
 
 **Severity:** low-medium (a mislabelled stop: no safety impact, but telemetry and texts then name the wrong cause)
-**Status:** open (worker-engine, its next small set; the UI's ordering logic on `lane/ui-main` `99f87af` stays as the display rule)
+**Status:** fixed on main: `ecf2eaa` (the ladder stops with the first adapter error's own code), with the UI texts `dd7f38a` and `8639f27`; verification pending: the gate's stop-reason scan (reconciled against git, 2026-12-27)
 **Found in:** `src/engine/ladder.js:293` (the AD's analysis)
 **Affects:** US-001, US-005 (the ladder's stop reasons); BUG-122 (readable stop texts), BUG-128
 **Found by:** the AD, via team-lead
@@ -2130,7 +2132,7 @@ Critical and high defects block DoD.
 ## BUG-131: The owner's real, correctly wired sub stopped with 'unexpected-speaker' live: the sub identity threshold of +10 dB is too strict for a full-band stimulus (2026-12-25)
 
 **Severity:** high (a live false stop on her real sub blocks her ladder; gate before her next live run)
-**Status:** to be fixed by DELETION (owner decision, 2026-12-25): the 'unexpected-speaker' stop is deleted completely, for mains and subs, on `lane/hotfix-sub` (worker-engine); the v1.133 retune (`lane/spec` `c2c92fa`) is withdrawn; no AD review for this fix (owner override): it lands on green CI plus the team lead's read of the diff
+**Status:** fixed by deletion on main: `8d4722a` (the 'unexpected-speaker' stop deleted completely), `e7ef037` (its texts and chips) and `2c337e1` (its tests); live verification (her real sub passes the ladder) pending her return (reconciled against git, 2026-12-27)
 **Found in:** the sub identity check in the ladder (engine-spec E-70c, EC-1); live 2026-12-25
 **Affects:** US-001, US-005 (the ladder over all speakers), US-025; the sub identity, SB-1 and the v1.125/v1.130 detection-limit bounds (the same threshold constant)
 **Found by:** the owner, live (via the audio engineer)
@@ -2191,6 +2193,10 @@ Critical and high defects block DoD.
 
 **Tests:** a worker test with a deliberate backlog: a subscribe posted behind it is handled within one chunk; the dropped count is reported; during a room-noise capture nothing is dropped, and dropping resumes after it.
 
+**Symptom in the sim (QE, 2026-12-26; owner worker-ui for the display side, low):** at sim speed 20x the dashboard's live spectrum never draws ("No sound from the mic yet"), because the live-analysis worker saturates and never sees the new spectrum subscription (worker-ui's finding; this is the same cause). At 1x and in loopback it draws. It is sim-only: her live page is not affected. The gate takes the dashboard screenshot from loopback instead (harness `e01a0fa`, landing in `83b65fd`). No separate defect: it is closed by the BUG-134 fix.
+
+**Second sim-only symptom (QE, 2026-12-26):** in the sim at sim speed 20x a Continuous take's loop count never moves ("0 loops after 84 s"), so `Finish take` never appears. At 1x it counts normally (3 loops in about 15 s). Same cause (the live worker starved at 20x). The harness runs Continuous at 1x by default from `lane/qe-harness` `6d02b8c` on. The BUG-134 fix closes it; her live page is not affected at 1x.
+
 ## BUG-135: On a slower machine (the GitHub runner) main blocks about 300 ms at the measurement start, the gate trips, and no take is stored (2026-12-26)
 
 **Severity:** high (anyone whose computer is about as slow as the runner cannot take a measurement: the ladder passes, then P1 stops every time; her Mac is fast enough, she measured on `8d4722a`, so her live sessions are not affected today)
@@ -2205,3 +2211,147 @@ Critical and high defects block DoD.
 **Expected:** no main-thread task of 150 ms or more at the measurement start on the runner without throttling; a take is stored.
 
 **Acceptance (team lead):** a take stored on CI unthrottled in S1 and S2; the capture comparison against her last good live numbers where possible; the paired 4x CPU profile against main.
+
+**Update (2026-12-26):** on main's `7b4b4c0` code, unthrottled on CI, takes were stored in 2 of 3 runs; run 51955440860 tripped the gate in S1 (345 ms) and S2 (226 ms) with 'gate-heartbeat-missed'. Better than before, not fixed: see BUG-136, whose acceptance is 3 of 3 runs.
+
+## BUG-136: The position watch's bandPresence FFTs run on the main thread in a catch-up burst; the 301 ms heartbeat gap trips the gate and S1's take is lost (2026-12-26)
+
+**Severity:** high (a take is lost on the CI runner without throttling; it is also a risk on her page under load)
+**Status:** fixed on main: `8c86943` (the position watch's and the chain check's presence correlations run in the engine worker, one check at a time), `1631a5a` and `16cabb2` (one window per call); verification pending: S1 unthrottled on CI, 3 of 3 runs (reconciled against git, 2026-12-27)
+**Found in:** `7b4b4c0`, S1 unthrottled on CI: the position watch's `bandPresence` FFTs (`position-watch.js:111-122` calling `presence.js:20`) run on the main thread in a catch-up burst, about 78 ms and 206 ms back to back. The 301 ms heartbeat gap trips the gate, and S1's take is lost. Source: worker-live's 1x trace in run 51951102787
+**Affects:** US-001, US-005 (multi-position measurement); related to BUG-095 and BUG-135 (main-thread work against the heartbeat)
+**Found by:** worker-live (via team-lead)
+**Owner:** worker-engine
+
+**Description:** the position watch catches up on several windows at once, and each `bandPresence` FFT runs synchronously on the main thread. Two back-to-back FFTs block the thread for about 280 ms, past the gate's heartbeat limit.
+
+**Fix direction:** move the analysis into the engine worker, or process one window per task, so the main thread never blocks long enough to miss the heartbeat. The safety layers stay unchanged.
+
+**Tests:** a take stored on CI unthrottled in S1 on the fixed hash; a unit test that the watch never runs more than one window's FFT per task; the paired heartbeat-gap profile against main (no gap of 200 ms or more).
+
+**Update (team lead, 2026-12-26): intermittent, about 1 in 3, on main's `7b4b4c0` code, unthrottled on CI.** Takes were stored in 2 of 3 runs. Run 51955440860 tripped the gate in both S1 (345 ms) and S2 (226 ms) with 'gate-heartbeat-missed' and no take stored. It is an improvement over the earlier main, which stored none, but it is not fixed. **The acceptance is now 3 of 3 runs** with a take stored in S1 and S2.
+
+## BUG-137: In the continuous take's live view the per-output delay reads about 0.375 ms (18 samples) higher than the stored take's arrival (2026-12-26)
+
+**Severity:** medium (display only: the stored take and the design are unaffected)
+**Status:** fixed on main: `47413b8` (the live delay is referred to the take's r = 0), `4218303` and `06b82b4` (the sim's one mic clock; a late estimator never reads before its first sample), with the tests; verification pending: the QE's gate (reconciled against git, 2026-12-27)
+**Found in:** the continuous take's live view, `lane/ui-cont` `7243812`, sim 'default' room
+**Affects:** US-032 (the live per-output view); engine-spec E-34 (peak arrival) and E-104 (drift)
+**Found by:** team-lead (via a sim check); the AE confirms that both numbers are E-34 peak arrivals by spec, so it is an offset bug in the live path
+**Owner:** worker-engine
+
+**Description:** the live per-output delay reads higher than the stored take's arrival for all three outputs: Tops L 10.38 against 10.0 ms, Tops R 10.98 against 10.6 ms, Sub 15.16 against 14.8 ms (an offset of about 0.375 ms, 18 samples). Two causes are suspected: the drift model's accumulated lag is not removed in the live path (it would grow by about 8 microseconds per second at 8 ppm), or a fixed 18-sample index offset.
+
+**Expected:** the live delay equals the stored take's arrival (E-34), with no offset and no growth over the take.
+
+**Tests:** a sim test that compares the live delay to the stored take's arrival for all outputs over a long take (the difference stays within one sample and does not grow); the drift case at 8 ppm.
+
+**Cosmetic follow-up (the UX, worker-ui):** the bare "+" for polarity in the right column should read "polarity +".
+
+## BUG-138: Since `c4894f5` the ladder's pink-unit rpc reply detached the engine worker's cache, so sim verify results may be wrong (2026-12-26)
+
+**Severity:** low (sim verify only; her real takes are not affected: each other service has its own worker, and live verify is refused)
+**Status:** fixed on main: `d2ffb4c` (the worker's pinkUnits reply carries copies), `c2a7da3` and `d6a95fa` (tests); the sim verify results made between `c4894f5` and these fixes must be re-run by the QE (reconciled against git, 2026-12-27)
+**Found in:** `services/verify.js` shares one engine client between the verify ladder and the verify measurement; since `c4894f5` (2026-12-26 01:27 +0100) the ladder's pink-unit rpc reply detached the engine worker's cache
+**Affects:** the verify flow in the sim (the QE's verify runs and rehearsals) between `c4894f5` and the landing of engine-prime
+**Found by:** team-lead (via worker-engine's engine-prime work)
+**Owner:** worker-engine (fixed); the QE re-runs the affected sim verify results
+
+**Description:** since `c4894f5` the reply of the ladder's pink-unit rpc detached the engine worker's cache. `services/verify.js` shares one engine client between the verify ladder and the verify measurement, so sim verify results between `c4894f5` and the engine-prime landing may be wrong. Her real takes are not affected: each other service has its own worker, and live verify is refused.
+
+**Action:** re-run the sim verify results made in that window; verify the fix with the engine-prime cache test.
+
+**Detail (worker-engine, agreed by the AD and team-lead):** `c4894f5` is "BUG-095: the ladder's pink units are built in the engine worker". Each ladder emptied the pink-unit cache of the engine worker it ran in, because the rpc reply transferred the cached units. A verify take whose unit keys matched a ladder unit was then analysed on an emptied unit: silently wrong, while the status stayed 'ok'. **Reach:** sim verify runs on the page only. Live verify is refused under every policy (D-046), and design takes, interim results and the live TF run in other workers, so they were not affected. **Action:** re-run the sim verify results made between `c4894f5` and the landing of `lane/engine-prime` (`c2a7da3`, the fix plus tests).
+
+## BUG-139: The golden `measurement-cont.json` no longer equals what the code generates (2026-12-26)
+
+**Severity:** low (a ToDo: the golden still validates, so it is not a blocker, but a golden that no longer matches the code stops guarding anything)
+**Status:** fixed on main: `8be3a86` (the measurement goldens regenerated deliberately); verification: the golden test passes on main (reconciled against git, 2026-12-27)
+**Found in:** `src/contracts/golden/measurement-cont.json`: it was made at `0e7affb`, before the estimator's CPU work (window ring, twiddles), which shifted the float noise floor; the committed golden differs from the generated one from line 83 on
+**Affects:** the contract tests for the continuous measurement (US-032, engine-spec section 14)
+**Found by:** the AD, via worker-engine
+**Owner:** worker-engine
+
+**Fix:** regenerate `src/contracts/golden/measurement-cont.json` deliberately, with a diff review (every changed value is explained by the estimator work, not by a behaviour change).
+
+**Tests:** the golden test passes against the regenerated file; the diff review is named in the commit.
+
+## BUG-140: `tests/test_hash.sh` uses a shared /tmp path, so two runs on the same hash delete each other's checkout (2026-12-27)
+
+**Severity:** low (a tooling defect: one run's cleanup deleted the QE's checkout in the middle of a gate)
+**Status:** open (the QE has worked around it with `/tmp/qe-harness-<hash>`)
+**Found in:** `tests/test_hash.sh`: it checks out into `/tmp/einmessen-test-<hash>` and removes the directory afterwards. Two agents testing the same hash share that path
+**Affects:** every test run through `tests/test_hash.sh` (the clean-checkout rule for tests); the QE's gates
+**Found by:** the QE, 2026-12-27 about 01:20Z on `c8c3d7a` ("not a git repository" in the middle of a gate), via team-lead
+**Owner:** the QE, or whoever owns `tests/test_hash.sh`
+
+**Description:** one run's cleanup deleted the QE's checkout mid-gate, because both runs used the same path for the same hash.
+
+**Fix:** make the path unique per run (for example `mktemp -d` with the hash in the name), and only remove what that run created.
+
+**Tests:** two concurrent runs of `tests/test_hash.sh` on the same hash do not interfere; the cleanup removes only its own directory.
+
+## BUG-141: At 4x CPU the gate trips about 20 s into a Continuous take: a uPlot rebuild blocks the main thread (2026-12-27)
+
+**Severity:** medium (a risk on slow machines only: at 1x every take is stored and there is no gap of 200 ms or more)
+**Status:** partly fixed: `23dd437` is on main (green CI and gate, worker-live's PASS); one frame at 4x CPU remains and is parked until the owner has tried the continuous take on her rig (it matters only on very slow machines)
+**Found in:** worker-live's run 52047275654 at 4x CPU, on `5b618ce` and `818f936`: about 20 s into a Continuous take, a 139 ms `FireAnimationFrame` task (a uPlot rebuild at `src/ui/plot/group.js:318`: axes and grid drawing, about 70 ms of native rendering) gives a 260 ms heartbeat gap, 'gate-heartbeat-missed', and no take stored. Main `e9b468a` also trips S1 at 4x, on a layout task
+**Affects:** US-032 (the live view of a continuous take); BUG-095, BUG-135 and BUG-136 (main-thread work against the heartbeat)
+**Found by:** worker-live (via team-lead)
+**Owner:** worker-ui
+
+**Description:** the plot rebuild during a live view blocks the main thread long enough to miss the heartbeat on a slow machine. **Correction (team lead):** the earlier statement that the 4x S1 failure was a harness timeout was wrong: it was this gate trip.
+
+**Fix direction:** avoid the full uPlot rebuild during a take (update the data, not the axes and grid, or split the draw over frames), and keep layout work small; the safety layers stay unchanged.
+
+**Tests:** the 4x CPU gate stores a take in S1 and S2 on the fixed hash, with no gap of 200 ms or more; a profile of the frame task against main.
+
+**Landed (worker-ui, via team-lead): `23dd437` on main.** Three changes: the panel set is stable during a continuous take, so there is no mid-take uPlot rebuild; the plot is built before the take plays; the plot's panels are built one per animation frame. The start click at 4x CPU went from 189 ms to 61.5 ms.
+
+**Parked:** one frame of about 122 ms at 4x CPU right after the click remains (about 30 ms on a normal machine): roughly 18 ms of the largest panel's uPlot build, about 33 ms of native layout and paint of the new view, and the dock spectrum draw, with a 272 ms gap. At 4x CPU, S1 still trips the gate there, as on main. At 1x every take is stored.
+
+**Options for later:** (1) worker-live's suggestion: build the panel without its first draw and draw on the next frame (uPlot's deferred-init form); (2) worker-ui's one-line step, kept locally as `826a49a` and not pushed: start the staggered build one frame later, so the new view's layout gets its own frame. **When to revisit:** only after the owner has tried the continuous take on her rig.
+
+## BUG-142: Flaky CI: unit shard 4 went silent for 28 minutes in the E-37a tests and was killed by the job timeout (2026-12-27)
+
+**Severity:** low (flaky CI; the re-run passed)
+**Status:** open (worker-engine, low priority)
+**Found in:** CI run 52053073766 on `8abff49`, attempt 1, job `unit (4)`: the job went silent at 03:53:22, about 1.5 minutes in. Its last line was the E-37a v1.129 test "a deliberate 3-sample jump in one block of a clean signal is still timed and reported". No per-test timeout (300 s) was reported. The 30-minute job timeout killed it at 04:21:54, and the runner then killed 2 orphan node processes. The same shard normally takes about 4 minutes, and it passed on the re-run (attempt 2, 04:28)
+**Affects:** BUG-109 (CI timing tests); the CI gate and the lane reports
+**Found by:** the CM, at team-lead's request
+**Owner:** worker-engine
+
+**Description:** a test file in shard 4 never finished, probably near the E-37a tests. worker-ui checked that the `8abff49` UI tests exit cleanly. The per-test timeout did not fire, so the hang is outside a test body or in a test that does not use the timeout.
+
+**Fix direction:** find the file that never finishes (run shard 4 repeatedly in CI with per-file logging), and make it finish or time out; consider a per-file timeout shorter than the 30-minute job timeout.
+
+**Tests:** shard 4 passes repeatedly in CI (for example 10 runs in a row); a hung file ends with a named timeout and not a silent job.
+
+## BUG-143: The per-row name check in the rehearsal expects a live-view row for every session output, so a partial take would fail falsely (2026-12-27)
+
+**Severity:** low (a harness ToDo; no take is partial today)
+**Status:** open (no hurry; it can ride with the QE's next harness change)
+**Found in:** `tests/e2e/rehearsal_page.py`: the per-row name check expects a live-view row for every output of the session
+**Found by:** the AD, on `lane/qe-harness` `d5bf9be`, via team-lead
+**Owner:** the QE
+
+**Description:** if a rehearsal take ever plays only some outputs, the check would falsely fail the outputs that have no row.
+
+**Fix:** check only the rows that the take shows (the outputs the take plays).
+
+**Tests:** a rehearsal take that plays a subset of the outputs passes the row check; a missing row for an output that the take does play still fails.
+
+## BUG-144: A Continuous take is refused with 'chain-attestation-required' when the ladder confirms above -35 dBFS, even after the sequence attestation (2026-12-27)
+
+**Severity:** high (in her room the ladder confirms above -35 dBFS, so she would be refused, or asked for a chain check at every start; Blocks is unaffected)
+**Status:** open (gate before the Continuous default reaches her)
+**Found in:** main `78e68bb` (the QE's loopback run, noisy room): `#takeAttestation` (`adapter.js:936`) covers the program kinds 'pink', 'pink-set' and 'plan', but not 'cont'
+**Affects:** US-032 (the Continuous take), US-020 (one attestation for the sequence); the Continuous default
+**Found by:** the QE (via team-lead)
+**Owner:** worker-engine
+
+**Description:** when the ladder confirms above -35 dBFS, a Continuous take is refused with 'chain-attestation-required', even after the one sequence attestation. The simulator did not catch it, because its rooms confirm at -50 dBFS.
+
+**Fix direction:** the sequence attestation covers the 'cont' program kind the way it covers 'plan' (the same rule, no new refusal); the owner's rule is one attestation for the sequence.
+
+**Tests:** the QE adds a sim room whose ladder confirms above -35 dBFS; a Continuous take after one sequence attestation in that room starts and is stored; Blocks in the same room still passes.

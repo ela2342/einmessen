@@ -179,13 +179,26 @@ def _check_controls_once(page, view, specs, check):
     return probs + check_raw_codes(page, view, check) + check_no_rew(page, view, check) + check_no_timed_ladder(page, view, check)
 
 
+TIP_OPEN_JS = "() => { const t = document.getElementById('tooltip'); return !!t && !t.hidden && getComputedStyle(t).display !== 'none'; }"
+
+
+def park_mouse(page, w, h):
+    """Move the mouse where no tooltip opens (the #tooltip stays hidden); never Esc (Esc is STOP). → True if parked clean."""
+    # off the nav bar and the tool bars (their buttons carry tooltips); wait past the tooltip's open delay before judging
+    for x, y in ((1, h - 1), (w - 2, h - 1), (w // 2, h - 1), (1, h // 2), (w - 2, h // 2)):
+        page.mouse.move(x, y); page.wait_for_timeout(900)
+        if not page.evaluate(TIP_OPEN_JS):
+            return True
+    return False
+
+
 def shoot(page, label, view, restore=(1440, 900)):
     """Screenshot `view` at every size in SIZES (full viewport), then restore the viewport. → the file paths."""
     d, out = screens_dir(), []
     for w, h in SIZES:
         page.set_viewport_size({"width": w, "height": h})
-        page.mouse.move(w - 2, h // 2)                                   # no hover tooltip left over from the trial clicks (no Esc: Esc is STOP)
-        page.wait_for_timeout(400)
+        if not park_mouse(page, w, h):                                   # no hover tooltip left over from the control checks
+            print(f"WARN  screenshot {label}-{view} {w}x{h}: a tooltip is still open")
         p = os.path.join(d, f"{label}-{view}-{w}x{h}.png"); page.screenshot(path=p); out.append(p)
     page.set_viewport_size({"width": restore[0], "height": restore[1]}); page.wait_for_timeout(200)
     return out
@@ -300,7 +313,7 @@ SETUP = STOP + [("safety check / close audio", lambda p: p.locator("[data-testid
                 ("ladder start", _tid("ladder-start"), "present"),
                 ("Highest level (details)", _tid("highest-level"), "present")] + SLM
 MEASURE = STOP + [("measure start", _tid("measure-start"), "present"), ("positions list", lambda p: p.get_by_role("listbox", name="Positions"), "present"),
-                  ("blocks", _tid("blocks"), "present")] + SLM
+                  ("blocks (Blocks) or the Method switch (Continuous: no block count)", lambda p: p.locator("[data-testid=blocks]:visible, [data-testid=measure-method]:visible"), "present")] + SLM
 RESULT = STOP + [("Keep", _tid("keep"), "enabled"), ("Discard", _tid("discard"), "enabled")]
 DESIGN = STOP + [("design variant chips", lambda p: p.locator("[data-testid^=variant-]:visible"), "present"),
                  ("design plot", _tid("design-plot"), "present"), ("design prediction", _tid("design-prediction"), "present")]

@@ -72,6 +72,16 @@ export function takeValidity(session, m) {
 }
 
 /** Plain-language reason line for an invalid take (engine reasons use driver ids; show names). */
+/** #27 (ux-spec v1.194): the notes of a take against the current setup (takeState notes; nothing invalidates). */
+export function takeNotes(session, m) { const v = m ? takeValidity(session, m) : null; return (v && v.notes) || []; }
+/** ux-spec v1.194: the chain-gain note of one takeState note ({ code: 'chain-gain-changed', driverId, fromDb, toDb }). */
+export function chainGainNoteText(n, session) {
+  if (!n || n.code !== 'chain-gain-changed') return null;
+  const d = (sessionTopology(session)?.drivers || []).find((x) => x.id === n.driverId);
+  const db = (v) => (Number.isFinite(v) ? `${v < 0 ? '−' : ''}${Math.abs(v).toFixed(1)}` : 'none');
+  return `ⓘ The chain gain entered for ${(d && d.name) || n.driverId || 'a driver'} changed since this take (${db(n.fromDb)} → ${db(n.toDb)} dB). The take is still used as measured. If the amplifier chain itself changed, measure again: the take's levels reflect the old setting.`;
+}
+
 export function takeInvalidText(v, session) {
   if (!v || v.state !== 'invalid') return null;
   const names = new Map((sessionTopology(session)?.drivers || []).map((d) => [d.id, d.name || d.id]));

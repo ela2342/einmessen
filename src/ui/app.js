@@ -44,6 +44,7 @@ import { createMeasureService } from './services/measure.js';
 import { createLadderService } from './services/ladder.js';
 import { createRoomNoiseService } from './services/roomnoise.js';
 import { createLiveTfService } from './services/livetf.js';
+import { createContService } from './services/cont.js';   // ux-spec §10.3.6 (D-070)
 import { createVerifyService } from './services/verify.js';
 import { createTracesService } from './services/traces.js';
 import { engine } from './services/engine.js';
@@ -217,6 +218,8 @@ async function boot() {
   services.traces = createTracesService({ store, db, toast });   // §14 reference traces (snapshots)
   services.liveTf = createLiveTfService({ store, audio: services.audio, getEngine: engine, getLadder: () => services.ladder && services.ladder.current(),
     getLive: () => services.live && services.live.engineLive });
+  services.cont = createContService({ store, audio: services.audio, getEngine: engine, getLadder: () => services.ladder && services.ladder.current(),
+    getLive: () => services.live && services.live.engineLive, getClient: () => services.measure.engineClient(), measure: services.measure });
   services.audio.onWatchdog(() => services.ladder.invalidate('watchdog'));
   // level checks use the run handle when it's still valid for this channel (the engine re-checks it)
   services.audio.setLadderSource((kind, out) => ladderHandleFor(services.ladder.current(), out,

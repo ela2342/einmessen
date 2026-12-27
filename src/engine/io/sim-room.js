@@ -279,7 +279,7 @@ export class MicStream {
         convs.push(new LazyConv((o, m) => { const x = new Float64Array(m); for (let i = 0; i < m; i++) { const k = o + i; x[i] = k < buf.length ? buf[k] * p.gainAt(k) : 0; } return x; }, total, h));
       }
       const len = convs.length ? Math.max(...convs.map((c) => c.out.length)) : 1;
-      return { r0: p.r0, convs, acc: new Float64Array(len), accDone: 0, noise: pi === 0, prog: p.buffers.size > 0 };
+      return { r0: p.r0, off: p.off ?? 0, convs, acc: new Float64Array(len), accDone: 0, noise: pi === 0, prog: p.buffers.size > 0 };
     });
     this.nz = null; this.nzBlock = -1;
   }
@@ -305,9 +305,11 @@ export class MicStream {
       const j = this.pos;
       let v = 0, ok = true;
       for (const p of this.parts) {
+        // r: frames since the drift ORIGIN (the playback chain's first sample, sim.js); off: this playback's own start re
+        // that origin (0 for a single program; a continuation's offset) — one continuous mic clock across a chain
         const r = p.r0 + j;
         let shift = 0; for (const s of ins) if (r >= s.atS * fs) shift += s.samples;
-        const t = (r - shift) / (1 + eps);
+        const t = (r - shift) / (1 + eps) - p.off;
         if (!p.convs.length) continue;
         const need = Math.min(p.acc.length - 1, Math.ceil(t) + this.hw);
         if (need >= 0 && need >= p.accDone && !this.#accReady(p, need, deadline)) { ok = false; break; }

@@ -88,12 +88,6 @@ const T = {
     text: (p) => `A manual delay/polarity is stored for “${p.d ?? '—'}”, but no driver in Speakers & routing has that name or id, so the design ignores it. Remove it, or set it again on the right driver.`,
     action: { label: 'Open manual alignment', kind: 'manual-alignment' },
   },
-  'alignment-band-empty': {
-    sev: 'error',
-    parse: (s) => ({ d: pick(/alignment-band-empty: (\S+) at/, s), fc: pick(/ at ([\d.]+) Hz:/, s) }),
-    text: (p, c) => `Automatic alignment of ${c.nameOf(p.d)} at ${hz(p.fc)} isn't possible: too little valid band near the crossover. Set delay and polarity manually.`,
-    action: { label: 'Set alignment manually', kind: 'manual-alignment' },
-  },
   'band-clipped-stimulus-hp': {
     sev: 'warning',
     parse: (s) => ({ d: pick(/driver (\S+) /, s), f: pick(/starts at ([\d.]+) Hz/, s) }),
@@ -119,9 +113,9 @@ const T = {
     sev: 'warning', parse: (s) => ({ trim: pick(/cut-only-trim-excessive:\D*?([\d.]+)\s*dB/, s) }),
     text: (p, c) => { const t = p.trim !== null && p.trim !== undefined ? num(Math.abs(Number(p.trim)), 1) : Number.isFinite(c.trimDb) ? num(Math.abs(c.trimDb), 1) : '—'; return `The filters needed ${t} dB of trim to stay cut-only, more than 3 dB, which is unusual. Everything plays ${t} dB quieter as a result. The export is fine, because every filter is still cut-only; a longer latency (pre-delay) or turning the phase correction off usually makes the trim smaller.`; },
   },
-  'alignment-skipped': {   // ux-spec v1.192 (replaces alignment-band-empty once design.py emits it)
+  'alignment-skipped': {   // ux-spec v1.192; a stored result's older 'alignment-band-empty' reads the same (aliased below)
     sev: 'warning',
-    parse: (s) => ({ d: pick(/alignment-skipped: (\S+) at/, s), fc: pick(/ at ([\d.]+) Hz/, s), reason: pick(/ Hz:\s*([^;.]+)/, s) }),
+    parse: (s) => ({ d: pick(/alignment-(?:skipped|band-empty): (\S+) at/, s), fc: pick(/ at ([\d.]+) Hz/, s), reason: pick(/ Hz:\s*([^;.]+)/, s) }),
     text: (p, c) => `${c.nameOf(p.d)} at ${hz(p.fc)} isn't aligned automatically (${p.reason || 'too little valid band near the crossover'}), so it plays with no extra delay and normal polarity. Set delay and polarity manually if you want them.`,
     action: { label: 'Set alignment manually', kind: 'manual-alignment' },
   },
@@ -149,8 +143,12 @@ const T = {
   },
   'level-unmatched': {   // ux-spec v1.198; design.py: "level-unmatched: c<k> (<driver ids>): …" (design-notes 6fe9708)
     sev: 'warning', parse: (s) => ({ drivers: (pick(/level-unmatched:\s*\S+\s*\(([^)]*)\)/, s) || '').split(',').map((x) => x.trim()).filter(Boolean) }),
-    text: (p, c) => `${p.drivers.length ? [...new Set(p.drivers.map((d) => c.nameOf(d)))].join(' + ') : 'A speaker'}: none of its drivers could be heard in its level band (all of them lie below their protection high-pass), so its level is set from the quietest of the other speakers (or left at 0 dB if there are none), not from its own measurement. Check the protection high-pass and the crossover in Speakers & routing.`,
+    text: (p, c) => `${(p.drivers.length && c.speakerName && c.speakerName(p.drivers)) || (p.drivers.length ? [...new Set(p.drivers.map((d) => c.nameOf(d)))].join(' + ') : 'A speaker')}: none of its drivers could be heard in its level band (all of them lie below their protection high-pass), so its level is set from the quietest of the other speakers (or left at 0 dB if there are none), not from its own measurement. Check the protection high-pass and the crossover in Speakers & routing.`,
     action: { label: 'Open Setup → Speakers', kind: 'setup-speakers' },
+  },
+  'chain-gain-changed-since-take': {   // #27 (ux-spec v1.194): built by the UI from takeState notes ("<code>: <pos>: <text>")
+    sev: 'info', parse: (s) => ({ pos: pick(/chain-gain-changed-since-take:\s*([^:]+):/, s), t: pick(/chain-gain-changed-since-take:\s*[^:]+:\s*(.*)$/, s) }),
+    text: (p) => `${p.pos ? `${p.pos}: ` : ''}${p.t || ''}`,
   },
   'bass-weighting-skipped': {   // ux-spec v1.192
     sev: 'warning', text: () => 'Bass from head cluster is on, but there are fewer than 3 cluster positions including the main listening position, so the bass uses the plain average of all positions.',
@@ -258,4 +256,5 @@ export function designIssue(raw, ctx = {}) {
   return { code, sev: t.sev, text: t.text(p, c, s0), short: t.short || null, raw: String(raw ?? ''), action };
 }
 
+T['alignment-band-empty'] = T['alignment-skipped'];   // results stored before design-notes (main 920b677)
 export const ISSUE_CODES = Object.keys(T);

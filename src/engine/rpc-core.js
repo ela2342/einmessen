@@ -1,11 +1,16 @@
 // Engine RPC handlers, shared by the module worker (worker.js) and the inline client (Node, tests). Pure: no Worker,
 // DOM or WebAudio. Protocol (architecture §3.4): { id, op, args } → { id, ok, result | error }, plus { id, progress }.
 
-import { analyse, AnalysisError } from './analysis.js';
+import { analyse as analyseHadamard, AnalysisError } from './analysis.js';
+import { analyseCont } from './cont/take.js';
+import { contPrepareWork } from './cont/prepare.js';
+// §3.3a: the plan's method picks the analysis (absent ⇒ 'hadamard'); both return the same internal result shape
+const analyse = (rec, plan, opts) => (plan?.method === 'cont' ? analyseCont(rec, plan, opts) : analyseHadamard(rec, plan, opts));
 import { toMeasurement } from './result.js';
 import { CaptureAssembler } from './io/capture-assembler.js';
-import { InterimAnalyser } from './interim.js';
-import { runLadderDsp, warmLadderDsp, ladderPinkUnits } from './ladder-dsp.js';
+import { InterimAnalyser, stimulusSpectrum, programSpectrum } from './interim.js';
+import { pinkProgram } from './io/adapter.js';
+import { runLadderDsp, warmLadderDsp, ladderPinkUnits, ladderShapeChecks, fftPlans } from './ladder-dsp.js';
 
 /** Collect the ArrayBuffers of all typed arrays in a value (for postMessage transfer lists), deduplicated. */
 export function transferablesOf(value, out = new Set()) {
@@ -39,6 +44,22 @@ export function createEngineCore() {
     warm(_id, { fs }) { return warmLadderDsp(fs); },
     /** BUG-095: the ladder's periodic pink units (pure, deterministic), so the main thread doesn't build them during a ramp. */
     pinkUnits(_id, { params }) { return ladderPinkUnits(params); },
+    /** BUG-095: the governor's E-12a shape check of the ladder's pink units, run here (ladder-dsp.js ladderShapeChecks). */
+    shapeChecks(_id, { params }) { return ladderShapeChecks(params); },
+    /** BUG-095 (the Continuous start click at ×4): the continuous sequence and its shape verdicts, built here (cont/prepare.js). */
+    contPrepare(_id, args) { return contPrepareWork(args); },
+    /** BUG-095: FFT plan tables built here and handed to the main thread (fft.js primeFftPlan), so it builds none at the ladder start. */
+    fftPlans(_id, { sizes }) { return fftPlans(sizes); },
+    /** BUG-095 (worker-live, 974c842: ≈ 50 ms unthrottled at the measurement start): the interim display's stimulus spectrum. */
+    stimulusSpectrum(_id, { plan }) { return stimulusSpectrum(plan); },
+    /**
+     * BUG-095 (worker-live, ×4: the dock's pink-line shape, a 245 ms main-thread task): the 1/3-octave spectrum of a pink
+     * program, exactly programSpectrum(pinkProgram(…)), computed here. Display only: the program is built only to measure
+     * it, never played. → { [out]: { fHz, dbfs } } (fresh arrays; transferring them detaches no cache).
+     */
+    pinkSpectrum(_id, { out, levelDbfsRms, stimulusHpHz = null, durationS = 2, sampleRate = 48000 }) {
+      return programSpectrum(pinkProgram({ out, levelDbfsRms, durationS, stimulusHpHz, sampleRate }));
+    },
     /** args: { recording: Float32Array, plan, meta } → Measurement without ids (status 'ok' | 'invalid'). */
     async analyse(id, { recording, plan, meta = {}, testHooks }, progress) {
       const signal = { aborted: false };
