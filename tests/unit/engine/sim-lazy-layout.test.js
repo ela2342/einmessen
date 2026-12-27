@@ -9,6 +9,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { lazyLayoutBuffer, needFrames, filledFrames, LAZY_FILL_FRAMES, ROOMS, SimRoom, MicStream } from '../../../src/engine/io/sim-room.js';
 import { renderLayout, freezeLayout } from '../../../src/engine/io/layout-player-core.js';
+import { contProgram } from '../../../src/engine/io/adapter.js';
 import { createSimAdapter } from '../../../src/engine/io/sim.js';
 import { simpleTopology } from '../../../src/engine/io/topology-guard.js';
 import { contPlanFromLadder, startContinuous, CONT_FIRST_CHUNK_MIN_S } from '../../../src/engine/cont/session.js';
@@ -132,4 +133,31 @@ test('the recorder (MicStream) and SimRoom.render fill a lazy buffer themselves:
   const short = 3 * fs, l3 = freezeLayout({ period: per, phase: 5, frames: short, segments: [{ start: 0, end: short, gain: 1 }] });
   const ra = room.render(new Map([[0, lazyLayoutBuffer(l3)]]), 0, fs), rb = room.render(new Map([[0, renderLayout(l3)]]), 0, fs);
   assert.ok(bytes(ra).equals(bytes(rb)), 'SimRoom.render: bit-identical');
+});
+
+test('SP-9/SP-11 (AD): the sim plays a private copy of each layout period — writing into checked.layouts after play() changes nothing it renders later', { timeout: 120000 }, async () => {
+  const a = createSimAdapter({ room: 'ideal', speed: 20 });
+  await a.open();
+  const chans = [{ out: 0, kind: 'main' }, { out: 1, kind: 'main' }];
+  a.governor.arm(a.deviceKey(), { topology: simpleTopology(chans) });
+  let restore = [];
+  try {
+    const ladder = await withLadder(a, chans);
+    const plan = contPlanFromLadder(ladder, [0, 1]);
+    const pb = a.play(contProgram({ plan, durationS: 20 }), { ladder });
+    try {
+      const checked = a.outputTap, played = a._lastPlayed().buffers;
+      const expected = new Map([...checked.layouts].map(([k, lay]) => [k, renderLayout({ ...lay, period: lay.period.slice() })]));
+      const f = pb.startFrame + 10 * fs, before = [0, 1].map((o) => a.outputSample(o, f));
+      // the attack: scribble over the checked program's periods (they may be shared caches: restored afterwards)
+      restore = [...checked.layouts.values()].map((lay) => [lay.period, lay.period.slice()]);
+      for (const lay of checked.layouts.values()) lay.period.fill(0.9);
+      for (const [k, b] of played) {
+        assert.ok(filledFrames(b) < b.length, 'still mostly unfilled when the attack happens');
+        needFrames(b, b.length);
+        assert.ok(bytes(b).equals(bytes(expected.get(k))), `output ${k}: the later fills render the checked period, not the scribbled one`);
+      }
+      assert.deepEqual([0, 1].map((o) => a.outputSample(o, f)), before, 'output samples unchanged');
+    } finally { pb.stop(); }
+  } finally { for (const [p, copy] of restore) p.set(copy); a.stopAll?.(); await a.close(); }
 });

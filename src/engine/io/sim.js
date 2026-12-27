@@ -210,7 +210,9 @@ export function createSimAdapter(opts = {}) {
     // LAYOUT program's outputs are filled on demand from its layouts (sim-room.js lazyLayoutBuffer; every reader below calls
     // needFrames first), never all at once here. opts.materialiseLayouts (tests only): the old whole render, for the check.
     const lazy = checked.layouts && !checked.periodLoop && !opts.materialiseLayouts;
-    const program = { ...checked, buffers: new Map(lazy ? [...checked.layouts].map(([k, lay]) => [k, lazyLayoutBuffer(lay)])
+    // AD (SP-9/SP-11, private copies): the layout's period is copied here — one period per output, not the chunk — so a
+    // later write into checked.layouts' periods never changes what the sim renders, captures or judges
+    const program = { ...checked, buffers: new Map(lazy ? [...checked.layouts].map(([k, lay]) => [k, lazyLayoutBuffer({ ...lay, period: lay.period.slice() })])
       : [...checked.buffers].map(([k, v]) => [k, checked.periodLoop ? loopBuffer(v, checked.periodLoop.phase, checked.playFrames) : Float32Array.from(v)])) };
     let resolveDone;
     const pb = {
