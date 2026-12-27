@@ -106,13 +106,6 @@ test('E-70e EE-3: an emergence to 0 < m < +10 is NOT an onset (documented, accep
 });
 
 // ---- L4–L8 ------------------------------------------------------------------------------------------------------------
-test('E-70e L4: a tweeter-band response on the SUB output in the L1 room → unexpected-speaker at the first present check ≥ −40', T, async () => {
-  const tweeterOnSub = { delayMs: 10, gain: 10 ** (gFor(-10) / 20), filters: [{ type: 'hp', fHz: 3000 }] };
-  const { r } = await ladder(room({ 2: tweeterOnSub }), { outs: [2], kinds: { 2: 'sub' }, hp: { 2: 22 } });
-  assert.equal(codeOf(r), 'unexpected-speaker', `${codeOf(r)}: ${r.message ?? ''}`);
-  if (Number.isFinite(r.levelDbfs)) assert.ok(r.levelDbfs >= -40 - 0.7, `judged at ≥ −40 (${r.levelDbfs})`);
-});
-
 test('E-70e L5: a dead path in the L1 room → ladder-no-signal at −35 (+0.7), never earlier, never a sudden-onset/nonlinear stop', T, async () => {
   const { r, trace } = await ladder(room({}));
   assert.equal(codeOf(r), 'ladder-no-signal', `${codeOf(r)}: ${r.message ?? ''}`);

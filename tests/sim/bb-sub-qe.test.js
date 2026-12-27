@@ -1,5 +1,4 @@
-// QE AD §103 (low, availability; worker-engine 2026-12-24): SB-1 judges a 'sub' on a BLACK-BOX output from the first check
-// (1–4 kHz present (2 consecutive) with the sub band absent, or D = C(40–120) − C(1–4 kHz) < +10 → 'unexpected-speaker').
+// QE AD §103 (low, availability; worker-engine 2026-12-24): (the speaker-type stop was deleted, owner 2026-12-25)
 // A REAL sub (the e70e-sub-qe model) on a black-box output must confirm in the noisy rooms, with no false 'unexpected-speaker'.
 // Rooms: the D-060 live room (pink, 1 Hz ±9 dB, −72) and an LF rumble room (red, 0.5 Hz ±9 dB, −66) — the sim has one noise
 // source, so the E-70e L1 two-component room is approximated by these two. Black-box outputs are capped at −35 (BB-1).
@@ -47,14 +46,3 @@ for (const [name, noise] of [['live room', LIVE_NOISE], ['rumble room', RUMBLE]]
 }
 
 // the rule must still catch a real wrong speaker: a MAIN (full range) played on the black-box 'sub' output
-test('AD §103 SB-1 still stops: a full-range speaker on the black-box sub output → unexpected-speaker', async () => {
-  const governor = new SafetyGovernor({ policy: STRICT_POLICY, attestationFetch: async () => null });
-  const a = createSimAdapter({ room: { driftPpm: 8, noise: LIVE_NOISE, channels: { 2: { ...MAIN, gain: 10 ** (-35 / 20) } } }, speed: 10, governor });
-  await a.open();
-  governor.arm(a.deviceKey(), { topology: blackBoxTopology([{ out: 0 }, { out: 2, kind: 'sub' }]) });
-  try {
-    const plan = buildPlan({ channels: [{ out: 0, role: 'Out 1', kind: 'main' }, { out: 2, role: 'Out 3', kind: 'sub' }], levelDbfsRms: -35 });
-    const r = await runLevelLadder({ adapter: a, client: createEngineClient({ mode: 'inline' }), channels: plan.channels.filter((c) => c.out === 2), levelDbfsRms: -35 });
-    assert.ok(r.code === 'unexpected-speaker' || r.channels?.[2]?.verdict === 'unexpected-speaker', JSON.stringify({ code: r.code, msg: r.message }));
-  } finally { await a.close(); }
-});

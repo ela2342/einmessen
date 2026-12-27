@@ -7,7 +7,8 @@ export class MockSafetyError extends Error {
   constructor(code, message) { super(message || code); this.name = 'SafetyError'; this.code = code; }
 }
 
-const STRICT = Object.freeze({ kind: 'strict', capDbfsRms: -35, channels: [0, 1, 2], signalTypes: ['pink', 'multinoise'], outputLabelPatterns: ['^BlackHole'] });
+// D-068 (BUG-112): no device-name or channel-count rule, neutral device labels
+const STRICT = Object.freeze({ kind: 'strict', capDbfsRms: -35, channels: [0, 1, 2], signalTypes: ['pink', 'multinoise'] });
 
 export function createMockAdapter() {
   const listeners = { state: new Set(), error: new Set(), devicechange: new Set(), playing: new Set(), held: new Set() };
@@ -25,7 +26,6 @@ export function createMockAdapter() {
       if (!STRICT.signalTypes.includes(program.signalType)) return new MockSafetyError('signal-type', `signal type ${program.signalType} not allowed`);
       for (const ch of program.channels) if (!STRICT.channels.includes(ch)) return new MockSafetyError('channel-not-allowed', `output channel ${ch + 1} is not allowed by the strict policy (channels 1–3 only)`);
       for (const l of Object.values(program.levelsDbfs)) if (l > STRICT.capDbfsRms + 1e-9) return new MockSafetyError('level-above-cap', `level ${l} dBFS above the cap ${STRICT.capDbfsRms}`);
-      if (!new RegExp(STRICT.outputLabelPatterns[0]).test(open.outputLabel)) return new MockSafetyError('output-not-allowed', `output "${open.outputLabel}" is not allowed by the strict policy (BlackHole only)`);
       if (!(program.maxDurationS > 0 && program.maxDurationS <= 120)) return new MockSafetyError('duration', 'maxDurationS must be 0 < d ≤ 120 s');
       return null;
     },
@@ -35,8 +35,8 @@ export function createMockAdapter() {
     governor,
     async listDevices() {
       return {
-        outputs: [{ id: 'mock-bh16', label: 'BlackHole 16ch (mock)' }, { id: 'mock-usb', label: 'USBStreamer (mock)' }],
-        inputs: [{ id: 'mock-umik', label: 'UMIK-1 (mock)' }],
+        outputs: [{ id: 'mock-bh16', label: 'Audio interface A (mock)' }, { id: 'mock-usb', label: 'Audio interface B (mock)' }],
+        inputs: [{ id: 'mock-umik', label: 'Measurement mic (mock)' }],
       };
     },
     async open({ outputId, inputId }) {

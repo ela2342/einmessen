@@ -59,7 +59,7 @@ test('one channel unrouted → that channel quality.arrival no-signal, the other
   assert.ok(r.warnings.includes('channel-low-level'));
 });
 
-test('E-25 v1.28/v1.30: noise +5 and +10 dB above the mic signal (8 ppm drift) → analysed with a correct ε or refused with the drift text — never clock-discontinuity; E-26c unverified when the slip test is unreliable', () => {
+test('E-25 v1.28/v1.30: noise +5 and +10 dB above the mic signal (8 ppm drift) → analysed with a correct ε or refused with the drift text — never clock-discontinuity; an inconclusive slip test is a warning, not unverified (hotfix-slip)', () => {
   const room = { driftPpm: 8, channels: ROOM.channels };
   const truth = (1 / (1 - 8e-6) - 1) * 1e6;
   for (const [db, seed] of [[5, 1], [10, 2], [10, 3]]) {
@@ -74,7 +74,7 @@ test('E-25 v1.28/v1.30: noise +5 and +10 dB above the mic signal (8 ppm drift) �
     assert.ok(Math.abs(r.driftPpm - 8) < 0.5 || Math.abs(r.driftPpm - truth) < 0.5, `+${db} dB seed ${seed}: ε ${r.driftPpm}`);
     assert.ok(r.warnings.includes('low-mic-snr'));
     assert.equal(r.verification, r.verificationReasons.length ? 'unverified' : 'verified');
-    if (r.warnings.includes('slip-detection-unreliable')) assert.equal(r.verification, 'unverified');
+    assert.ok(!r.verificationReasons.some((x) => /^slip-detection-unreliable/.test(x)), `+${db} dB seed ${seed}: an inconclusive slip test is a note only (hotfix-slip)`);
   }
 });
 
@@ -104,4 +104,24 @@ test('slip location (AE/QE): a 1-sample slip at 0.6·recFrames → clock-discont
   assert.ok(a <= tSlip && tSlip <= b, `slip at ${tSlip.toFixed(2)} s, interval [${a.toFixed(2)}, ${b.toFixed(2)}]`);
   assert.ok(b - a <= (2 * tl.segSamples + tl.L) / 48000 + 0.01, 'at most from the window before to the window after');
   assert.match(err.message, new RegExp(`between t = ${a.toFixed(2)} s and ${b.toFixed(2)} s`));
+});
+
+test('hotfix-slip (owner at the rig, 2026-12-26): a slip-free take whose slip test is inconclusive is verified, with the warning as a note', () => {
+  // noisy lags, no slip: the first slip-free run (B = 3) whose E-26/E-26b test is inconclusive (σ_common > 0.1 or no pair verdict)
+  const plan = buildPlan({ channels: chans, blocks: 3 }), prog = buildProgram(plan), tl = timeline(plan);
+  const clean = new SimRoom({ ...ROOM, driftPpm: 8.6, clip: false }).render(prog.buffers, -tl.preroll, tl.recFrames, (i) => fadeGainAt(prog.fade, i));
+  let s = 0; for (let i = tl.preroll; i < tl.preroll + tl.playFrames; i++) s += clean[i] * clean[i];
+  const sigRms = Math.sqrt(s / tl.playFrames), tried = [];
+  let hit = null;
+  for (const db of [10, 15, 20]) for (const seed of [41, 42, 43, 44]) {
+    if (hit) break;
+    const rec = Float32Array.from(clean), nz = coloredNoise(rec.length, sigRms * 10 ** (db / 20), 'white', 300 + seed);
+    for (let i = 0; i < rec.length; i++) rec[i] += nz[i];
+    let r = null; try { r = analyse(rec, plan); } catch (e) { tried.push(`+${db}/${seed}: ${e.code}`); continue; }
+    tried.push(`+${db}/${seed}: ${r.warnings.join(',')}`);
+    if (r.warnings.includes('slip-detection-unreliable')) hit = { r, db, seed };
+  }
+  assert.ok(hit, `no inconclusive slip test produced: ${tried.join(' | ')}`);
+  assert.equal(hit.r.verification, 'verified', `+${hit.db} dB seed ${hit.seed}: reasons ${hit.r.verificationReasons}`);
+  assert.deepEqual(hit.r.verificationReasons, []);
 });

@@ -1,6 +1,6 @@
 // US-007 Live TF view in Measure (ux-spec §13.3): magnitude faded by coherence, coherence panel, phase (bulk delay
-// removed), ETC tab; start / +120 s / auto-stop; the inspector has source, averaging (+ Reset), smoothing.
-// AD §24: extendFromButton() only in the +120 s onClick (EX-1); userAction() only on deliberate clicks/changes (EX-2).
+// removed), ETC tab; start / stop (it runs until stopped: the engine continues it itself); the inspector has source,
+// averaging (+ Reset), smoothing.
 
 import { html } from '../html.js';
 import { sourceLine } from '../sourceline.js';   // ux-spec §3.9.1/§3.9.2
@@ -8,13 +8,11 @@ import { useEffect, useMemo, useState } from 'preact/hooks';
 import { useStore, services, store } from '../context.js';
 import { Button, Msg } from './ui.js';
 import { StartButton } from './safety.js';
-import { ChainCheck } from './chaincheck.js';   // D-056 (b): each +120 s above −35 is a new start
 import { PlotStack } from '../plot/stack.js';
 import { FREQ_PRESETS, levelMatchOffset, interpLog } from '../plot/data.js';
-import { num, clock, ms as fmtMs } from '../format.js';
+import { num, ms as fmtMs } from '../format.js';
 import { chClass } from '../state/selectors.js';
 import { SnapshotButton, SnapshotChips, snapshotSeries } from './snapshots.js';
-import { rampNow } from '../services/ladder.js';
 import { predictionKeyFor } from '../services/design.js';
 import { legacyDriverId } from '../state/topology.js';
 import { engine } from '../services/engine.js';
@@ -75,9 +73,6 @@ export function LiveTfMain() {
   const ch = chans.find((c) => c.out === out) || chans[0];
   const role = ch ? ch.role : String(out + 1);
   const running = lt.phase === 'running';
-  // E-70: no Extend while chunk A is still ramping up (the engine refuses 'extend-during-ramp'); from the checked program only
-  const checkedNow = useStore((s) => s.audio.checked);
-  const rampNowV = running ? rampNow(checkedNow, services.audio.nowFrame ? services.audio.nowFrame() : null, store.get().audio.openInfo?.sampleRate || 48000) : null;
   const level = session.setup.levelDbfsRms + (ch?.trimDb || 0);
   const why = running ? 'The live TF is running.' : services.liveTf ? services.liveTf.blockReason(out) : "The live TF engine didn't load. Reload the page (Shift+Reload); if it stays, the banner above says why.";
   // §13.3 Compare ▾ (component state; only the snapshots persist)
@@ -123,7 +118,6 @@ export function LiveTfMain() {
     return [{ id: 'ltf-etc', kind: 'etc', height: 1, series: [{ id: 'ltf-e', role: 'average', channelRole: role, source: 'live', x, y: e.db, label: `ETC ${role}` }],
       overlays: Number.isFinite(ev.delayMs) ? [{ type: 'vline', x: ev.delayMs, channelRole: role, dash: [3, 3], label: `peak ${fmtMs(ev.delayMs)}` }] : [] }];
   }, [ev, role, tab]);
-  const left = running ? Math.max(0, (lt.endsAt - Date.now()) / 1000) : 0;
   const avgLabel = (lt.averaging ?? 4) === 'inf' ? '∞' : `${lt.averaging ?? 4} frames`;
   const delayText = ev && Number.isFinite(ev.bulkDelayMs) ? `${fmtMs(ev.bulkDelayMs)} (${ev.delayFrozen ? 'frozen' : 'tracking'})` : '—';
   return html`<section class="card live-tf" data-testid="live-tf" data-phase=${lt.phase}>
@@ -137,31 +131,27 @@ export function LiveTfMain() {
       ${ev && Number.isFinite(ev.delayMs) ? html`<${Button} kind="quiet small" tip="ctl.freeze-delay" testid="live-freeze"
         onClick=${() => services.liveTf.freezeDelay(ev.delayFrozen ? null : ev.delayMs)}>${ev.delayFrozen ? 'Unfreeze' : '❄ Freeze'}</${Button}>` : null}
       <span class="spacer"></span>
-      <div class="segmented mini" role="group" aria-label="Live view">${[['tf', 'Response'], ['etc', 'IR/ETC']].map(([k, l]) => html`<button type="button" aria-pressed=${tab === k} data-tip="term.live-tf" onClick=${() => { services.liveTf.userAction(); setTab(k); }}>${l}</button>`)}</div>
-      ${tab === 'tf' ? html`<button type="button" class="chip-toggle mini" aria-pressed=${showPhase} data-tip="term.live-tf" data-tip-value="Phase panel (P)" onClick=${() => { services.liveTf.userAction(); setShowPhase(!showPhase); }}>Phase</button>` : null}
+      <div class="segmented mini" role="group" aria-label="Live view">${[['tf', 'Response'], ['etc', 'IR/ETC']].map(([k, l]) => html`<button type="button" aria-pressed=${tab === k} data-tip="term.live-tf" onClick=${() => { setTab(k); }}>${l}</button>`)}</div>
+      ${tab === 'tf' ? html`<button type="button" class="chip-toggle mini" aria-pressed=${showPhase} data-tip="term.live-tf" data-tip-value="Phase panel (P)" onClick=${() => { setShowPhase(!showPhase); }}>Phase</button>` : null}
     </div>
-    ${lt.warning ? html`<div class="msg warn" role="alert" data-testid="live-warning"><span class="glyph" aria-hidden="true">!</span>
-      <span>No interaction for almost 10 minutes: the live TF stops in ${Math.round((lt.warning.inMs || 30000) / 1000)} s.</span>
-      <span class="action"><${Button} kind="small" tip="term.live-tf" testid="live-keep" onClick=${() => services.liveTf.userAction()}>Keep running</${Button}></span></div>` : null}
     <div class="plot-area live-plot">${tab === 'tf'
       ? (panels.length ? html`<${PlotStack} panels=${panels} xRange=${FREQ_PRESETS.full} resetRange=${FREQ_PRESETS.full} fade=${true} syncKey="livetf" heading="Live TF" testid="live-tf-plot" />`
         : html`<div class="lane-empty dim small">${running ? 'Collecting the first frames… (≈ 1.4 s each)' : 'Start the live TF to see the response of one driver, updated every frame. It never makes a take.'}</div>`)
       : etcPanels.length ? html`<${PlotStack} panels=${etcPanels} xRange=${[etcPanels[0].series[0].x[0], etcPanels[0].series[0].x.at(-1)]} xKind="time" fade=${false} heading="ETC" testid="live-etc-plot" />`
         : html`<div class="lane-empty dim small">No impulse response yet.</div>`}</div>
     <div class="row start-row live-controls">
-      ${running ? null : html`<${StartButton} tip="term.live-tf" label=${html`Live TF · ${ch ? ch.name : role} · <span class="num">${num(level, 0)}</span> dBFS · <span class="num">120</span> s`}
-        reason=${why} testid="live-start" chainOuts=${[out]} value=${`Periodic pink on channel ${out + 1} only, ${num(level, 1)} dBFS RMS, stops by itself after 120 s`}
+      ${running ? null : html`<${StartButton} tip="term.live-tf" label=${html`Live TF · ${ch ? ch.name : role} · <span class="num">${num(level, 0)}</span> dBFS`}
+        reason=${why} testid="live-start" chainOuts=${[out]} value=${`Periodic pink on channel ${out + 1} only, ${num(level, 1)} dBFS RMS, runs until you stop it`}
         run=${async () => { const r = await services.liveTf.start(out); if (!r.ok) store.set((s) => ({ ...s, liveTf: { ...(s.liveTf || {}), error: r.reason } })); }} />`}
       <${SnapshotButton} mode="livetf" label="Snapshot" ev=${() => ev} why=${ev && ev.magDb ? null : 'No live response yet: start the live TF first.'}
-        source=${{ layer: 'tf', driverId: did, out, averaging: String(lt.averaging ?? 4) }} onClick=${() => services.liveTf && services.liveTf.userAction()} />
+        source=${{ layer: 'tf', driverId: did, out, averaging: String(lt.averaging ?? 4) }} />
       <${Button} kind="quiet small" tip="term.reference-trace" testid="live-compare" aria-expanded=${cmpOpen}
-        onClick=${() => { services.liveTf && services.liveTf.userAction(); setCmpOpen(!cmpOpen); }}>Compare ▾</${Button}>
-      ${running ? html`<${Button} kind="" tip="term.live-tf" testid="live-extend"
-        disabled=${rampNowV ? `Wait until the level has ramped up (${Math.ceil(rampNowV.leftS)} s).` : false} onClick=${(e) => { Promise.resolve(services.liveTf.extendFromButton(e)).then((r) => { if (!r.ok) store.set((s) => ({ ...s, liveTf: { ...(s.liveTf || {}), error: r.reason } })); }); }}>+120 s</${Button}><${ChainCheck} outs=${[out]} testid="live-extend-chain" />
-        <span class="num small" data-testid="live-status"><span data-tip="metric.live-frames" tabindex="0" data-testid="live-frames" data-tip-value=${sourceLine('liveFrames', { value: `${ev && Number.isFinite(ev.nEff) ? Math.floor(ev.nEff) : 0} frames averaged` })}>frame ${ev && Number.isFinite(ev.nEff) ? Math.floor(ev.nEff) : 0}</span> · <span data-tip="metric.time-left" tabindex="0" data-tip-value=${`${clock(left)} left until the live TF stops by itself (+120 s extends it).`}>${clock(left)} left</span></span>` : null}
+        onClick=${() => setCmpOpen(!cmpOpen)}>Compare ▾</${Button}>
+      ${running ? html`<${Button} kind="" tip="term.live-tf" testid="live-stop" onClick=${() => services.liveTf.stop()}>■ Stop live TF</${Button}>
+        <span class="num small" data-testid="live-status"><span data-tip="metric.live-frames" tabindex="0" data-testid="live-frames" data-tip-value=${sourceLine('liveFrames', { value: `${ev && Number.isFinite(ev.nEff) ? Math.floor(ev.nEff) : 0} frames averaged` })}>frame ${ev && Number.isFinite(ev.nEff) ? Math.floor(ev.nEff) : 0}</span></span>` : null}
       ${!running && lt.stopReason ? html`<span class="dim small" data-testid="live-stopped">${lt.stopReason === 'level-change'
         ? html`Stopped: level changed to <span class="num">${Number.isFinite(lt.stopLevelDbfs) ? num(lt.stopLevelDbfs, 1) : '—'}</span> dBFS. Start again to continue.`
-        : STOP_TEXT[lt.stopReason] || 'Stopped.'}</span>` : null}
+        : lt.stopReason === 'error' ? (lt.stopCodeText || `Live TF stopped: ${lt.stopMessage || 'it could not continue.'}`) : STOP_TEXT[lt.stopReason] || 'Stopped.'}</span>` : null}
     </div>
     ${cmpOpen ? html`<div class="row small live-compare" role="group" aria-label="Compare" data-testid="live-compare-row">
       <label data-tip="term.reference-trace"><input type="checkbox" checked=${cmp.target} disabled=${!dr} onChange=${(e) => setCmp((c0) => ({ ...c0, target: e.target.checked }))} /> target</label>
@@ -178,8 +168,7 @@ export function LiveTfMain() {
 }
 
 const STOP_TEXT = {
-  ended: 'Ended after 120 s. Start again, or press +120 s while it runs to continue.',
-  inactivity: 'Stopped after 10 minutes without interaction.',
+  ended: 'Live TF ended: the computer was too busy to keep it running (the page couldn\'t run for over 5 s). Close other heavy programs or tabs, then press ▶ Live TF.',   // fallback: the main thread was starved for > 5 s, so no continuation ran (worker-engine)
   user: 'Stopped.',
   stopped: 'Stopped.',
   error: 'Stopped by an error.',

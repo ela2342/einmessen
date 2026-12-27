@@ -44,10 +44,10 @@ test('inline engine client: analyse → Measurement (status ok, absolute timing,
   assert.ok(!('hRaw' in m.channels[0]) && !('rawLagSamples' in m.channels[0]));
   const v = validateMeasurement(m); assert.ok(v.ok, v.errors.join('\n'));
   assert.ok(progress.includes(0) && progress.includes('done'));
-  // invalid measurement (clipping) comes back as status invalid with the code
+  // a clipped recording comes back analysed and flagged (audit set: kept, never refused)
   const loud = Float32Array.from(rec, (v) => v * 1000);
   const bad = await client.analyse(loud, plan);
-  assert.equal(bad.status, 'invalid'); assert.deepEqual(bad.analysis.errors, ['input-clipping']);
+  assert.equal(bad.status, 'ok'); assert.ok(bad.analysis.warnings.includes('input-clipping'));
   const vb = validateMeasurement(bad); assert.ok(vb.ok, vb.errors.join('\n'));
 });
 
@@ -56,7 +56,7 @@ test('every module in src/engine and src/contracts imports in Node without DOM/W
   const files = [];
   const walk = (d) => { for (const n of readdirSync(d)) { const p = join(d, n); if (statSync(p).isDirectory()) walk(p); else if (n.endsWith('.js')) files.push(p); } };
   walk(join(root, 'engine')); walk(join(root, 'contracts'));
-  const browserOnly = new Set(['worker.js', 'capture-worklet.js', 'gate-worklet.js']);   // entry files with top-level self/registerProcessor
+  const browserOnly = new Set(['worker.js', 'capture-worklet.js', 'gate-worklet.js', 'layout-player-worklet.js']);   // entry files with top-level self/registerProcessor
   for (const f of files) {
     if (browserOnly.has(f.split('/').pop())) continue;
     await import(pathToFileURL(f).href);

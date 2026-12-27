@@ -54,3 +54,19 @@ test("KS-1: a 'mic-rms-abs' trip clears the sequence whatever stopAll calls foll
   g.disarm('watchdog-mic-rms-abs'); g.clearChainAttestation('stop'); await tick(); g.clearChainAttestation('stop');
   assert.equal(g.sequenceAttestation, null);
 });
+
+test('KS-1 (static, AD low item): the stall disarm reason is built only from the gate/watchdog trip reason in the two adapters; no other code names it', async () => {
+  const { readdirSync, readFileSync, statSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const root = new URL('../../../src/', import.meta.url).pathname;
+  const files = [];
+  const walk = (d) => { for (const f of readdirSync(d)) { const p = join(d, f); if (statSync(p).isDirectory()) walk(p); else if (p.endsWith('.js')) files.push(p); } };
+  walk(root);
+  const bad = [];
+  for (const p of files) {
+    const rel = p.slice(root.length), src = readFileSync(p, 'utf8');
+    if (/'watchdog-checks-stalled'|STALL_DISARM_REASON/.test(src) && rel !== 'engine/io/adapter.js') bad.push(`${rel}: names the stall disarm reason`);
+    if (/disarm\(`watchdog-/.test(src) && !['engine/io/webaudio.js', 'engine/io/sim.js'].includes(rel)) bad.push(`${rel}: builds a watchdog disarm reason`);
+  }
+  assert.deepEqual(bad, []);
+});

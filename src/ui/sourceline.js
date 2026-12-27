@@ -15,7 +15,7 @@ export const SRC = Object.freeze({
   maxCutGain: 'Max cut / max gain', fit: 'Fit', preRing: 'Pre-ring', latency: 'Latency per driver', taps: 'Taps', subAlign: 'Sub delay / polarity',
   summationLoss: 'Summation loss', makeup: 'Make-up proposal', cutOnlyTrim: 'Cut-only trim', firError: 'FIR error', runtime: 'Runtime',
   dsp: 'DSP state', storage: 'Storage persistent', verifyDiff: 'Verified vs predicted', liveDelay: 'Live TF delay', liveFrames: 'Live TF frames',
-  watchdog: 'Watchdog reasons', sensFactor: 'Sens Factor', stimLimit: 'Stimulus limit (stim HP)', outFloor: 'Protection floor', ladderExpiry: 'Ladder expiry',
+  watchdog: 'Watchdog reasons', sensFactor: 'Sens Factor', stimLimit: 'Stimulus limit (stim HP)', outFloor: 'Protection floor', ladderValidity: 'Ladder validity',
 });
 
 const plain = (t) => t.replace(/`/g, '').replace(/\*\*/g, '');

@@ -159,13 +159,15 @@ every screen. For speakers you describe, einmessen can add a protective high-pas
 keep the test signal below the power the driver is rated for.
 
 > **einmessen believes what you tell it about your speakers.** An output you haven't described is treated cautiously:
-> it is limited to −35 dBFS and checked for a bare tweeter before the level rises. If you describe an output as
+> it is limited to −35 dBFS. einmessen doesn't check by ear what kind of speaker is connected, so a bare tweeter on
+> an undescribed output gets full-range noise up to that limit. If you describe an output as
 > full-range but it is actually a tweeter, or a driver that needs a protective high-pass, einmessen may play deep bass
 > into it at up to −20 dBFS. Describe tweeters as tweeters, with their high-pass.
 
 You know your rig better than einmessen does, so each of these limits will be overridable. That takes a deliberate
 "I understand and accept the risk", and while an override is active it stays clearly visible. The overrides for the
-−20 dBFS level limit and the −35 dBFS limit on undescribed outputs are being built now.
+−20 dBFS level limit and the −35 dBFS limit on undescribed outputs are planned but not built yet; until then both limits
+always apply.
 
 Measurements at sensible levels aren't loud. A mistake somewhere in the playback chain can be, so protect your ears.
 
@@ -264,7 +266,7 @@ Other microphones and gain settings haven't been checked against a reference yet
 estimates.
 
 The live monitor (comparing the programme with what the microphone hears) works in the engine, and its screen is
-still being built, as are the overrides described under [Safety](#safety). Comparing one microphone against another,
+still being built. The overrides described under [Safety](#safety) are planned but not built yet. Comparing one microphone against another,
 saving venue profiles and per-rig speaker profiles are designed but not built yet. The simulated room supports
 44.1, 48 and 96 kHz; live measurement currently runs at 48 kHz.
 

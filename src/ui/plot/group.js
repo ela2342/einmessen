@@ -155,6 +155,7 @@ export class PlotGroup {
     });
     this._layout();
     for (const p of this.panels.values()) {
+      if (!p.u && this.opts.staggerBuild) { this._queueBuild(p); continue; }
       if (!p.u || p.builtLast !== p.isLast) this._rebuild(p); else this._syncSeries(p);
     }
     this._renderLegend();
@@ -220,6 +221,23 @@ export class PlotGroup {
       b.addEventListener('click', () => { if (this.activeTab === id && fit.active === id) return; this.activeTab = id; this._resize(); });
       return b;
     }));
+  }
+
+  /** staggerBuild: queue a panel's first build; one per animation frame. */
+  _queueBuild(p) {
+    if (!this._buildQ) this._buildQ = [];
+    if (!this._buildQ.includes(p)) this._buildQ.push(p);
+    if (this._buildPending) return;
+    const raf = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : (fn) => setTimeout(fn, 16);
+    this._buildPending = true;
+    const step = () => {
+      this._buildPending = false;
+      let p2;
+      while ((p2 = this._buildQ.shift()) && (p2.u || !this.panels.has(p2.cfg.id))) { /* built or removed meanwhile */ }
+      if (p2) { this._rebuild(p2); }
+      if (this._buildQ.length) { this._buildPending = true; raf(step); }
+    };
+    raf(step);
   }
 
   _resize() {
@@ -572,6 +590,7 @@ export class PlotGroup {
     const groups = new Map();
     for (const p of this.panels.values()) for (const s of p.cfg.series) {
       const k = groupKey(s);
+      if (s.legendHidden) continue;   // drawn and toggled with its group, but never its own chip
       if (!groups.has(k)) groups.set(k, { k, s, label: s.role === 'position' || s.role === 'mlp' ? `${channelName(s.channelRole)} positions` : traceLabel(s) });
     }
     this.legendEl.replaceChildren();

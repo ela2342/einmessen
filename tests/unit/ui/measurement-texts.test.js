@@ -5,8 +5,9 @@ import assert from 'node:assert/strict';
 import { MEASUREMENT_CODES } from '../../../src/contracts/measurement.js';
 import { measurementCodeText, measurementCodeShort, stripSpecRef, MEASUREMENT_TEXT_CODES } from '../../../src/ui/measurement-texts.js';
 
-// the UX's agreed texts that are longer than a chip line (ux-spec v1.104–v1.132)
-const LONG_UX_TEXTS = ['capture-gap', 'position-much-louder', 'chain-changed-since-ladder', 'position-louder', 'position-quieter', 'chain-quieter-than-ladder', 'position-watch-failed', 'position-check-missing'];
+// the UX's agreed texts that are longer than a chip line (ux-spec v1.104–v1.132; v1.192/v1.193 take warnings)
+const LONG_UX_TEXTS = ['capture-gap', 'position-much-louder', 'chain-changed-since-ladder', 'position-louder', 'position-quieter', 'chain-quieter-than-ladder', 'position-watch-failed', 'position-check-missing',
+  'drift-uncertain', 'input-clipping', 'arrival-spread', 'chain-louder-than-ladder'];
 
 test('every measurement code has a UI text without spec references', () => {
   for (const code of Object.keys(MEASUREMENT_CODES)) {

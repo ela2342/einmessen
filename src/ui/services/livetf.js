@@ -1,18 +1,12 @@
-// US-007 Live TF (ux-spec §13, architecture §14, engine startLiveTf). One driver, periodic pink, ≤ 120 s per program,
-// "+120 s" continues seamlessly, the engine auto-stops after 10 min without interaction (warning 30 s before).
-//
-// AD §24 — binding UI rules (tests: tests/unit/ui/livetf.test.js):
-//   EX-1  extend() is called ONLY from the explicit "+120 s" button handler. The browser's transient activation counts for
-//         any click, so nothing else (no other handler, no timer, no keyboard shortcut) may call it. In this module that
-//         is enforced by `extendFromButton(evt)`, which requires the trusted click event of that button.
-//   EX-2  keepAlive() is called ONLY on deliberate user actions (clicks/changes on the live controls, the "Keep running"
-//         button). Never from mouse movement, scroll, hover or timers, or the 10-min auto-stop is defeated.
+// US-007 Live TF (ux-spec §13.3, architecture §14, engine startLiveTf E-54 v1.115). One driver, periodic pink. It runs until
+// the user stops it (or STOP): the engine continues it seamlessly on its own, each part checked by the governor ('chunk'
+// events; the band's backstop follows them). No inactivity stop, no Extend click (owner 2026-12-25).
 // The live TF never produces takes: nothing here builds a Measurement, stores or exports anything.
 import { safetyCodeText } from './audio.js';   // D-056 (b) texts (ux-spec §5.6)
 
 export const LIVE_TF_DEFAULT_S = 120;
 
-export function createLiveTfService({ store, audio, getEngine, getLadder, getLive, inactivityMs, warningMs }) {   // inactivityMs/warningMs: test hooks (engine default 10 min / 30 s)
+export function createLiveTfService({ store, audio, getEngine, getLadder, getLive }) {
   let sess = null, handle = null, tfOff = null, offs = [];
   const listeners = new Set();   // latest TF event → dock/dashboard/Measure (outside the store: ~1 update per 1.4 s frame)
   let last = null;
@@ -51,25 +45,36 @@ export function createLiveTfService({ store, audio, getEngine, getLadder, getLiv
     }
     try {
       sess = eng.startLiveTf({ adapter: audio.adapter.raw, ladder: getLadder().handle, out, levelDbfsRms: level,
-        stimulusHpHz: ch && ch.stimulusHpHz != null ? ch.stimulusHpHz : null, durationS: LIVE_TF_DEFAULT_S,
-        ...(inactivityMs ? { inactivityMs } : {}), ...(warningMs ? { warningMs } : {}) });
+        stimulusHpHz: ch && ch.stimulusHpHz != null ? ch.stimulusHpHz : null, durationS: LIVE_TF_DEFAULT_S });
     } catch (e) { if (audio.useChainCheck) audio.useChainCheck(level); return { ok: false, reason: safetyCodeText(e.code, e) || e.message, code: e.code }; }
     if (audio.useChainCheck) audio.useChainCheck(level);   // D-056 (b): used by this start
     const my = sess;
+    // the band shows the elapsed time only (open-ended); the backstop follows each engine-continued part
     handle = audio.beginExternal({ kind: 'liveTf', label: `Live TF ${ch ? ch.name : out + 1}`, outs: [out], levelDbfs: level,
-      durationS: LIVE_TF_DEFAULT_S, outputEndsS: LIVE_TF_DEFAULT_S + 0.5 }, (why) => { if (why === 'level-change') my.stopCause = why; my.stop(); });
+      durationS: LIVE_TF_DEFAULT_S, outputEndsS: LIVE_TF_DEFAULT_S + 0.5, openEnded: true }, (why) => { if (why === 'level-change') my.stopCause = why; my.stop(); });
     // UX L4: the counter counts frames = stimulus periods (L / fs ≈ 1.4 s), not engine updates (hop < period)
     const periodS = (my.reference?.L || 65536) / (audio.adapter.raw.openInfo?.sampleRate || 48000);
-    setL((l) => ({ ...l, phase: 'running', out, startedAt: Date.now(), endsAt: Date.now() + LIVE_TF_DEFAULT_S * 1000, periodS, warning: null, stopReason: null, frozenDelayMs: null }));
+    setL((l) => ({ ...l, phase: 'running', out, startedAt: Date.now(), periodS, stopReason: null, stopMessage: null, frozenDelayMs: null }));
     offs = [
-      my.on('live-stop-warning', (x) => setL((l) => ({ ...l, warning: { at: Date.now(), inMs: x.inMs } }))),
-      my.on('stopped', (x) => finish(my, x.reason)),
+      my.on('chunk', (x) => onChunk(my, x)),
+      // a refused continuation: the UI's own safety text for the governor's code (a whole sentence), else the engine's message
+      my.on('stopped', (x) => finish(my, x.reason, x.message || null, x.code ? safetyCodeText(x.code, x) || null : null)),
     ];
     tfOff = my.subscribeTf(getLive(), opts(), (ev) => { if (sess === my) publish(ev); });
     return { ok: true };
   }
 
-  function finish(my, reason) {
+  /** E-54 v1.115: the engine continued the run; the backstop now ends just after the new part's end (never longer). */
+  function onChunk(my, { endFrame }) {
+    if (sess !== my || !handle || !handle.active()) return;
+    const raw = audio.adapter && audio.adapter.raw;
+    const fs = raw && raw.openInfo ? raw.openInfo.sampleRate : null, now = raw && raw.nowFrame ? raw.nowFrame() : null;
+    if (!fs || !Number.isFinite(now) || !Number.isFinite(endFrame)) return;
+    const endS = Math.max(0, (endFrame - now) / fs);
+    handle.extendTo(endS + 0.5, (Date.now() - get().liveTf.startedAt) / 1000 + endS);
+  }
+
+  function finish(my, reason, message = null, codeText = null) {
     if (sess !== my) return;
     for (const off of offs) off(); offs = [];
     if (tfOff) { tfOff(); tfOff = null; }
@@ -79,53 +84,21 @@ export function createLiveTfService({ store, audio, getEngine, getLadder, getLiv
     const why = my.stopCause === 'level-change' ? 'level-change' : reason;
     const s = get().session, ch = s && s.setup.channels.find((c) => c.out === get().liveTf.out);
     const newLevel = why === 'level-change' && s ? s.setup.levelDbfsRms + (ch ? ch.trimDb || 0 : 0) : null;
-    setL((l) => ({ ...l, phase: 'idle', stopReason: why, stopLevelDbfs: newLevel, warning: null }));
+    setL((l) => ({ ...l, phase: 'idle', stopReason: why, stopMessage: why === 'error' ? message || null : null, stopCodeText: why === 'error' ? codeText : null, stopLevelDbfs: newLevel }));
   }
-
-  /**
-   * EX-1: the ONLY path to extend(). Must be called synchronously from the "+120 s" button's own click handler with
-   * its trusted event (the adapter also checks the transient user activation, CC-3).
-   */
-  function extendFromButton(evt) {
-    if (!evt || evt.type !== 'click' || evt.isTrusted === false) return { ok: false, reason: 'Extend needs a click on +120 s.' };
-    if (!sess) return { ok: false, reason: 'The live TF isn’t running.' };
-    const doExtend = () => {
-      try {
-        const next = sess.extend();
-        const fs = audio.adapter.raw.openInfo.sampleRate;
-        const endS = (sess.status.endFrame - audio.adapter.raw.nowFrame()) / fs;
-        if (handle) handle.extendTo(endS + 0.5, (Date.now() - get().liveTf.startedAt) / 1000 + endS);
-        setL((l) => ({ ...l, endsAt: Date.now() + endS * 1000 }));
-        sess.keepAlive();   // the click on +120 s is a deliberate action (EX-2)
-        if (audio.useChainCheck) audio.useChainCheck(level);
-        return { ok: true, next };
-      } catch (e) { if (audio.useChainCheck) audio.useChainCheck(level); return { ok: false, reason: safetyCodeText(e.code, e) || e.message, code: e.code }; }
-    };
-    // D-056 (b): each +120 s above −35 is a new start: pull the chain-check GO first (then a Promise of the result)
-    const s = get().session, ch = s && s.setup.channels.find((c) => c.out === get().liveTf.out);
-    const level = s ? s.setup.levelDbfsRms + (ch?.trimDb || 0) : null;
-    if (audio.needsAttestation && audio.needsAttestation(level)) {
-      const my = sess, gen = audio.stopGeneration;
-      return audio.prepareAttestation(level).then(() => (sess === my && gen === audio.stopGeneration ? doExtend() : { ok: false, reason: 'The live TF stopped meanwhile.' }));
-    }
-    return doExtend();
-  }
-
-  /** EX-2: deliberate user actions only (wired to clicks/changes of the live controls and "Keep running"). */
-  function userAction() { if (sess) { sess.keepAlive(); setL((l) => (l.warning ? { ...l, warning: null } : l)); } }
 
   // averaging is a construction option of the tf layer: a change re-subscribes (which restarts the averaging, as a reset)
   function setAveraging(v) {
-    userAction(); setL((l) => ({ ...l, averaging: v }));
+    setL((l) => ({ ...l, averaging: v }));
     if (sess && tfOff) { const my = sess; tfOff(); tfOff = my.subscribeTf(getLive(), opts(), (ev) => { if (sess === my) publish(ev); }); }
   }
-  function resetAveraging() { userAction(); if (tfOff && tfOff.resetAveraging) tfOff.resetAveraging(); }
-  function setSmoothing(v) { userAction(); setL((l) => ({ ...l, smoothing: v })); if (tfOff) tfOff.update({ smoothing: v }); }
-  function freezeDelay(ms) { userAction(); setL((l) => ({ ...l, frozenDelayMs: ms })); if (tfOff) tfOff.update({ delayMs: ms }); }
+  function resetAveraging() { if (tfOff && tfOff.resetAveraging) tfOff.resetAveraging(); }
+  function setSmoothing(v) { setL((l) => ({ ...l, smoothing: v })); if (tfOff) tfOff.update({ smoothing: v }); }
+  function freezeDelay(ms) { setL((l) => ({ ...l, frozenDelayMs: ms })); if (tfOff) tfOff.update({ delayMs: ms }); }
   function stop() { if (sess) sess.stop(); }
 
   return {
-    start, stop, blockReason, extendFromButton, userAction, setAveraging, resetAveraging, setSmoothing, freezeDelay,
+    start, stop, blockReason, setAveraging, resetAveraging, setSmoothing, freezeDelay,
     latest: () => last,
     onTf: (fn) => { listeners.add(fn); return () => listeners.delete(fn); },
     running: () => !!sess,

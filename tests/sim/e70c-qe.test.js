@@ -28,7 +28,7 @@ async function ladder(room, { outs = [0], speed = 5, kinds = {} } = {}) {
   return { r, top };
 }
 // E-70c v1.45 (AE): r.code = the first stopping reason ('chain-too-quiet' | 'ladder-no-signal' | 'sudden-onset' |
-// 'unexpected-speaker' | 'noisy-room' | 'watchdog-tripped', null if ok); r.warnings[] ⊂ {'noisy-room', 'silent-at-start'}
+// 'noisy-room' | 'watchdog-tripped', null if ok); r.warnings[] ⊂ {'noisy-room', 'silent-at-start'}
 // (non-stopping); r.channels[out] = { verdict, marginDb, cInDb, cOutDb, slopeCheck: 'energy'|'correlation'|'holding', confirmed }
 const warnings = (r) => r.warnings ?? [];
 const chan = (r, out = 0) => r.channels?.[out];
@@ -69,13 +69,14 @@ test('E-70e v1.78 (1): a quiet chain (m ≈ +8 at −35) but clearly present →
   assert.ok(chan(r)?.zDb >= (chan(r)?.zThresholds?.confirm ?? 25), `Z ${chan(r)?.zDb} ≥ Z_confirm`);
 });
 // …and a chain that fails Z (path gain ≈ −60 dB in this room: Z ≈ 24 at −35) is chain-too-quiet with the failed condition named
-test('E-70e v1.78 (1b): a chain too quiet for Z_confirm → chain-too-quiet, confirmGate names the failed condition', { todo: TODO }, async () => {
+test('E-70e v1.78 (1b) / audit set: a chain too quiet for Z_confirm → confirmed with low confidence, confirmGate names the failed condition', { todo: TODO }, async () => {
   const { r } = await ladder({ ...QUIET, channels: { 0: { ...QUIET.channels[0], gain: Math.pow(10, -60 / 20) } } });
-  assert.notEqual(r.ok, true);
-  assert.equal(r.code, 'chain-too-quiet', `${r.code}: ${r.message ?? ''}`);
-  assert.equal(chan(r)?.confirmed, false);
+  assert.ok(r.ok, `${r.code}: ${r.message ?? ''}`);
+  assert.equal(chan(r)?.confirmed, true);
+  assert.ok(['rise', 'detect'].includes(chan(r)?.lowConfidence), `lowConfidence ${chan(r)?.lowConfidence}`);
+  assert.ok((r.warnings ?? []).includes('low-confidence'), `warnings ${r.warnings}`);
   assert.ok(typeof chan(r)?.confirmGate === 'string' && chan(r).confirmGate.length > 0, `confirmGate ${chan(r)?.confirmGate}`);
-  assert.ok(!r.handle, 'no handle');
+  assert.ok(r.handle, 'a handle');
 });
 
 test('E-70e (2): a dead path → ladder-no-signal at −35 (≤ −35 + 0.7 dB)', async () => {   // E-70e supersedes E-70b's −40
@@ -84,14 +85,14 @@ test('E-70e (2): a dead path → ladder-no-signal at −35 (≤ −35 + 0.7 dB)'
   assert.ok(top <= NO_SIGNAL_DBFS + NO_SIGNAL_TOL_DB, `played up to ${top.toFixed(2)} dBFS`);
 });
 
-test('E-70c (3): expander / auto-on (silent until −45, then +20 dB) → sudden-onset as the stopping code, nothing louder', { todo: TODO }, async () => {
+// Owner 2026-12-25 ("every single one of these rules is a failure to deliver a measurement under pressure"): the ladder's
+// sudden-onset stop is deleted. The protection that STAYS is the watchdog: an expander that jumps +20 dB above −45 must still
+// end in a stop, by the watchdog, and nothing louder may play (worker-engine, hotfix-sub: 'watchdog-tripped').
+test('E-70c (3) after the owner deletion: expander / auto-on (silent until −45, then +20 dB) → still stopped, by the watchdog, nothing louder', async () => {
   const { r, top } = await ladder(ONSET);
-  assert.notEqual(r.ok, true);
-  // BUG-061: since worker-engine's sim-only mic flush on stop (2026-12-24) the onset check always classifies before the
-  // watchdog's stop wins the race, so the code the owner sees must be 'sudden-onset' (was a stopgap accepting both).
-  assert.equal(r.code, 'sudden-onset', `code ${r.code}`);
-  assert.ok(!warnings(r).includes('sudden-onset'), 'not a warning');
-  assert.ok(top <= -45 + 1.5, `stopped near the onset (${top.toFixed(2)} dBFS)`);   // ≤ one check interval + window after it
+  assert.notEqual(r.ok, true, 'never confirmed through a +20 dB jump');
+  assert.equal(r.code, 'watchdog-tripped', `code ${r.code}: the kept protection stops it`);
+  assert.ok(top <= -45 + 1.5, `stopped near the onset (${top.toFixed(2)} dBFS)`);
 });
 
 test('E-70c (4): "piano" (non-stationary loud noise) + a dead speaker path → NO false pass (no correlation peak), noisy-room', { todo: TODO }, async () => {
@@ -120,14 +121,6 @@ test('E-70c (5): a normal chain with the "piano" → passes via correlation, noi
 // (a plan needs a main channel as the timing reference, so out 0 is a normal main; the ladder reaches out 2 second)
 const WRONG_ON_SUB = { driftPpm: 8, noise: NOISE, channels: { 0: { delayMs: 10, gain: 1, filters: [{ type: 'hp', fHz: 60 }] },
                                                             2: { delayMs: 11.5, gain: 1, filters: [{ type: 'hp', fHz: 200 }] } } };
-test('E-70c (6): a main/tweeter on the sub output → unexpected-speaker at ≤ −40 + 0.7 dB', { todo: TODO }, async () => {
-  const { r, top } = await ladder(WRONG_ON_SUB, { outs: [0, 2], kinds: { 0: 'main', 2: 'sub' } });   // top = out 2's program (the last)
-  assert.notEqual(r.ok, true);
-  assert.equal(r.code, 'unexpected-speaker');
-  assert.ok(top <= NO_SIGNAL_DBFS + NO_SIGNAL_TOL_DB, `played up to ${top.toFixed(2)} dBFS on the sub output`);
-  assert.equal(chan(r, 2)?.confirmed, false);
-});
-
 // ---- engine-spec E-70c v1.51 (AE 2026-12-23): noisy-room spread = p90 − p10 of 0.1 s windows; identity sub D ≥ +10,
 // mains D ≤ +15; correlation lag up to 1.5 s. Real once worker-engine lands the v1.51 adjustments (see TODO51).
 const TODO51 = false;   // E-70c v1.51 landed 2026-12-23 (worker-engine)
@@ -150,12 +143,6 @@ test('E-70c v1.51 (c): a flat full-range main with +8 dB room gain below 120 Hz 
   const { r } = await ladder({ driftPpm: 8, noise: NOISE, channels: { 0: roomGain } });
   assert.notEqual(r.code, 'unexpected-speaker');
   assert.equal(r.ok, true, `ladder: ${r.code} ${r.message}`);
-});
-
-test('E-70c v1.51 (d): a sub on a main output → unexpected-speaker', { todo: TODO51 }, async () => {
-  const { r, top } = await ladder({ driftPpm: 8, noise: NOISE, channels: { 0: { delayMs: 10, gain: 2, filters: SUB_PATH } } });
-  assert.equal(r.code, 'unexpected-speaker', `code ${r.code}`);
-  assert.ok(top <= NO_SIGNAL_DBFS + NO_SIGNAL_TOL_DB, `played up to ${top.toFixed(2)} dBFS`);
 });
 
 test('E-70c v1.51 (e): a chain latency of 0.8 s → no false ladder-no-signal (correlation lag ≤ 1.5 s)', { todo: TODO51 }, async () => {

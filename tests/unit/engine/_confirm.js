@@ -4,7 +4,7 @@
 // values. Standalone governors get the identity via withId() (adapters attach their own on open()).
 import { bindConfirmation } from '../../../src/contracts/session.js';
 
-export const SIM_OUTPUT = Object.freeze({ deviceId: 'sim-out', label: 'BlackHole 16ch' });
+export const SIM_OUTPUT = Object.freeze({ deviceId: 'sim-out', label: 'Sim output' });   // the sim adapter's neutral output (D-068)
 const AT = '2026-12-24T00:00:00.000Z';
 
 export function bound(topology, identity = SIM_OUTPUT) {

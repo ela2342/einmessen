@@ -16,7 +16,7 @@ tolerance ±0.25 ms (informational if the mic is not at P). Polarity: sign(Re Σ
 import numpy as np
 
 from . import spectra, topology
-from .design import DESIGN_VERSION, _driver_spectra, _peak_time, _resolve_cal, filter_unverified
+from .design import DESIGN_VERSION, _driver_spectra, _has_data, _peak_time, _resolve_cal, is_unverified
 from .grid import make_grid
 from .predict import group_delay_ms
 from .smoothing import db_pow, smooth
@@ -27,10 +27,11 @@ NOTES = {
     "no-snr": "The verify measurement carries no noise estimate (sigma2Raw): no SNR exclusion applied.",
     # 'input-unmatched' is built with the ids at hand (see compare_verify)
     "timing-informational": "The mic is not at the design position: timing is informational only.",
-    "take-unverified": "The design measurement at this position is unverified (inconclusive clock-slip check) and is not "
-                       "used: compared with the predicted average instead. Re-measure, or include it explicitly.",
-    "take-invalid": "The design measurement at this position is invalid or aborted and is not used: compared with the "
-                    "predicted average instead. Re-measure this position.",
+    "take-unverified": "For your information: the design measurement at this position is unverified (its clock-slip "
+                       "check was inconclusive). It is used as measured; measuring this position again would confirm it.",
+    "take-invalid": "For your information: the measurement marked the design take at this position as not ok. Where "
+                    "it carries data it is used as measured (the result there may be off); a take without data is "
+                    "replaced by the predicted average. Measure this position again for a result you can rely on.",
     "polarity-inconclusive": "Polarity could not be judged at a crossover (|ρ| < 0.3); see the magnitude check.",
 }
 DEV_TOL_DB, TIMING_TOL_MS, SNR_MIN_DB, NULL_DB = 1.5, 0.25, 20.0, 10.0
@@ -63,6 +64,14 @@ def _note(code):
     return {"code": code, "text": NOTES[code]}
 
 
+def _take_notes(pz):
+    """the information note for a used unverified design take (never an exclusion, owner 2026-12-26)."""
+    if not isinstance(pz, dict):
+        return []
+    return ([_note("take-invalid")] if pz["m"].get("status", "ok") != "ok" else []) + \
+           ([_note("take-unverified")] if is_unverified(pz["m"]) else [])
+
+
 def _take(measurements, position_id, measurement_id, params=None):
     if measurement_id is not None:
         ms = [m for m in measurements if m["id"] == measurement_id]
@@ -77,11 +86,9 @@ def _take(measurements, position_id, measurement_id, params=None):
     m = ms[0]
     if m.get("kind", "design") == "verify":
         raise ValueError(f"predict: measurement {m['id']} is a verify measurement, not a design input")
-    if m.get("status", "ok") != "ok":
-        return "invalid"                                                # an invalid/aborted take is never a predict take
-    if params is not None and not filter_unverified([m], params)[0]:
-        return "unverified"                                             # F-120: not a predict take without override
-    return m
+    if m.get("status", "ok") != "ok" and not _has_data(m):
+        return "invalid"                                                # no data (aborted/refused): the average instead
+    return m                                                            # unverified takes are used (owner, 2026-12-26)
 
 
 def _resmooth_log(db, fl, width_oct):
@@ -142,7 +149,7 @@ def _xo_edges(plan, inp):
 def _prediction(measurements, params, filters, mic_cal, position_id, measurement_id, cache):
     """Complex Z_i per input at the take (+ context), or None if there is no take."""
     m = _take(measurements, position_id, measurement_id, params)
-    if m is None or m in ("unverified", "invalid"):
+    if m is None or m == "invalid":
         return m
     plan = topology.resolve(params, measurements)
     cal = _resolve_cal(params, mic_cal)
@@ -188,8 +195,8 @@ def predict_at(measurements, params, filters, mic_cal, position_id, measurement_
     """PredictResult (architecture §13.5). filters: DesignResult.filters (float32 taps, preDelaySamples)."""
     pz = _prediction(measurements, params, filters, mic_cal, position_id, measurement_id, cache)
     extra_notes = []
-    if pz in ("unverified", "invalid"):
-        pz, extra_notes = None, [_note("take-" + pz)]
+    if pz == "invalid":
+        pz, extra_notes = None, [_note("take-invalid")]
     if pz is None:
         if predicted_average is None or grid_f is None:
             raise ValueError(f"predict: no design measurement at position {position_id!r} and no predictedAverage")
@@ -221,7 +228,7 @@ def predict_at(measurements, params, filters, mic_cal, position_id, measurement_
            for d in pz["drivers"]}
     return {"schemaVersion": 1, "source": "position", "positionId": pz["m"]["positionId"],
             "measurementId": pz["m"]["id"], "designVersion": DESIGN_VERSION, "grid": {"f": _f32(grid.fl)},
-            "inputs": inputs, "drivers": drv, "timing": timing, "micCal": _mic(pz["cal"], params), "notes": []}
+            "inputs": inputs, "drivers": drv, "timing": timing, "micCal": _mic(pz["cal"], params), "notes": _take_notes(pz)}
 
 
 # ---------------------------------------------------------------------------------------------------- comparison
@@ -306,9 +313,10 @@ def prediction_mask(measurements, design, mic_cal, position_id=None, measurement
     pz, notes = None, []
     if position_id is not None:
         pz = _prediction(measurements, params, filters, mic_cal, position_id, measurement_id, cache)
-        if pz in ("unverified", "invalid"):
-            notes.append(_note("take-" + pz))
+        if pz == "invalid":
+            notes.append(_note("take-invalid"))
             pz = None
+        notes += _take_notes(pz)
         if pz is None:
             notes.append(_note("average-no-take"))
     fl = pz["grid"].fl if pz is not None else np.asarray(design["grid"]["f"], dtype=float)
@@ -362,9 +370,10 @@ def compare_verify(measurements, design, mic_cal, verify_measurement, position_i
     pos = position_id or vm["positionId"]
     pz = _prediction(measurements, params, filters, mic_cal, pos, measurement_id, cache)
     notes = []
-    if pz in ("unverified", "invalid"):
-        notes.append(_note("take-" + pz))
+    if pz == "invalid":
+        notes.append(_note("take-invalid"))
         pz = None
+    notes += _take_notes(pz)
     plan = topology.resolve(params, measurements)
     cal = _resolve_cal(params, mic_cal)
     grid = pz["grid"] if pz else make_grid(params, vm["sampleRate"])

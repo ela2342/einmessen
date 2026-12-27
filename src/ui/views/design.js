@@ -8,8 +8,8 @@ import { useStore, services, store, setUi } from '../context.js';
 import { Button, KV, Empty, Msg, PLOT_CAPTIONS } from '../components/ui.js';
 import { PlotStack, RangePresets } from '../plot/stack.js';
 import { FREQ_PRESETS, fitWindow } from '../plot/data.js';
-import { activeMeasurements } from '../state/takes.js';
-import { isUnverified } from '../services/measure.js';
+import { activeMeasurements, takeNotes, chainGainNoteText } from '../state/takes.js';
+import { UNCALIBRATED_TEXT, DESIGNED_UNCALIBRATED_TEXT } from '../issue-texts.js';
 import { num, ms as fmtMs, freq, freqRange, int, tidyNumbers } from '../format.js';
 import { TEMPLATES, TEMPLATE_LABELS, LIVE_BUDGET_MS, modifiedPaths, preRingSummary, deepMerge, issueText, resultNaming, legacyAlignmentKeys, unmatchedAlignment, alignableDrivers, variantSubtitle, averagingSummary, fitRange } from '../services/design.js';
 
@@ -33,11 +33,22 @@ function maxGain(result) {
   return best;
 }
 
+/** #27 (ux-spec v1.194): a chain-gain note for every active take, as a design issue line (info; the take is used). */
+function chainGainIssues(session) {
+  const ms = store.get().measurements;
+  return Object.values(activeMeasurements(session, ms)).flatMap((m) => takeNotes(session, m).map((n) => chainGainNoteText(n, session)).filter(Boolean).map((t) => `chain-gain-changed-since-take: ${m.positionId}: ${t}`));
+}
+
 /** Context for the §6.2 issue templates: driver id → name, rate, trim, max gain. */
 function issueCtx(session, r) {
   const nameOf = resultNaming(r, session).name;
   const mg = r ? maxGain(r) : null;
-  return { nameOf, fs: r?.filters?.[0]?.sampleRate || session?.setup?.sampleRate || 48000, trimDb: r?.checks?.cutOnlyTrimDb, maxGain: mg ? { db: mg.db, f: mg.f } : null };
+  const mc = store.get().micCal;   // ux-spec v1.199: a cal id → its name as Setup shows it (only the loaded one is known)
+  const calName = (id) => (mc && mc.id === id ? mc.name || (mc.serial ? `mic ${mc.serial}` : null) : null);
+  // UX (v1.199 nit): the speaker card's name when all of the component's drivers sit in one speaker; else driver names
+  const sps = (r?.params?.topology || session?.setup?.topology)?.speakers || [];
+  const speakerName = (ids) => { const sp = sps.find((x) => ids.every((id) => (x.drivers || []).includes(id))); return sp ? sp.name || null : null; };
+  return { nameOf, calName, speakerName, fs: r?.filters?.[0]?.sampleRate || session?.setup?.sampleRate || 48000, trimDb: r?.checks?.cutOnlyTrimDb, maxGain: mg ? { db: mg.db, f: mg.f } : null };
 }
 const SEV_GLYPH = { error: '✕', warning: '!', info: 'ⓘ' };
 const SEV_CLASS = { error: 'vc-err', warning: 'vc-warn', info: 'vc-info' };
@@ -76,7 +87,7 @@ function VariantCard({ v, selected, compare }) {
     ${status?.status === 'running' ? html`<div class="vc-busy"><span class="spinner"></span> computing…</div>` : null}
     ${status?.status === 'queued' ? html`<div class="vc-busy dim">queued until output ends</div>` : null}
     ${status?.status === 'error' ? html`<div class="vc-err" data-tip="ctl.design-warning" tabindex="0" data-tip-value=${`${issueText(status.error).code || 'error'}: ${status.error}`}>✕ ${issueText(status.error, ictx).text}</div>` : null}
-    ${status?.status === 'needs-confirm' ? html`<div class="vc-warn">! needs calibration or your confirmation</div>` : null}
+    ${!session.setup.micCalId ? html`<div class="vc-warn" data-tip="term.uncalibrated" tabindex="0" data-tip-value=${UNCALIBRATED_TEXT} data-testid="vc-uncalibrated">! uncalibrated</div>` : null}
     ${stale ? html`<div class="status stale">↻ Out of date — recomputing</div>` : null}
     ${r ? html`<div class="vc-grid">
       <span class="k" data-tip="metric.latency">Latency</span>
@@ -95,7 +106,7 @@ function VariantCard({ v, selected, compare }) {
     </div>
     ${overBudget ? html`<div class="vc-warn">! ${num(latMax, 1)} ms > ${v.latencyBudgetMs} ms live budget</div>` : null}
     ${pass === false ? html`<div class="vc-err">✕ Internal error: the cut-only check failed. Export is blocked. This is a bug, not a setting.</div>` : null}
-    ${[...unmatchedAlignment(services.design.currentParams(v.id)), ...(r.warnings || [])].map((w) => { const it = issueText(w, ictx); return html`<div class=${SEV_CLASS[it.sev] || 'vc-warn'} data-tip="ctl.design-warning" tabindex="0" data-tip-value=${it.short ? `${it.text} (${it.code}: ${w})` : `${it.code}: ${w}`} data-code=${it.code}>${SEV_GLYPH[it.sev] || '!'} ${it.short || it.text}</div>`; })}` : status?.status !== 'running' ? html`<div class="dim small">Not computed yet.</div>` : null}
+    ${[...unmatchedAlignment(services.design.currentParams(v.id)), ...chainGainIssues(session), ...(r.warnings || [])].map((w) => { const it = issueText(w, ictx); return html`<div class=${SEV_CLASS[it.sev] || 'vc-warn'} data-tip="ctl.design-warning" tabindex="0" data-tip-value=${it.short ? `${it.text} (${it.code}: ${w})` : `${it.code}: ${w}`} data-code=${it.code}>${SEV_GLYPH[it.sev] || '!'} ${it.short || it.text}</div>`; })}` : status?.status !== 'running' ? html`<div class="dim small">Not computed yet.</div>` : null}
   </button>`;
 }
 
@@ -192,10 +203,9 @@ function DesignMain() {
   const learning = useStore((s) => !!s.ui.learning);
   const [range, setRange] = useState({ k: 'full', r: FREQ_PRESETS.full });
   // D-048: Design computes from 1 usable position on (few-positions / positions-recommended come from the design).
-  // Usable = the active take of an included position, ok, and not unverified (D-047, unless used anyway).
+  // Usable = the active take of an included position, ok (unverified takes are used too: owner, 2026-12-26).
   const act = Object.values(activeMeasurements(session, measurements)).filter((m) => m.status === 'ok' && session.positions.some((p) => p.id === m.positionId && !p.excluded));
-  const usable = act.filter((m) => !isUnverified(m) || services.design.usesUnverified(m.id));
-  const n = usable.length, allUnverified = !n && act.length > 0;
+  const n = act.length;
   const presetsLoaded = useStore((s) => !!s.design.presets);
   useEffect(() => { if (n >= 1 && !playing) services.design.getPresets().then(() => services.design.ensureDefaults()).then(() => { const ids = store.get().session.designIds; if (!store.get().design.selectedId && ids.length) setDesignUi({ selectedId: ids[0] }); })
     .catch((e) => store.set((s) => ({ ...s, ui: { ...s.ui, banner: { kind: 'error', text: `DSP engine failed to load: ${e.message}. Reload. If you're offline and Pyodide isn't bundled locally, connect once and reload.` } } }))); }, [n, playing]);
@@ -215,7 +225,7 @@ function DesignMain() {
   const short = useStore((s) => (s.ui.vh ?? (typeof window !== 'undefined' ? window.innerHeight : 900)) < 700);
   const [plotTab, setPlotTab] = useState('target');
   if (n < 1) {   // ux-spec §6.1 (D-047/D-048): only when no usable take is left
-    return html`<${Empty} icon="◇" line=${allUnverified ? 'All takes are unverified. Measure again, or use a take anyway (Measure → take menu).' : 'No usable measurement yet. Measure at least one position (5–7 recommended).'}
+    return html`<${Empty} icon="◇" line=${'No usable measurement yet. Measure at least one position (5–7 recommended).'}
       action=${html`<${Button} kind="primary" tip="nav.measure" onClick=${() => { location.hash = '#/measure'; }}>Go to Measure</${Button}>`} />`;
   }
   if (worker && worker.startsWith('loading')) {
@@ -232,8 +242,7 @@ function DesignMain() {
       <span class="dim small" data-tip="metric.measured-design-window" tabindex="0" data-testid="design-basis">before = measured as the design uses it (IR window −20…+500 ms)</span>
       ${uncal ? html`<span class="status warn" data-tip="term.uncalibrated" tabindex="0">! uncalibrated</span>` : null}
     </div>
-    ${uncal && !v.allowUncalibrated ? html`<${Msg} kind="warn" text="No mic calibration: the design refuses uncalibrated measurements unless you confirm it."
-      action=${html`<${Button} kind="small" tip="ctl.allow-uncalibrated" onClick=${() => services.design.allowUncalibratedAll()} testid="allow-uncalibrated">Design without calibration</${Button}>`} />` : null}
+    ${uncal ? html`<p class="small dim" data-tip="term.uncalibrated" tabindex="0" data-testid="designed-uncalibrated">${DESIGNED_UNCALIBRATED_TEXT}</p>` : null}
     ${status === 'error' ? (() => {
       const err = store.get().design.variants[sel].error, it = issueText(err, issueCtx(session, null));
       return html`<${Msg} kind="error" text=${it.code && it.text && !/^Design message/.test(it.text) ? it.text : `${it.text} ${tidyNumbers(err)}`}

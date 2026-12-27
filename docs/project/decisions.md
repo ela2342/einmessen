@@ -486,6 +486,8 @@ recorded decisions and sensible defaults (each documented as a decision).
 
 **Amendment (owner, same morning):** a level that has been reached through a ramp in this session ("confirmed level": e.g. by the level ladder; the handle is at most 30 min old, same devices, routing and policy) may be started later with the normal 50 ms fade. Anything above the confirmed level ramps at ≤ 0.6 dB/s. Spec: engine-spec E-70 (v1.34, AE).
 
+**Amendment 3 (owner, 2026-12-25, after her first live measurements):** "That slow ramp is fine for the initial level finding. It is not needed for the measurement." The ≤ 6 dB per 10 s ramp applies to the level ladder (finding the level). Once the ladder has confirmed a level, measurements, verify and the live TF start at their level with the normal fade, without the strictRamp preamble, whether or not "I'm at the rig" is ticked. Without a confirmed ladder, nothing changes. The engine caps, the confirmed-level bound, the watchdog, the gate and STOP stay.
+
 ## D-051: STOP sits top left and is always visible; the UI is responsive (2026-12-23)
 
 **Context:** owner, during the live run: "the UI isn't responsive to resizes. It is built for exactly one size currently, and doesn't resize. Which hides the stop button in some configurations, this definitely needs to go to the top left."
@@ -645,8 +647,42 @@ Next: the QE writes the approval note (which changes the file, so the sha is rec
 
 ## D-068: Device choice is universal; the BlackHole/16-channel lock is removed (2026-12-25, reverses D-026)
 **Owner:** "The software also seems to not allow me to choose any output but blackhole, which violates the 'no dependency on my setup' rule." The architect found the built-in STRICT_POLICY hard-coding her rig as the only allowed output (safety-policy.js: the outputLabelPatterns '^BlackHole 16ch…', requiredMaxChannelCount 16, channels [0,1,2], sampleRates [48000], the mic deny pattern '^BlackHole'), plus her chain constants (reference fingerprint, per-output gains) applied to any device (BUG-079).
-- **Product:** any output device and any channel the device reports can be chosen; sample rates 44.1/48/96 kHz. The checks that don't depend on a rig stay: an explicit sinkId, no default device, the opened sinkId equals the chosen one.
+- **Product:** any output device and any channel the device reports can be chosen; sample rates 44.1/48/96 kHz. The checks that don't depend on a rig stay: an explicit device choice, and the opened sinkId equals the chosen one. The OS default device may be chosen like any other (owner, 2026-12-25: blocked choosing her MacBook speakers "because it is the default"); D-011's intent was "no silent fallback", not "never the default".
 - **Unknown devices stay safe by the existing design:** unknown chain gain ⇒ the SG-6 path (start ≤ −50 dBFS, the ladder measures first), the −35 dBFS black-box cap (BB-1), strictRamp, the acoustic watchdog and the audio-thread gate.
 - **Her chain constants leave the code.** They live in her local profile data and apply only when the opened device matches the outputKey stored with them; otherwise the "unknown" path applies.
 - **Agent safety on her rig, outside the product:** agents make no real sound on her rig at all (sim or loopback only, CLAUDE.md). If real-sound agent runs are ever re-enabled with her approval, they get pinned to her approved route (BlackHole through REAPER's attenuation, never a direct interface output) by the QE harness and her local profile, never by product code.
 - Owner of the change: worker-engine (policy and adapters), after lane/engine-fix lands; worker-ui for texts; the QE for tests and the agent-run pin; the AD reviews. Defect: BUG-112.
+
+**Amendment (owner, 2026-12-25 evening: "Exactly. Drop that file."):** there is no `local/output-profiles.json`. An output's chain gain (how much mixer and amplifiers amplify it) is an optional per-output field in Setup → Speakers & routing, next to the power data, entered by the user and stored with the topology. SAFE-2 SG-6 is unchanged: confirmed power data plus a chain gain gives the dBFS limit; confirmed power data without one is refused. No range checks, confirmations or displays around the entered value (owner-agreements: she is the operator). Agents never fill the field (CLAUDE.md). The file was a detour of the team lead's: the old rule that agents may not enter a chain gain had been turned into "nobody can enter one in the app" (L-P23).
+
+## D-069: Two Z variants, IEC by default (2026-12-25)
+**Context:** BUG-106. Live on her rig, einmessen's dB(Z) read about 5 dB below REW's. The comparison rig showed it is a
+definition difference: IEC Z ends at 10 Hz, while REW's Z with its high-pass off counts infrasound down to about 2 Hz
+(fitted: full cal plus a first-order high-pass at ≈ 2 Hz). dB(A) agreed with an independent IEC reference.
+**Decision (owner, 2026-12-25):** "A way to switch between IEC and REW would probably help. IEC is the default, of
+course." einmessen offers two Z variants: IEC Z (10 Hz–20 kHz, the default) and a REW-compatible wide-band Z. Every
+reading and export names its variant. A and C stay IEC. Built as US-031 (AE spec E-61d, worker-design engine,
+the UX texts, worker-ui UI); not on the critical path to her measurement build. BUG-106 closes with it.
+
+## D-070: Continuous multi-output measurement, next to the Hadamard blocks (2026-12-25)
+
+**Context:** the owner, after her first live measurements: "when I suggested the multiple speakers at the same time
+measurement, and the convolution with a known signal to isolate the speakers, I had a continuous model in mind, not a
+block based model. You built something else." D-006 credited her idea (decorrelated noise per speaker) but turned it into
+periodic Hadamard blocks. They update only once per cycle: an interim result about every 11 s, level curve only. She also
+asked "Why not with a 60Hz refresh rate?" and pointed to a dual-FFT analyser's live coherence view. The comb proposal
+(one share of the frequency bins per speaker) was rejected: every speaker must play full-band, so the crossover overlap
+is excited as in real use.
+**Decision (owner, going to bed):** "Whenever AE comes back, build the recommendation." The AE picks the method from
+measured simulations of (a) sliding Hadamard, (b) non-repeating noise per speaker solved by exact least squares against
+the known signals, and (c) circularly time-shifted copies of one periodic sequence. The criteria are separation,
+reaction time, CPU, clock drift and distortion, and the sims are committed as evidence. All speakers play full-band at the
+same time. The take runs until she stops it. Each output's TF and coherence update live (the view draws at display rate).
+There are no new stops, warnings or thresholds, and the safety layers are unchanged.
+**Both methods side by side (team lead, 2026-12-26):** the continuous path (plan.method 'cont') is built next to the
+Hadamard blocks (plan.method 'hadamard'; an absent method means 'hadamard'). Both stay working until the continuous path
+has worked live for her; the Hadamard path is removed only then, and only with her yes (engine-spec v1.140 §14,
+architecture §3.3a). The method chosen from the AE's comparison is (c), shifted copies of one sequence.
+**Impact:** the AE (engine-spec §14, the continuous method next to the Hadamard method of D-006), worker-engine (the estimator in the
+engine worker, after the hotfix and engine-bb/095), worker-ui (the live view, UX design), the QE (rehearsal of a
+stop-ended take). Story US-032.

@@ -7,9 +7,9 @@ import { safe2Governor } from '../lib/attest.js';
 import { bindConfirmation, confirmationValid, confirmationOutputKey, confirmationValue, driverConfirmed } from '../../src/contracts/session.js';
 
 const FS = 48000;
-const A = Object.freeze({ deviceId: 'qe-dev-A', label: 'BlackHole 16ch' });
-const B = Object.freeze({ deviceId: 'qe-dev-B', label: 'BlackHole 16ch' });
-const CTX = { outputLabel: 'BlackHole 16ch', deviceKey: 'k', maxOutChannels: 16, sampleRate: FS };
+const A = Object.freeze({ deviceId: 'qe-dev-A', label: 'Example Interface 16ch' });
+const B = Object.freeze({ deviceId: 'qe-dev-B', label: 'Example Interface 16ch' });
+const CTX = { outputLabel: 'Example Interface 16ch', deviceKey: 'k', maxOutChannels: 16, sampleRate: FS };
 const code = (fn) => { try { return { code: 'ok', v: fn() }; } catch (e) { return { code: e.code ?? e.name, e }; } };
 const UNCONF = ['protection-unconfirmed', 'tweeter-unconfirmed'];
 
@@ -51,7 +51,7 @@ function assertTweeterPlays({ armCode, g }, what) {
 
 test('IC-4 key: JSON array of [deviceId, label, out, driverId]; "|" in an id or label cannot collide (QE 7)', () => {
   const d = tweeter(topo());
-  assert.equal(confirmationOutputKey(A, d), JSON.stringify(['qe-dev-A', 'BlackHole 16ch', 1, 't']));
+  assert.equal(confirmationOutputKey(A, d), JSON.stringify(['qe-dev-A', 'Example Interface 16ch', 1, 't']));
   const k1 = confirmationOutputKey({ deviceId: 'x|y', label: 'z' }, d), k2 = confirmationOutputKey({ deviceId: 'x', label: 'y|z' }, d);
   assert.ok(k1 && k2 && k1 !== k2, `${k1} vs ${k2}`);
   // the same driver id on another channel, or another driver on the same channel: other keys
@@ -62,7 +62,7 @@ test('IC-4 key: JSON array of [deviceId, label, out, driverId]; "|" in an id or 
 test('QE 3: a weak output never binds and never validates (system default, communications, empty/blank id or label, bad driver)', () => {
   const d = tweeter(topo());
   const weak = [
-    { deviceId: '', label: 'BlackHole 16ch' }, { deviceId: 'default', label: 'Default - BlackHole 16ch' }, { deviceId: 'Default', label: 'x' },
+    { deviceId: '', label: 'Example Interface 16ch' }, { deviceId: 'default', label: 'Default - Example Interface 16ch' }, { deviceId: 'Default', label: 'x' },
     { deviceId: ' default ', label: 'x' }, { deviceId: 'COMMUNICATIONS', label: 'x' }, { deviceId: 'qe-dev-A', label: '' }, { deviceId: 'qe-dev-A', label: '   ' },
     { deviceId: 'qe-dev-A' }, { label: 'x' }, { deviceId: 7, label: 'x' }, null, undefined,
   ];
@@ -74,7 +74,7 @@ test('QE 3: a weak output never binds and never validates (system default, commu
     assert.equal(confirmationOutputKey(A, bad), null, `driver ${JSON.stringify({ out: bad.out, id: bad.id })}`);
   // a valid binding judged on a weak output: invalid
   const b = bindConfirmation({ identity: A, driver: d, kind: 'protection' });
-  assert.equal(driverConfirmed({ ...d, protectionConfirmed: b }, 'protection', { deviceId: 'default', label: 'BlackHole 16ch' }), false);
+  assert.equal(driverConfirmed({ ...d, protectionConfirmed: b }, 'protection', { deviceId: 'default', label: 'Example Interface 16ch' }), false);
   assert.equal(confirmationValid(b, { outputKey: null, value: confirmationValue('protection', d) }), false);
   assert.equal(confirmationValid(b, { outputKey: '', value: confirmationValue('protection', d) }), false);
 });
@@ -126,7 +126,7 @@ test('governor: bound to output A → the tweeter plays on A; on B, as legacy tr
   const moved = boundTopo(A); tweeter(moved).out = 3;                          // same driver id, another channel
   assertTweeterSilent(armWith(moved, A), 'driver moved to out 3');
   assertTweeterSilent(armWith(boundTopo(A), null), 'no output identity');
-  assertTweeterSilent(armWith(boundTopo(A), { deviceId: 'default', label: 'BlackHole 16ch' }), 'system default output');
+  assertTweeterSilent(armWith(boundTopo(A), { deviceId: 'default', label: 'Example Interface 16ch' }), 'system default output');
   assertTweeterPlays(armWith(JSON.parse(JSON.stringify(boundTopo(A))), A), 'a JSON round-tripped session');
 });
 

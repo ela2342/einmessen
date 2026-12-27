@@ -93,3 +93,17 @@ test('rekeyComparison: legacy design keys → session input ids; unmatched resul
   assert.equal(r.inputs['in-R'].pass, false);
   assert.deepEqual(rekeyComparison({ inputs: { 'in-L': 1 } }, [{ id: 'in-L', name: 'L' }]).inputs, { 'in-L': 1 });
 });
+
+test('BUG-114: a safety stop during the verify measurement names its reason (not just "Stopped"), back to idle', { skip, timeout: 180000 }, async () => {
+  const { store, audio, verify } = await setup();
+  const p = verify.start({ designId: 'd1', positionId: 'P1', inputs });
+  const t0 = Date.now();
+  while (!(store.get().audio.playing && /^Verify P1/.test(store.get().audio.playing.label || ''))) { if (Date.now() - t0 > 120000) throw new Error('no verify run'); await new Promise((r) => setTimeout(r, 10)); }
+  audio.stopAll('watchdog', { code: 'checks-stalled' });   // the audio service's stop on the engine's checks-stalled trip
+  const r = await p;
+  assert.equal(r.ok, false);
+  const v = store.get().verify;
+  assert.equal(v.phase, 'idle');
+  assert.equal(v.error.code, 'checks-stalled');
+  assert.match(v.error.text, /^Stopped, nothing was saved\. The safety checks during playback stopped keeping up, .* then repeat\.$/);
+});

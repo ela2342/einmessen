@@ -27,7 +27,7 @@ const RULES = [
   { id: 'atRig-true', re: /atRig['"]?\s*[:=]\s*(true|1|!0)\b/ },
   { id: 'atRig-truthy-arm', re: /\barm\s*\([^)]*\batRig\b(?!\s*:\s*false)/ },
   { id: 'at-rig-box', re: /safety-at-?rig|at[-_]rig[-_]?(box|check|confirm)|I['’]m at the rig|can reach STOP/i },
-  // AD §40 AG-1: the "I changed the amplifier gain" control and its engine option (E-70c v1.44 EC-3, AG-2 gainChangedOuts)
+  // AD §40 AG-1: the "I changed the amplifier gain" control and its engine option (deleted 2026-12-25; kept as a guard)
   // (?<!chain-): 'chain-gain-changed' is the ladder's stop code (AE v1.48), not the button
   { id: 'amp-gain-button', re: /(amp|amplifier)[-_ ]?gain[-_ ]?changed|(?<!chain-)gain[-_]changed|I changed the amplifier gain/i },
   { id: 'gain-changed-option', re: /\bgainChangedOuts\b/ },
@@ -142,15 +142,16 @@ test('PG-2 (static): arm({ atRig }) is called once, from the safety dialog, and 
   assert.match(saf, /useState\(false\)/, 'unticked by default');
 });
 
-// AD §40 AG-1 (UI half): src/ui may reach the engine's gainChangedOuts from exactly ONE place, the onClick of the
-// "I changed the amplifier gain" button, marked with the pragma. Todo until the control exists (E-70c v1.44 UI).
-test('AG-1 (static): src/ui sets gainChangedOuts / the amp-gain control in exactly one onClick, with the pragma', (t) => {
+// AD §40 AG-1, retired: the "I changed the amplifier gain" control and the engine's gainChangedOuts are DELETED (team lead,
+// 2026-12-25; worker-ui removed the button, engine-095 the option). Pin the deletion; the agent-side RULES above stay as a
+// guard in case the control ever comes back.
+test('AG-1 retired (static): no gainChangedOuts and no "I changed the amplifier gain" control anywhere in src', () => {
+  const SRC = fileURLToPath(new URL('../../src/', import.meta.url));
+  const all = (d) => readdirSync(d).flatMap((n) => { const p = join(d, n); return statSync(p).isDirectory() ? all(p) : /\.(js|mjs|html)$/.test(n) ? [p] : []; });
   const hits = [];
-  for (const p of uiFiles) strip(readFileSync(p, 'utf8')).forEach((l, i) => { if (/\bgainChangedOuts\b/.test(l)) hits.push({ f: relative(UI, p), i: i + 1, l }); });
-  if (!hits.length) { t.todo('the amp-gain control is not built yet (E-70c UI)'); return; }
-  assert.equal(hits.length, 1, `gainChangedOuts in src/ui: ${hits.map((h) => `${h.f}:${h.i}`).join(', ')}`);
-  assert.match(hits[0].l, /onClick\s*=/, 'set from an onClick handler');
-  assert.match(hits[0].l, /qe-allow-gainchange:\s*\S/, 'marked with the qe-allow-gainchange pragma (AD AG-1)');
+  for (const p of all(SRC)) strip(readFileSync(p, 'utf8')).forEach((l, i) => {
+    if (/\bgainChangedOuts\b|I changed the amplifier gain|amp-gain-changed/.test(l)) hits.push(`${relative(SRC, p)}:${i + 1}`); });
+  assert.deepEqual(hits, [], `the deleted amp-gain control is back: ${hits.join(', ')}`);
 });
 
 test('AG-1 (static) self-test: the amp-gain control is red in agent code except a chained read; the engine option needs the pragma', () => {

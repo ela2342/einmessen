@@ -19,7 +19,7 @@ test('webaudio.js: destination only in the non-loopback branch; loopback context
   const connects = [...c.matchAll(/\.connect\(ctx\.destination\)/g)];
   assert.equal(connects.length, 1, 'exactly one connection to destination');
   assert.match(c, /if \(LOOPBACK\) gate\.connect\(room\.input\);\s*else gate\.connect\(ctx\.destination\);/);
-  assert.match(c, /sinkId: LOOPBACK \? \{ type: 'none' \} : outputId/);
+  assert.match(c, /sinkId: LOOPBACK \? \{ type: 'none' \} : out\.id/);   // D-068: the chosen device (an OS-default alias resolved)
   assert.match(c, /if \(LOOPBACK && ctx\.sinkId\?\.type !== 'none'\) throw/);
   assert.match(c, /if \(LOOPBACK && !isLoopbackPolicy\(policy\)\) throw new SafetyError\('policy-not-loopback'/);
   assert.match(c, /if \(!LOOPBACK && !isDeployablePolicy\(policy\)\) throw new SafetyError\('policy-not-deployable'/);
@@ -31,9 +31,9 @@ test('safety-policy.js: the loopback policy is made non-deployable and only it c
   const c = src('safety-policy.js');
   assert.match(c, /kind: 'loopback'[\s\S]*?\}, false\);\s*loopbackBrand\.add\(p\);/);
   assert.equal([...c.matchAll(/loopbackBrand\.add\(/g)].length, 1);
-  assert.doesNotMatch(STRICT_LABELS(c), /loopback/i);
+  assert.doesNotMatch(STRICT_BLOCK(c), /loopback/i, 'the strict profile never names the loopback identity');
 });
-function STRICT_LABELS(c) { const i = c.indexOf("kind: 'strict'"); return c.slice(i, c.indexOf('}, true);', i)).match(/outputLabelPatterns: \[[^\]]*\]/)[0]; }
+function STRICT_BLOCK(c) { const i = c.indexOf("kind: 'strict'"); return c.slice(i, c.indexOf('}, true);', i)); }
 
 test('AD PL-3: setSinkId appears nowhere in src/ (a sink can only be chosen at AudioContext creation)', () => {
   const { readdirSync, statSync } = await_fs();

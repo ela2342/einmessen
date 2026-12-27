@@ -6,13 +6,12 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { render, play, toWav, sourceLevelRule, PREVIEW_MAX_S } from '../../src/engine/io/preview.js';
 import { createSimAdapter } from '../../src/engine/io/sim.js';
-import { runLevelLadder, _setLadderClock, LADDER_MAX_AGE_MS } from '../../src/engine/ladder.js';
+import { runLevelLadder, _setLadderClock } from '../../src/engine/ladder.js';
 import { createEngineClient } from '../../src/engine/client.js';
 import { buildPlan, pinkProgram } from '../../src/engine/index.js';
 import { decodeGolden } from '../../src/contracts/golden-codec.js';
 import { convolve, rspectrum, besselI0, db10, db20 } from '../lib/signal.js';
 import { RAMP_ROOM } from '../unit/engine/_ladder.js';
-const RETIRED_TIMERS = 'RETIRED (owner 2026-12-25: the live TF 10-min stop, the 120 s Extend, the 10-min sequence lapse and the 30-min ladder staleness are deleted) — kept as todo until the removal lands, then deleted';
 
 const fs = 48000;
 const topo = () => ({ ...decodeGolden(JSON.parse(readFileSync(new URL('../fixtures/rew-reference-topology.json', import.meta.url), 'utf8'))), described: { at: '2026-01-01T00:00:00.000Z', by: 'fixture' } });   // BB-3: a described fixture (BUG-079: fixture under tests/)
@@ -88,7 +87,7 @@ test('source level rule (step c, cap −20): n_max 1 → −20, 2 → −23.01, 
 });
 
 // ---------------------------------------------------------------------------------------------------------------- AE F-105 cases
-test('AE F-105: preview without a ladder → preview-needs-ladder; with a handle > 30 min old → ladder-stale; just under → ok', { todo: RETIRED_TIMERS }, async () => {
+test('AE F-105: preview without a ladder → preview-needs-ladder; a ladder 2 h old still allows it (no staleness, owner 2026-12-25)', async () => {
   const d = design(), t = topo();
   let now = Date.now();
   _setLadderClock(() => now);
@@ -97,10 +96,8 @@ test('AE F-105: preview without a ladder → preview-needs-ladder; with a handle
     try {
       const r = () => render({ design: d, topology: t, source: src({ durationS: 1 }), sampleRate: fs });
       assert.equal(await playCode(async () => play(await r(), { adapter: a, design: d, topology: t })), 'preview-needs-ladder', 'no handle');
-      now += LADDER_MAX_AGE_MS - 1000;
-      assert.equal(await playCode(async () => play(await r(), { adapter: a, ladder, design: d, topology: t })), 'ok', '29:59 old');
-      now += 2000;
-      assert.equal(await playCode(async () => play(await r(), { adapter: a, ladder, design: d, topology: t })), 'ladder-stale', '30:01 old');
+      now += 2 * 3600 * 1000;
+      assert.equal(await playCode(async () => play(await r(), { adapter: a, ladder, design: d, topology: t })), 'ok', 'a 2 h old ladder');
     } finally { a.stopAll?.(); await a.close(); }
   } finally { _setLadderClock(null); }
 });

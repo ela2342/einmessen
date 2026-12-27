@@ -7,7 +7,7 @@ import { simpleTopology } from '../../../src/engine/io/topology-guard.js';
 import { runLevelLadder } from '../../../src/engine/ladder.js';
 import { createEngineClient } from '../../../src/engine/client.js';
 import { buildPlan } from '../../../src/engine/plan.js';
-import { bandPresence, identityDb } from '../../../src/engine/presence.js';
+import { bandPresence } from '../../../src/engine/presence.js';
 import { channelStimulus } from '../../../src/engine/stimulus.js';
 import { mulberry32 } from '../../../src/engine/dsp/prng.js';
 import { ROOMS } from '../../../src/engine/io/sim-room.js';
@@ -31,10 +31,9 @@ test('bandPresence: the played stimulus behind 10 ms is found (≥ 15 dB) with i
   const exp = 10 * Math.log10(0.01 * p.reduce((s, v) => s + v * v, 0) / L) - 10 * Math.log10(1);   // ≈ the band share is below the broadband level
   assert.ok(r.in.levelDbfs < exp && r.in.levelDbfs > exp - 8, `coherent level ${r.in.levelDbfs} vs broadband ${exp}`);
   assert.equal(bandPresence(z, a, refAt, fs, { in: [200, 5000] }).in.present, false, 'noise alone is never "present"');
-  assert.equal(identityDb({ low: { present: false }, high: { present: false } }), null);
 });
 
-test('E-70c ok path: result fields per channel (verdict ok, confirmed, energy slope, margin, coherent levels); mains and sub pass identity', async () => {
+test('E-70c ok path: result fields per channel (verdict ok, confirmed, energy slope, margin, coherent levels)', async () => {
   const { r } = await ladder('default', [{ out: 0, role: 'L' }, { out: 2, role: 'Sub', kind: 'sub' }]);
   assert.equal(r.ok, true, `${r.code} ${r.message}`); assert.equal(r.code, null);
   for (const out of [0, 2]) {
@@ -46,36 +45,14 @@ test('E-70c ok path: result fields per channel (verdict ok, confirmed, energy sl
   assert.deepEqual(r.referenceInvalidated, []);
 });
 
-test('E-70c: a sub wired to a main output → unexpected-speaker at ≈ −40 (identity D ≥ +10 dB is a sub, mains need ≤ 0 dB)', async () => {
-  const room = { ...ROOMS.default, channels: { ...ROOMS.default.channels, 0: ROOMS.default.channels[2] } };   // out 0 plays like the sub
-  const { r } = await ladder(room, [{ out: 0, role: 'L' }]);
-  assert.equal(r.code, 'unexpected-speaker', `${r.code} ${r.message}`);
-  assert.ok(r.levelDbfs <= -39.3, `stopped at ${r.levelDbfs}`);
-  assert.equal(r.channels[0].confirmed, false); assert.ok(!r.handle);
-});
-
-test('AG-2/AG-3: gainChangedOuts invalidates the reference of exactly those outputs for this run; recorded in the result and summary', async () => {   // qe-allow-gainchange: the engine test of AG-2/AG-3
-  const { a, r } = await ladder('default', [{ out: 0, role: 'L' }], { gainChangedOuts: [0] });   // qe-allow-gainchange: proves the engine option records AG-3
-  assert.equal(r.ok, true);
-  assert.equal(r.referenceInvalidated.length, 1);
-  assert.deepEqual({ ...r.referenceInvalidated[0], at: null }, { out: 0, by: 'gain-changed', at: null });   // qe-allow-gainchange: the engine test of AG-2/AG-3
-  assert.deepEqual(r.summary.referenceInvalidated.map((x) => x.out), [0]);
-  const bad = await runLevelLadder({ adapter: a, client, channels: buildPlan({ channels: [{ out: 0 }] }).channels, gainChangedOuts: [1] });   // qe-allow-gainchange: refusal of a foreign output
-  assert.equal(bad.code, 'ladder-options-invalid');
-  a.governor.disarm('t');
-  const na = await runLevelLadder({ adapter: a, client, channels: buildPlan({ channels: [{ out: 0 }] }).channels, gainChangedOuts: [0] });   // qe-allow-gainchange: only while armed
-  assert.equal(na.code, 'not-armed');
-  // the next run without the option: nothing invalidated (consumed by its one run)
-  a.governor.arm(a.deviceKey());
-  const next = await runLevelLadder({ adapter: a, client, channels: buildPlan({ channels: [{ out: 0 }] }).channels });
-  assert.deepEqual(next.referenceInvalidated, []);
-});
-
-test('E-70c/AE v1.78: chain-too-quiet (the Z / slope confirm gate fails) records referenceInvalidated (EC-3); a low margin alone confirms with low-margin', async () => {
+test('E-70c/AE v1.78 + audit set: a failed Z / slope confirm gate confirms at the level reached with LOW CONFIDENCE (never a stop) and records referenceInvalidated (EC-3); a low margin alone confirms with low-margin', async () => {
   const q = (db) => ({ driftPpm: 8, noise: { rmsDbfs: -80, color: 'pink', seed: 3 }, channels: { 0: { delayMs: 10, gain: Math.pow(10, db / 20), filters: [{ type: 'hp', fHz: 60 }] } } });
   const { r } = await ladder(q(-60), [{ out: 0, role: 'L' }]);                 // Z ≈ 24 at −35 (< 25), no slope verdict
-  assert.equal(r.code, 'chain-too-quiet', `${r.code} ${r.message}`);
-  assert.deepEqual(r.referenceInvalidated.map((x) => [x.out, x.by]), [[0, 'chain-too-quiet']]);
+  assert.equal(r.ok, true, `${r.code} ${r.message}`);
+  assert.equal(r.channels[0].confirmed, true);
+  assert.ok(['rise', 'detect'].includes(r.channels[0].lowConfidence), `lowConfidence ${r.channels[0].lowConfidence}`);
+  assert.ok(r.warnings.includes('low-confidence') && r.warningOuts['low-confidence'].includes(0));
+  assert.deepEqual(r.referenceInvalidated.map((x) => [x.out, x.by]), [[0, 'low-confidence']]);
   assert.ok(r.channels[0].confirmGate, 'the failed gate is named');
   const ok = (await ladder(q(-50), [{ out: 0, role: 'L' }])).r;                 // m ≈ −3, Z ≈ 31: confirmed, low-margin warning, blocks capped
   assert.equal(ok.ok, true, `${ok.code} ${ok.message}`);

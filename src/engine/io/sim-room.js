@@ -188,8 +188,7 @@ export class SimRoom {
 }
 
 /** Named rooms for `?audio=sim&room=<name>` and tests. Gains keep the mic well below clipping at −35 dBFS. */
-// E-70c EC-1 (identity on coherent band levels): output 2 is the SUB in every built-in room, so it plays like one (2nd-order
-// low-passes at 120 Hz → 1–4 kHz ≥ 10 dB below 40–120 Hz). A full-range channel planned as 'sub' is 'unexpected-speaker'.
+// output 2 is the SUB in every built-in room, so it plays like one (2nd-order low-passes at 120 Hz)
 const SUB = Object.freeze([{ type: 'lp', fHz: 120 }, { type: 'lp', fHz: 120 }]);
 export const ROOMS = {
   ideal: { noise: { rmsDbfs: -100, color: 'white', seed: 1 }, channels: { 0: { delayMs: 10 }, 1: { delayMs: 12.5, gain: 0.8 }, 2: { delayMs: 13.37, gain: 1.5, filters: SUB } } },   // −100 dBFS: passes the WD-2 ambient floor
@@ -280,7 +279,7 @@ export class MicStream {
         convs.push(new LazyConv((o, m) => { const x = new Float64Array(m); for (let i = 0; i < m; i++) { const k = o + i; x[i] = k < buf.length ? buf[k] * p.gainAt(k) : 0; } return x; }, total, h));
       }
       const len = convs.length ? Math.max(...convs.map((c) => c.out.length)) : 1;
-      return { r0: p.r0, convs, acc: new Float64Array(len), accDone: 0, noise: pi === 0, prog: p.buffers.size > 0 };
+      return { r0: p.r0, off: p.off ?? 0, convs, acc: new Float64Array(len), accDone: 0, noise: pi === 0, prog: p.buffers.size > 0 };
     });
     this.nz = null; this.nzBlock = -1;
   }
@@ -306,9 +305,11 @@ export class MicStream {
       const j = this.pos;
       let v = 0, ok = true;
       for (const p of this.parts) {
+        // r: frames since the drift ORIGIN (the playback chain's first sample, sim.js); off: this playback's own start re
+        // that origin (0 for a single program; a continuation's offset) — one continuous mic clock across a chain
         const r = p.r0 + j;
         let shift = 0; for (const s of ins) if (r >= s.atS * fs) shift += s.samples;
-        const t = (r - shift) / (1 + eps);
+        const t = (r - shift) / (1 + eps) - p.off;
         if (!p.convs.length) continue;
         const need = Math.min(p.acc.length - 1, Math.ceil(t) + this.hw);
         if (need >= 0 && need >= p.accDone && !this.#accReady(p, need, deadline)) { ok = false; break; }

@@ -9,6 +9,7 @@ import { audioMode } from '../io/audio-mode.js';
 // QE sim-only test lever, read once from the page URL (ignored unless audio=sim)
 const AMBIENT_AGE_MS = ambientAgeFromSearch(globalThis.location?.search ?? '', audioMode());
 import { ProgrammeCore } from './programme.js';
+import { tEvent } from '../telemetry-bus.js';
 
 const inputOf = (adapter) => ({ label: adapter.openInfo?.inputLabel ?? null, channel: adapter.openInfo?.micChannel ?? 0 });
 
@@ -23,6 +24,7 @@ export function createLive({ mode = 'worker' } = {}) {
     worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module', name: 'einmessen-live' });
     worker.onmessage = ({ data }) => {
       if (data.reply !== undefined) { const r = oneShots.get(data.reply); oneShots.delete(data.reply); r?.(data); return; }
+      if (data.backlog) { try { tEvent('live-backlog-dropped', data.backlog); } catch { /* telemetry off */ } return; }   // display only (team-lead)
       if (data.event) deliver(data.id, data.event);
     };
   } else if (mode !== 'inline') throw new Error(`createLive: unknown mode ${mode}`);

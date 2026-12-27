@@ -49,3 +49,39 @@ In `cd $main && git worktree add -b X … && cd $wt && …; git merge …`, the 
 
 ## L-P20 — Screenshots at the owner's real viewport, not a convenient one (2026-12-25)
 I judged "A/C/Z are visible" from a 1440×900 screenshot, and told the owner her complaint was a harness artefact. The QE then found that below ~900 px viewport height the dock collapses to a compact strip with no A/C/Z or Slow/Fast at all. Her 1440×900 MacBook with Chrome's toolbars gives a viewport of roughly 1440×780, so the defect was exactly what she saw. **Rule:** UI gates and the team lead's screenshot check cover every main view at the owner's real viewport (≈1440×780) and a common laptop size (1366×768), plus 1440×900. Never mark a FAIL as "expected" or "harness" without checking it at her size.
+
+## L-P21 — Bundle same-owner, same-file changes into one change set (2026-12-25)
+I queued worker-engine's BUG-114, BUG-112, the timer removals and the AE's ladder fixes as separate landings. Each touched the same governor and adapter files and needed the same full engine test and the same AD review, so every one paid the full cost again, and every landing moved main under the others. Owner: "Three small changes, each carrying the load of a heavy test. You could as well ship all of that in one change set." **Rule:** changes by one owner to the same files that need the same heavy test and review go into one change set: one lane, one test run, one review, one landing. Split only when one part is a real blocker that has to ship earlier.
+
+## L-P22: a gate must not hold the whole machine (2026-12-25)
+The owner-build gate ran loopback, sim and layout as one ~1 h chain under `slot.sh --quiet`, and main was frozen for all
+of it, docs lanes included. For its loopback part, no worker could run even a targeted test. The drain didn't even buy a
+quiet machine (load 6–10). Owner: "So we are back at simple bugs in a one hour test blocking all progress, huh?"
+**Rule:** gates run in CI (workflow_dispatch on a hash, parallel jobs, artefacts), not on the shared machine. Locally,
+only the timing-critical part may hold all slots, and only briefly. A freeze covers code landings only; docs-only lanes
+keep landing, because they carry over to the build.
+
+## L-P23: rig data leaves the code into the app, not into a side channel (2026-12-25)
+When D-068 removed her chain constants from the code, the team lead moved them into a hand-edited file,
+`local/output-profiles.json`, because an older agent rule said a chain gain may not be entered from inside einmessen.
+worker-engine built the file reader and matching, the UX and worker-ui wrote texts for it, and the owner then asked why
+the file existed at all. Owner: "One more irresponsible detour." **Rule:** setup data a user knows about her own rig is
+entered in the app, like every other setup value, unless she asks otherwise. An agent-safety rule ("agents never enter
+X") is enforced in the harness, never by taking the input away from her. Before inventing a new mechanism (a file, a
+flag, a mode), ask: would a normal user of this tool expect it? If not, it is a proposal to her, not a build.
+
+## L-P24: a live symptom is fixed only when a test reproduces it (2026-12-25)
+At 12:01 and 12:03 the owner's ladder failed live: L's checks ran, then R got exactly one check and nothing more. The
+team lead asked for the cause at the L→R switch with a test on the real audio path. What landed was BUG-102 (a safe
+checks-stalled stop), and it was accepted as the fix without a test reproducing her symptom. In the evening the team
+lead then attributed her failure to BUG-120 (a ladder decision bug found in the CI gate) without checking her telemetry;
+worker-engine's check showed it didn't fit (L hadn't early-stopped; R's capture stream had failed silently). Owner:
+"Didn't you find that bug, like, 8 hours ago already?" **Rule:** a bug from a live session closes only when a test
+reproduces the owner's exact symptom before the fix and passes after it, on the path she used. One passing live run doesn't close an intermittent bug. A fix that only makes the failure safe is a mitigation; the bug stays open until the cause is found. Before
+linking a new finding to her symptom, check it against her telemetry.
+
+## L-P25: every stop condition is a way to fail a real measurement (2026-12-25)
+Owner: "Every single one of these rules is a failure to deliver a measurement under pressure in a real life situation." The team (AD proposals, AE thresholds, worker builds) added nine level-ladder stops nobody asked for. They were tested only in a simulator, where the sub was low-passed and the room was well behaved. The first time one ran on a real rig, a correctly wired, unfiltered sub, it stopped her session. All nine are now deleted.
+- A new stop, refusal or threshold is a feature. It needs her yes before anyone specifies or builds it, whoever proposes it.
+- A reviewer's job is to find wrong assumptions, not to add rules (owner: "Their job is to detect incorrect assumptions, not to produce bullshit safety rules.").
+- Before a check can stop a live run, ask: what does it do on a normal, imperfect real rig (no crossover yet, a noisy room, an amp waking up)? If the simulator can't show that case, the check isn't ready.

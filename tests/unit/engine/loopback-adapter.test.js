@@ -1,7 +1,7 @@
 // ?audio=loopback page (own test process, QE BUG-102 mode): the REAL WebAudio adapter with only its device ends replaced.
 // The graph is recorded by a fake WebAudio (no audio): sinkId { type: 'none' }, nothing ever connected to destination,
 // gate → room → mic splitter → capture worklet, no getUserMedia / enumerateDevices, loopback policy and identities only.
-import test from 'node:test';
+import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { installFakeWebAudio } from './_fake-webaudio.js';
 
@@ -11,7 +11,10 @@ const { createAdapter, loadSafetyPolicy, STRICT_POLICY } = await import('../../.
 const { SafetyGovernor } = await import('../../../src/engine/io/adapter.js');
 const { LOOPBACK_POLICY, LOOPBACK_OUTPUT, LOOPBACK_INPUT } = await import('../../../src/engine/io/safety-policy.js');
 
-const open = (a) => a.open({ outputId: LOOPBACK_OUTPUT.id, inputId: LOOPBACK_INPUT.id });
+// a failing assertion must not leave an adapter open (its heartbeat interval would keep the test process alive)
+const made = [];
+after(async () => { for (const x of made) { try { await x.close(); } catch { /* closed */ } } });
+const open = (a) => { made.push(a); return a.open({ outputId: LOOPBACK_OUTPUT.id, inputId: LOOPBACK_INPUT.id }); };
 
 test('loopback page: the mode, the policy the UI loads, the device list, permission without a mic', async () => {
   assert.equal(audioMode(), 'loopback');

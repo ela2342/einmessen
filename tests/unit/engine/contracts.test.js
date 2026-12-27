@@ -22,6 +22,7 @@ test('golden codec round-trips Float32/Float64 bit-exactly', () => {
 
 test('A19 golden fixtures validate', () => {
   ok(validateMeasurement(load('measurement-einmessen.json'), { requireIds: true }));
+  ok(validateMeasurement(load('measurement-cont.json'), { requireIds: true }));   // architecture §3.3a: a continuous take (plan.method 'cont')
   ok(validateMeasurement(load('measurement-rew-import.json'), { requireIds: true }));
   for (const p of ['dj', 'dj-lowlatency', 'live']) ok(validateDesignParams(load(`design-params-${p}.json`)));
   ok(validateDesignResult(load('design-result.json')));
@@ -158,7 +159,7 @@ test('validateSession: additive optional setup fields (architecture §11.2) — 
   const s = decodeGolden(JSON.parse(readFileSync(new URL('../../../src/contracts/golden/session.json', import.meta.url), 'utf8')));
   const ok = (extra) => validateSession({ ...s, setup: { ...s.setup, ...extra } });
   const at = '2026-12-23T10:00:00.000Z';
-  const good = { outputNames: { 0: 'Amp 1 A', 2: 'Sub amp' }, identify: { 'drv-sub': { result: 'expected', at } }, programmeInput: { deviceLabel: 'BlackHole 16ch', channels: [2, 3] },
+  const good = { outputNames: { 0: 'Amp 1 A', 2: 'Sub amp' }, identify: { 'drv-sub': { result: 'expected', at } }, programmeInput: { deviceLabel: 'Example Interface 16ch', channels: [2, 3] },
                  levelLadder: { at, sampleRate: 48000, deviceKey: 'k', invalidatedBy: null, channels: { 0: { kind: 'main', trimDb: 0, stimulusHpHz: null, refLevelDbfs: -62.1, ambientDbfs: -95, steps: [] } } } };
   assert.ok(ok(good).ok, JSON.stringify(ok(good).errors));
   assert.ok(ok({ outputNames: null, identify: null, levelLadder: null, programmeInput: null }).ok);

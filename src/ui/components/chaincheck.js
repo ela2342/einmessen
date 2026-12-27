@@ -18,7 +18,7 @@ export function ChainCheck({ outs = null, level = null, testid = 'chain-checked'
   useStore((s) => `${s.audio.governor.armed}|${s.session?.setup?.levelDbfsRms}|${(s.session?.setup?.channels || []).map((c) => c.trimDb).join(',')}|${s.audio.sequenceTick || 0}`);
   const [, tick] = useState(0);
   const seq = services.audio && services.audio.sequenceAttestation ? services.audio.sequenceAttestation() : null;
-  useEffect(() => { if (!cc && !seq) return undefined; const t = setInterval(() => tick((n) => n + 1), 1000); return () => clearInterval(t); }, [cc, !!seq]);
+  useEffect(() => { if (!cc) return undefined; const t = setInterval(() => tick((n) => n + 1), 1000); return () => clearInterval(t); }, [cc]);
   const a = services.audio;
   const lv = Number.isFinite(level) ? level : a && a.maxLevel ? a.maxLevel(outs || []) : null;
   if (!a || !a.needsAttestation || !a.needsAttestation(lv) || !store.get().audio.governor.armed) return null;

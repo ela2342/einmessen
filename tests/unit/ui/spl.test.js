@@ -44,7 +44,7 @@ test('SPL warnings: engine texts, sentence-cased', () => {
 test('calibrator check record (§10.2.1 v1.159): validates; method calibrator, kDb and note', async () => {
   const V = await import('../../../src/ui/state/splverify.js');
   assert.equal(V.rewVerdict, undefined, 'the REW comparison is gone');
-  const micCal = { serial: '7161942', sha256: 'a'.repeat(64) };
+  const micCal = { serial: '0000001', sha256: 'a'.repeat(64) };
   const cal = V.buildSplVerification({ micCal, input: { label: 'x', channel: 1 }, kDb: 113.2, id: 'v2', note: '94 dB @ 1 kHz', now: new Date('2026-12-23T21:00:00Z') });
   assert.deepEqual([cal.method, cal.kDb, cal.note, cal.calSha256, cal.inputChannel, cal.createdAt], ['calibrator', 113.2, '94 dB @ 1 kHz', 'a'.repeat(64), 1, '2026-12-23T21:00:00.000Z']);
   assert.throws(() => V.buildSplVerification({ micCal: { serial: null, sha256: 'nothex' }, input: { label: 'x', channel: 0 }, kDb: 1, id: 'v' }), /invalid SPL verification/);
@@ -89,4 +89,11 @@ test('ux-spec v1.159: a record from the removed REW flow is not honoured (≈ fr
   assert.equal(honouredCal(cal), cal); assert.equal(honouredCal(null), null);
   assert.equal(loudnessState({ micCal: rew }).chip, '≈ from your cal file');
   assert.equal(loudnessState({ micCal: cal }).chip, 'checked with a calibrator');
+});
+
+test('ux-spec v1.172: Z wide shows as (Z wide) in the unit; the peak stays C', () => {
+  const s = { ls: -40, leq: -41, peak: -20, splStatus: 'provisional', spl: { levelDb: 60, leqDb: 59, lcpeakDb: 80 } };
+  assert.equal(splReading(s, 'ls', { weighting: 'Zwide' }).unit, '≈ dB(Z wide)');
+  assert.equal(splReading({ ...s, splStatus: null, spl: null }, 'ls', { weighting: 'Zwide' }).unit, 'dBFS(Z wide)');
+  assert.equal(splReading(s, 'peak', { weighting: 'Zwide' }).unit, '≈ dB(C)');
 });

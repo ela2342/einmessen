@@ -12,7 +12,7 @@ copy of her session without the confirmation bindings): skipped cleanly when it 
 the protection confirms and the pause-panel attestation happen in the SIMULATOR only (never live, CLAUDE.md).
 Each check prints PASS/FAIL; exit 1 on any failure.
 """
-import json, os, sys, time
+import json, os, re, sys, time
 from playwright.sync_api import sync_playwright
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from owner_rig import create_session, _open_routing
@@ -21,8 +21,36 @@ import ui_gate as G
 BASE = os.environ.get("E2E_BASE", "http://127.0.0.1:8766")
 ROOM = os.environ.get("E2E_ROOM", "default")
 AUDIO = os.environ.get("E2E_AUDIO", "sim")                      # 'sim' (SimAdapter) | 'loopback' (the real WebAudio adapter into an in-browser room)
-URL = (f"{BASE}/index.html?audio=loopback&room={ROOM}&agent=1" if AUDIO == "loopback" else f"{BASE}/index.html?audio=sim&simspeed=20&room={ROOM}")
+# E2E_SIMSPEED=1 runs the sim in real time, so the UI's wall-clock timers (backstops) see real durations: BUG-108 hid at 20×
+# a Continuous take needs simspeed 1 in the sim: at 20× the live worker starves (BUG-134) and the loop count never moves.
+# So without an explicit E2E_SIMSPEED, Continuous runs at 1× and Blocks at 20× (the CI gate needs no setting of its own).
+SIMSPEED = os.environ.get("E2E_SIMSPEED") or ("1" if os.environ.get("E2E_METHOD", "cont") == "cont" else "20")
+# ux-spec v1.206 (ui-cont): "Method: Continuous · Blocks". E2E_METHOD=cont|blocks picks it when the page offers the choice
+# (default cont, what she'll use); a continuous take runs until "Finish take", pressed after E2E_CONT_LOOPS loops (default 3).
+METHOD = os.environ.get("E2E_METHOD", "cont")
+CONT_LOOPS = int(os.environ.get("E2E_CONT_LOOPS", "3"))
+URL = (f"{BASE}/index.html?audio=loopback&room={ROOM}&agent=1" if AUDIO == "loopback" else f"{BASE}/index.html?audio=sim&simspeed={SIMSPEED}&room={ROOM}")
 FIX = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "fixtures", "private", "owner-session-topology.json")
+# CI / public runs (worker-live's CI gate): E2E_TOPOLOGY=<path> to a neutral fixture, e.g. tests/fixtures/rew-reference-topology.json
+# (a bare topology or {"topology": …}). Without it, the owner's git-ignored session topology.
+TOPO_PATH = os.environ.get("E2E_TOPOLOGY") or FIX
+OWNER_FIXTURE = not os.environ.get("E2E_TOPOLOGY")
+
+
+SETUP_TOPO = {}                                                    # the topology this run uses (for the ladder-label check)
+
+
+def load_topology():
+    """→ the topology to rehearse with, or None if its file is missing (the caller SKIPs)."""
+    if not os.path.exists(TOPO_PATH):
+        return None
+    with open(TOPO_PATH) as f:
+        d = json.load(f)
+    return d.get("topology", d) if isinstance(d, dict) else None
+
+
+def driver_names(topo):
+    return [d["name"] for d in topo.get("drivers", []) if d.get("name")]
 LEVEL = -30
 results = []
 
@@ -44,6 +72,39 @@ def assert_sim(page):
 
 ENABLED = "(t) => { const e = document.querySelector('[data-testid=' + t + ']'); return e && !e.disabled && e.getAttribute('aria-disabled') !== 'true'; }"
 CTX = "(await import('/src/ui/context.js'))"
+
+# AD (2026-12-25): "long-task max < 200 ms" doesn't prove "no heartbeat gap ≥ 200 ms" (back-to-back tasks, GC, rendering).
+# Record the gate heartbeat SENDS themselves (the WebAudio adapter posts { type: 'heartbeat' } to the gate worklet every
+# 50 ms): every postMessage of that type gets a performance.now() stamp. Real WebAudio path only (loopback / live).
+HEARTBEAT_INIT = """(() => { window.__qeBeat = []; const P = MessagePort.prototype, orig = P.postMessage;
+  P.postMessage = function (msg, ...rest) { if (msg && msg.type === 'heartbeat') window.__qeBeat.push(performance.now()); return orig.call(this, msg, ...rest); }; })();"""
+HB_FAIL_MS, HB_WARN_P99_MS = 200, 120
+
+
+def heartbeat_report(page, label):
+    """Heartbeat send gaps while a programme plays → FAIL any gap ≥ 200 ms, WARN p99 ≥ 120 ms; INFO for the whole session."""
+    beats = page.evaluate("() => window.__qeBeat || []"); pl = page.evaluate("() => window.__qePlay || []")
+    if len(beats) < 3:
+        print(f"INFO  heartbeat ({label}): {len(beats)} sends recorded (no WebAudio gate on this path)"); return None
+    spans, start = [], None
+    for t, k in pl + [[beats[-1] + 1, None]]:
+        if k and start is None:
+            start = t
+        elif not k and start is not None:
+            spans.append((start, t)); start = None
+    gaps_all = [b - a for a, b in zip(beats, beats[1:])]
+    gaps_play = [b - a for a, b in zip(beats, beats[1:]) if any(s0 <= a and b <= s1 for s0, s1 in spans)]
+    def q(xs, p):
+        xs = sorted(xs); return round(xs[min(len(xs) - 1, int(p * len(xs)))], 1) if xs else 0.0
+    rep = {"sends": len(beats), "playGaps": len(gaps_play), "playMax": round(max(gaps_play), 1) if gaps_play else 0.0,
+           "playP99": q(gaps_play, 0.99), "allMax": round(max(gaps_all), 1), "allP99": q(gaps_all, 0.99)}
+    print(f"INFO  heartbeat send gaps ({label}): {json.dumps(rep)}")
+    check(f"heartbeat ({label}): no send gap ≥ {HB_FAIL_MS} ms while a programme plays (the gate's 200 ms dead-man)",
+          rep["playMax"] < HB_FAIL_MS, json.dumps(rep))
+    if rep["playP99"] >= HB_WARN_P99_MS:
+        print(f"WARN  heartbeat ({label}): p99 send gap {rep['playP99']} ms ≥ {HB_WARN_P99_MS} ms while playing — little margin to the 200 ms trip")
+    return rep
+
 
 # loopback diagnostics: record every AudioContext and sample its clock against wall time once a second (does the render
 # clock under sinkId 'none' run slow? then a wall-clock backstop fires before an audio-time end)
@@ -129,7 +190,7 @@ def setup(page, topo):
     page.wait_for_function(f"() => ({ENABLED})('open-audio')", timeout=15000)
     tid(page, "open-audio").click()
     page.wait_for_function(f"() => ({ENABLED})('run-safety-check')", timeout=15000)
-    for name in ("Main L", "Main R", "Sub"):
+    for name in driver_names(topo):
         _open_routing(page)                                          # the protection controls live in Speakers & routing
         add = tid(page, f"protection-add-{name}")
         if add.count():
@@ -138,10 +199,14 @@ def setup(page, topo):
         if conf.count():
             conf.first.click(); page.wait_for_timeout(300)
     prot = page.evaluate(f"async () => {CTX}.store.get().session.setup.topology.drivers.map((d) => [d.name, !!d.protectionConfirmed])")
-    check("setup: protection HP confirmed on every driver (sim)", all(c for _, c in prot), json.dumps(prot))
     st = page.evaluate(f"async () => {CTX}.store.get().session.setup")
     hp = {c["out"]: c.get("stimulusHpHz") for c in st["channels"]}
-    check("setup: the owner's topology (L/R/Sub, HP 100/100/22) projected", hp == {0: 100, 1: 100, 2: 22}, json.dumps(hp))
+    if OWNER_FIXTURE:
+        check("setup: protection HP confirmed on every driver (sim)", all(c for _, c in prot), json.dumps(prot))
+        check("setup: the owner's topology (L/R/Sub, HP 100/100/22) projected", hp == {0: 100, 1: 100, 2: 22}, json.dumps(hp))
+    else:
+        check("setup: the fixture topology projected (one channel per driver output)",
+              sorted(hp) == sorted({d["out"] for d in topo["drivers"]}), json.dumps({"hp": hp, "protection": prot}))
     # the mic cal, as the owner loaded it (tests/fixtures/mic/7161942.txt, versioned D-030) — set on the hidden file input
     cal = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "fixtures", "mic", "7161942.txt")
     page.evaluate("location.hash = '#/setup'"); page.wait_for_timeout(200)
@@ -177,7 +242,7 @@ def setup(page, topo):
         raise SystemExit(f"ABORT: ladder-start stays disabled: {why} · protection {prot} · alerts {page.evaluate('() => [...document.querySelectorAll(\'[role=alert]\')].map((e) => e.innerText)')}")
     label = tid(page, "ladder-start").text_content() or ""
     # D-063: with a plausible cal the button names the SPL target ("to ≈ 75 dB SPL (or the safe limit)"), else "up to −30"
-    check("ladder: all channels planned, up to −30 or the SPL target", "Main L" in label and "Main R" in label and "Sub" in label and ("−30" in label or "dB SPL" in label), label)
+    check("ladder: all channels planned, up to −30 or the SPL target", all(n in label for n in driver_names(SETUP_TOPO)) and ("−30" in label or "dB SPL" in label), label)
     # QE diagnostics (worker-ui, 2026-12-24): record every change of session.setup.topology with its time
     page.evaluate("""async () => { const c = await import('/src/ui/context.js'); window.__qeTopo = [];
         let last = JSON.stringify(c.store.get().session?.setup?.topology ?? null);
@@ -236,13 +301,93 @@ def run_ladder(page):
     check("ladder: the joint step ran", joint.count() > 0 and (joint.first.get_attribute("data-status") or "") not in ("", "pending", "aborted"),
           joint.first.get_attribute("data-status") if joint.count() else "no joint row")
     check("ladder: no stop / error text", not err_t, err_t[:200] + " " + " | ".join(res)[:200])
-    check("attestation: exactly ONE for the whole plan (US-020)", attest == 1, f"{attest}")
+    # US-020: one attestation for the whole plan. A topology without protection data (the neutral CI fixture) is a black box
+    # capped at −35, which needs none: then at most one (D-065 / BB-1).
+    check("attestation: exactly ONE for the whole plan (US-020)" if OWNER_FIXTURE else "attestation: at most ONE for the whole plan (black-box fixture: none needed)",
+          attest == 1 if OWNER_FIXTURE else attest <= 1, f"{attest}")
     return attest, rows
+
+
+ENGINE_STOP_LINES = ("check stream failed", "capture gap", "position watch", "checks stalled", "heartbeat", "watchdog")
+
+
+def print_traces(console_lines):
+    """The gate's heartbeat-missed traces (worker-live 95c3628: console.warn on a trip) and the engine's stop lines (e.g. the
+    ladder's 'capture gap (<reason>)': registered-late / superseded / no input / frame mismatch) → INFO lines."""
+    hb = [e for e in console_lines if "heartbeat-missed trace" in e]
+    print(f"INFO  gate heartbeat traces: {len(hb)}" + "".join(f"\nINFO  trace: {t[:3000]}" for t in hb[:3]))
+    eng = [e for e in console_lines if "heartbeat-missed trace" not in e and any(k in e for k in ENGINE_STOP_LINES)]
+    for e in eng[:8]:
+        print(f"INFO  engine: {e[:600]}")
 
 
 def ended_by_alert(al):
     """An alert that means no result will come: refused, failed, or stopped (e.g. the UI backstop's "Nothing was saved")."""
-    return any(k in al for k in ("failed", "Not started", "Nothing was saved", "Stopped by", "stopped by"))
+    return any(k in al for k in ("failed", "Not started", "Nothing was saved", "Stopped by", "stopped by", "stopped to be safe",
+                                 "stopped keeping up", "Output stopped", "Stopped at", "heartbeat missed", "lost audio"))
+
+
+CONT_SHOT = []                                                         # the live-view shot is taken once per run
+
+
+def finish_continuous(page, pos_index):
+    """A continuous take runs until Finish take: wait until the status shows CONT_LOOPS loops, then press Finish take."""
+    t0 = time.time(); loops = 0; limit = 600.0                             # outer cap; tightened once the loop length is known
+    # the take must start counting from 0: the status may still show the previous take for a moment (seen on 2e1ecee: P2
+    # read "3 loops" at 0 s and finished an empty take). Wait until this take's own count is below N first.
+    first_txt, fresh = None, False
+    while time.time() - t0 < 30:
+        st = page.locator("[data-testid=cont-status]")
+        txt = st.first.inner_text() if st.count() else ""
+        first_txt = first_txt or txt
+        m = re.search(r"(\d+)\s+loops?", txt)
+        if m and int(m.group(1)) < CONT_LOOPS:
+            fresh = True; break
+        page.wait_for_timeout(200)
+    # AD: judge the FIRST status (she sees it at 0 s and may press Finish then); the wait above only lets the run go on
+    m0 = re.search(r"(\d+)\s+loops?", first_txt or "")
+    first_count = int(m0.group(1)) if m0 else 0                          # no count shown yet counts as fine
+    check(f"P{pos_index + 1} continuous: the take's FIRST status shows a count below {CONT_LOOPS} (no stale count from the previous take)",
+          first_count < CONT_LOOPS, f"first status seen: {first_txt!r}; fresh count reached: {fresh}")
+    while time.time() - t0 < limit:
+        st = page.locator("[data-testid=cont-status]")
+        txt = st.first.inner_text() if st.count() else ""
+        m = re.search(r"(\d+)\s+loops?", txt)
+        loops = int(m.group(1)) if m else 0
+        ls = re.search(r"changes show within\s+([\d.]+)\s*s", txt)          # the loop length (AD: bound the wait by the take)
+        if ls:
+            limit = min(600.0, CONT_LOOPS * float(ls.group(1)) * 3 + 60)
+        if loops >= CONT_LOOPS:
+            break
+        al = " ".join(page.evaluate("() => [...document.querySelectorAll('[role=alert]')].map((e) => e.innerText)"))
+        if ended_by_alert(al):
+            break
+        page.wait_for_timeout(500)
+    check(f"P{pos_index + 1} continuous: {CONT_LOOPS} loops reached before Finish take", loops >= CONT_LOOPS, f"{loops} loops after {time.time() - t0:.0f} s")
+    # the live view names the session's drivers (74f8206 showed "Out 1/2/3" and white curves after the worker-built start)
+    # each output's row names THAT output (AD: a whole-view containment check misses swapped names and one-letter roles).
+    # Names by out from the CURRENT session: its topology's drivers, or (a black-box session) its channels.
+    by_out = page.evaluate(f"""async () => {{ const st = {CTX}.store.get().session?.setup || {{}};
+        const m = {{}};
+        for (const d of (st.topology?.drivers || [])) if (d.name && Number.isInteger(d.out)) m[d.out] = d.name;
+        if (!Object.keys(m).length) for (const c of (st.channels || [])) if (Number.isInteger(c.out)) m[c.out] = c.name || c.role;
+        return m; }}""")
+    wrong = {}
+    for out, name in sorted(by_out.items(), key=lambda kv: int(kv[0])):
+        row = page.locator(f"[data-testid=cont-row-{out}]")
+        txt = row.first.inner_text() if row.count() else ""
+        first_line = txt.strip().splitlines()[0].strip() if txt.strip() else ""
+        if first_line != name:
+            wrong[out] = first_line or "(no row)"
+    check(f"P{pos_index + 1} continuous: each output's row names that output", bool(by_out) and not wrong,
+          f"expected {by_out}, rows show {wrong}" if wrong else ", ".join(f"{o}: {n}" for o, n in sorted(by_out.items(), key=lambda kv: int(kv[0]))))
+    if pos_index == 0 and os.environ.get("E2E_UI_GATE", "1") == "1" and not CONT_SHOT:   # the live view DURING the run's first continuous take
+        # named by the script (S1 / S2), once per run: S2's later black-box session (generic Out 1-3) must not overwrite it
+        G.shoot(page, "S2" if "rehearsal_page_s2" in os.path.basename(sys.argv[0]) else "S1", "cont-live"); CONT_SHOT.append(True)
+    fin = page.locator("[data-testid=cont-finish]:visible")
+    check(f"P{pos_index + 1} continuous: Finish take visible", fin.count() > 0)
+    if fin.count():
+        fin.first.click()
 
 
 def measure(page, pos_index=0, attest_before=0):
@@ -255,9 +400,15 @@ def measure(page, pos_index=0, attest_before=0):
         opt.wait_for(state="visible", timeout=5000); opt.click()
     except Exception:
         pass
+    meth = page.locator(f"[data-testid=measure-method-{METHOD}]")
+    has_method = meth.count() > 0
+    if has_method and meth.first.get_attribute("aria-pressed") != "true":
+        meth.first.click(); page.wait_for_timeout(300)
     page.wait_for_function(f"() => ({ENABLED})('measure-start')", timeout=30000)
     n0 = page.evaluate(f"async () => Object.keys({CTX}.store.get().measurements || {{}}).length")
     tid(page, "measure-start").click()
+    if has_method and METHOD == "cont":
+        finish_continuous(page, pos_index)
     t1, card_t, unv, al = time.time(), "", False, ""
     while time.time() - t1 < 900:
         assert_sim(page)
@@ -274,7 +425,7 @@ def measure(page, pos_index=0, attest_before=0):
             card_t = rc.first.inner_text()                   # capture now: auto-keep (3 s) replaces it with the last-run line
             unv = tid(page, "result-unverified").count() > 0
             if os.environ.get("E2E_UI_GATE", "1") == "1" and pos_index == 0:
-                G.check_controls(page, "result card", G.RESULT, check)   # Keep / Discard while the card is up
+                G.check_controls(page, "result card", G.RESULT, check, sizes=[(1440, 900)])   # Keep / Discard while the card is up (one size: auto-keep after 3 s)
             break
         page.wait_for_timeout(250)
     diag = page.evaluate("""() => ({ alerts: [...document.querySelectorAll('[role=alert]')].map((e) => e.innerText.slice(0, 200)),
@@ -325,9 +476,10 @@ def measure(page, pos_index=0, attest_before=0):
 def main():
     if os.environ.get("E2E_REHEARSAL") != "1":                          # opt-in gate run, never in the default e2e tier (team-lead)
         print("SKIP  rehearsal_page: set E2E_REHEARSAL=1 to run this dress rehearsal"); return 0
-    if not os.path.exists(FIX):
-        print(f"SKIP  rehearsal_page: private fixture missing ({FIX})"); return 0
-    topo = json.load(open(FIX))["topology"]
+    topo = load_topology()
+    if topo is None:
+        print(f"SKIP  rehearsal_page: topology fixture missing ({TOPO_PATH})"); return 0
+    SETUP_TOPO.clear(); SETUP_TOPO.update(topo)
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True, args=["--mute-audio", "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"]
                                     + os.environ.get("E2E_CHROME_ARGS", "").split())     # e.g. --enable-logging=stderr --v=1
@@ -335,11 +487,12 @@ def main():
         ctx.add_init_script(LONGTASK_INIT)
         if AUDIO == "loopback":
             ctx.add_init_script(CLOCK_INIT)
+            ctx.add_init_script(HEARTBEAT_INIT)
         page = ctx.new_page()
         errors = []
         page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
         errors_all = []
-        page.on("console", lambda m: errors_all.append(m.text) if m.type in ("error", "warning") else None)
+        page.on("console", lambda m: errors_all.append(m.text))   # every type: the engine logs its stop reasons too
         clog = os.environ.get("E2E_CONSOLE_LOG")                       # optional: every console line (warn/info too) to a file
         if clog:
             cf = open(clog, "w", buffering=1)
@@ -365,15 +518,21 @@ def main():
         if gate:
             G.check_controls(page, "measure", G.MEASURE, check); G.shoot(page, "S1", "measure")
             page.evaluate("location.hash = '#/dashboard'"); page.wait_for_timeout(800)
-            G.check_controls(page, "dashboard", G.DASHBOARD, check); G.shoot(page, "S1", "dashboard")
+            G.check_controls(page, "dashboard", G.DASHBOARD, check)
+            # the dashboard's live spectrum doesn't draw at simspeed 20 (the live-analysis worker saturates; worker-ui), so its
+            # screenshot comes from the loopback run (or simspeed 1), which shows what she'd see (team lead 2026-12-26)
+            if AUDIO == "loopback" or SIMSPEED == "1":
+                G.shoot(page, "S1", "dashboard")
+            else:
+                print("INFO  dashboard screenshot skipped at simspeed " + SIMSPEED + ": take it from the loopback run")
             G.hero(page, "einmessen-dashboard")
             print(f"INFO  screenshots: {G.screens_dir()}")
         long_report(page, "S1", dump=os.environ.get("E2E_LONGTASK_DUMP"))
+        heartbeat_report(page, "S1")
         print("INFO  ladder rows:", json.dumps(rows))
         if AUDIO == "loopback":
             print("INFO  AudioContext clock vs wall time (ratio 1.0 = real time):", json.dumps(clock_report(page)))
-            hb = [e for e in errors_all if "heartbeat-missed trace" in e]
-            print(f"INFO  gate heartbeat traces: {len(hb)}" + ("".join(f"\nINFO  trace: {t[:3000]}" for t in hb[:3])))
+        print_traces(errors_all)
         bad = [e for e in errors if "safety-unlock.json" not in e and "404" not in e]
         check("console: no errors besides the known 404s", not bad, " | ".join(bad[:3]))
         browser.close()

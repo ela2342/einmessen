@@ -27,12 +27,32 @@ export function stimulusBins(L, fs, bandHz) {
 /** LR4 high-pass magnitude x⁴/(1+x⁴), x = f/fc (E-03b; zero phase). */
 export const lr4HpMag = (f, fc) => { const x4 = Math.pow(f / fc, 4); return x4 / (1 + x4); };
 
+/** The cache key of a periodic pink unit (the same parameters always give the same unit, bit-exactly). */
+export const pinkUnitKey = ({ seed, L, fs, bandHz, version = 1, hpHz = null }) => `${version}|${seed}|${L}|${fs}|${bandHz[0]}|${bandHz[1]}|${hpHz}`;
+
+/**
+ * BUG-095 (worker-live's 4× profile: the ladder's programme build on the main thread at each ramp start): put a unit computed
+ * elsewhere (the engine worker, same code) into this thread's cache. The unit is pure and deterministic in its parameters.
+ * NOTE (AD): once primed, every user of this cache — the programmes AND the governor's own period re-derivation in check()
+ * / #withRamp — gets this same unit; there is no independent re-derivation. The governor's safety rests on what it measures
+ * on the PLAYED content (scanBuffer peak/RMS/non-finite, signal shape, crest), never on that cross-check.
+ */
+export function primePinkUnit(params, unit) {
+  if (!unit || !(unit.x instanceof Float64Array) || unit.x.length !== params.L) return false;
+  const key = pinkUnitKey(params);
+  // AD (engine-095): one key → one unit, forever — the first unit stays (the governor caches a PASSED shape verdict per key,
+  // so a replaced unit would ride on a check it never had)
+  if (pinkCache.has(key)) return false;
+  pinkCache.set(key, unit);
+  return true;
+}
+
 export function periodicPinkUnit({ seed, L, fs, bandHz, version = 1, hpHz = null }) {
   if (version !== 1 && version !== 2) throw new Error(`unknown stimulusVersion ${version}`);
   if (version === 1 && hpHz != null) throw new Error('stimulusVersion 1 has no protection high-pass');
   if (hpHz != null && !(hpHz > 0)) throw new Error('hpHz must be > 0');
   // v2 channels without an HP are generated exactly as v1 (only shaped channels differ)
-  const key = `${version}|${seed}|${L}|${fs}|${bandHz[0]}|${bandHz[1]}|${hpHz}`;
+  const key = pinkUnitKey({ seed, L, fs, bandHz, version, hpHz });
   const hit = pinkCache.get(key);
   if (hit) return hit;
   const { kLo, kHi } = stimulusBins(L, fs, bandHz);
@@ -95,6 +115,15 @@ export function channelStimulus({ seed, L, fs, bandHz, levelDbfsRms, version = 1
            crestDb: u.crestDb, levelDbfsRms, hpHz: u.hpHz };
 }
 
+/** The Float32 period of channel c only (as channelStimulus, without the analysis FFT): for programs that only play it. */
+export function channelPeriod({ seed, L, fs, bandHz, levelDbfsRms, version = 1, hpHz = null }) {
+  const u = periodicPinkUnit({ seed, L, fs, bandHz, version, hpHz });
+  const g = Math.pow(10, levelDbfsRms / 20);
+  const period = new Float32Array(L);
+  for (let i = 0; i < L; i++) period[i] = u.x[i] * g;
+  return { period, seed: u.seed, rotation: u.rotation, crestDb: u.crestDb, levelDbfsRms, hpHz: u.hpHz };
+}
+
 /** Sylvester Hadamard entry H_M[i][j] = (−1)^popcount(i AND j) (E-07). */
 export function hadamard(i, j) {
   let v = i & j, p = 0;
@@ -143,13 +172,30 @@ export function timeline(plan) {
  * opts.fadesInBuffer (simulation only, S13) bakes the fade ramps into the buffers.
  * Returns { buffers: Map<out, Float32Array>, perChannel: [...stimulus metadata], playFrames, timeline, fade }.
  */
+/**
+ * BUG-095 (team-lead: written for any "known periodic sequence × known gain per segment", so §14's shifted copies use it
+ * unchanged): the played layout of a plan channel — x[j] = gain_s · period[(j + phase) mod L] for j ∈ segment s. Hadamard:
+ * phase 0, gain = the row's sign per segment, the suffix continuing the last segment's sign.
+ */
+export function planSegments(tl, row) {
+  const { M, S, segSamples, suffix, playFrames } = tl, segs = [];
+  for (let s = 0; s < S; s++) {
+    const g = segmentSign(row, s, M), a = s * segSamples, b = a + segSamples;
+    if (segs.length && segs[segs.length - 1].gain === g) segs[segs.length - 1].end = b; else segs.push({ start: a, end: b, gain: g });
+  }
+  if (suffix > 0) { const g = segmentSign(row, S - 1, M), a = S * segSamples; if (segs.length && segs[segs.length - 1].gain === g) segs[segs.length - 1].end = playFrames; else segs.push({ start: a, end: playFrames, gain: g }); }
+  return { phase: 0, segments: segs };
+}
+
 export function buildProgram(plan, opts = {}) {
   const tl = timeline(plan);
   const { L, M, S, segSamples, suffix, playFrames } = tl;
   const buffers = new Map(), perChannel = [];
+  const analysis = opts.analysis !== false;                            // BUG-095: a program that only PLAYS needs no X_c FFT
   for (const ch of plan.channels) {
-    const st = channelStimulus({ seed: ch.seed, L, fs: plan.sampleRate, bandHz: plan.stimulusBandHz, hpHz: ch.stimulusHpHz ?? null,
-                                 levelDbfsRms: plan.levelDbfsRms + (ch.trimDb ?? 0), version: plan.stimulusVersion });
+    const sp = { seed: ch.seed, L, fs: plan.sampleRate, bandHz: plan.stimulusBandHz, hpHz: ch.stimulusHpHz ?? null,
+                 levelDbfsRms: plan.levelDbfsRms + (ch.trimDb ?? 0), version: plan.stimulusVersion };
+    const st = analysis ? channelStimulus(sp) : { ...channelPeriod(sp), Xre: null, Xim: null, seedRequested: ch.seed };
     const buf = new Float32Array(playFrames);
     const per = plan.periodsPerSegment;
     for (let s = 0; s < S; s++) {
@@ -165,11 +211,28 @@ export function buildProgram(plan, opts = {}) {
     if (opts.fadesInBuffer) applyFade(buf, tl.fade);
     buffers.set(ch.out, buf);
     perChannel.push({ out: ch.out, seed: st.seed, seedRequested: st.seedRequested, rotation: st.rotation,
-                      crestDb: st.crestDb, levelDbfsRms: st.levelDbfsRms, row: ch.row, X: { re: st.Xre, im: st.Xim },
-                      period: st.period });
+                      crestDb: st.crestDb, levelDbfsRms: st.levelDbfsRms, row: ch.row, X: analysis ? { re: st.Xre, im: st.Xim } : null,
+                      period: st.period, layout: planSegments(tl, ch.row) });
   }
   return { buffers, perChannel, playFrames, timeline: tl,
            fade: { fadeFrames: tl.fade, fadeInEndFrame: tl.fade, fadeOutStartFrame: playFrames - tl.fade, endFrame: playFrames } };
+}
+
+/**
+ * BUG-095 (B) (team-lead: "never materialise the plan"): the plan's played outputs as LAYOUTS — per output the scaled
+ * period (channelPeriod, the same unit buildProgram writes) and planSegments' gain per segment — without building the
+ * buffers. renderLayout(planLayouts(plan).get(out)) ≡ buildProgram(plan).buffers.get(out), bit for bit (tested).
+ * → { layouts: Map<out, { period, phase, segments, frames }>, playFrames, timeline, fade }.
+ */
+export function planLayouts(plan) {
+  const tl = timeline(plan), layouts = new Map();
+  for (const ch of plan.channels) {
+    const { period } = channelPeriod({ seed: ch.seed, L: tl.L, fs: plan.sampleRate, bandHz: plan.stimulusBandHz, hpHz: ch.stimulusHpHz ?? null,
+                                       levelDbfsRms: plan.levelDbfsRms + (ch.trimDb ?? 0), version: plan.stimulusVersion });
+    layouts.set(ch.out, { period, ...planSegments(tl, ch.row), frames: tl.playFrames });
+  }
+  return { layouts, playFrames: tl.playFrames, timeline: tl,
+           fade: { fadeFrames: tl.fade, fadeInEndFrame: tl.fade, fadeOutStartFrame: tl.playFrames - tl.fade, endFrame: tl.playFrames } };
 }
 
 /** Linear fade-in over the first n samples and fade-out over the last n samples (gain 0 → 1 → 0). */

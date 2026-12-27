@@ -54,8 +54,26 @@ export function createEngineClient({ mode = 'worker' } = {}) {
     },
     /** Start assembling capture chunks arriving on `port` (MessagePort from the capture worklet). */
     capture(startFrame, nFrames, port, opts = {}) {
-      return call('capture', { startFrame, nFrames, port, interimPlan: opts.interimPlan ?? null, excise: opts.excise ?? null }, mode === 'worker' ? [port] : [], opts).promise;
+      return call('capture', { startFrame, nFrames, port, interimPlan: opts.interimPlan ?? null, excise: opts.excise ?? null, tolerateRerun: opts.tolerateRerun === true }, mode === 'worker' ? [port] : [], opts).promise;
     },
+    /** BUG-095: the ladder's DSP batch in the engine worker; args.x and every args.refs[i].ref are TRANSFERRED. */
+    ladderDsp(args, opts = {}) {
+      return call('ladderDsp', args, mode === 'worker' ? [args.x.buffer, ...(args.refs ?? []).map((r) => r.ref.buffer)] : [], opts).promise;
+    },
+    /** BUG-095: pre-warm the ladder's FFT plans in the engine worker. */
+    warm(fs, opts = {}) { return call('warm', { fs }, [], opts).promise; },
+    /** BUG-095: the ladder's periodic pink units, built in the engine worker. */
+    pinkUnits(params, opts = {}) { return call('pinkUnits', { params }, [], opts).promise; },
+    /** BUG-095: E-12a shape verdicts of the ladder's pink units, computed in the engine worker. */
+    shapeChecks(params, opts = {}) { return call('shapeChecks', { params }, [], opts).promise; },
+    /** BUG-095: the continuous sequence (copies) and its shape verdicts, built in the engine worker (cont/prepare.js prepareContinuous). */
+    contPrepare(args, opts = {}) { return call('contPrepare', args, [], opts).promise; },
+    /** BUG-095: FFT plan tables of the given sizes, built in the engine worker (copies; install with fft.js primeFftPlan). */
+    fftPlans(sizes, opts = {}) { return call('fftPlans', { sizes }, [], opts).promise; },
+    /** BUG-095: the plan's 1/3-octave stimulus spectrum (interim.js stimulusSpectrum), computed in the engine worker. */
+    stimulusSpectrum(plan, opts = {}) { return call('stimulusSpectrum', { plan }, [], opts).promise; },
+    /** BUG-095: programSpectrum(pinkProgram({ out, levelDbfsRms, stimulusHpHz, durationS, sampleRate })) in the engine worker (the dock's pink line). */
+    pinkSpectrum(args, opts = {}) { return call('pinkSpectrum', { ...args }, [], opts).promise; },
     terminate() {
       worker?.terminate();
       for (const [, p] of pending) p.reject(Object.assign(new Error('engine terminated'), { code: 'aborted' }));

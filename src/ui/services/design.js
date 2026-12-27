@@ -47,21 +47,6 @@ export function modifiedPaths(preset, params, prefix = '') {
  * Resolve the DesignParams of a variant from its preset + overrides and the session (architecture §4.2, §5.2):
  * measurements of included positions, channels from the map, mic cal, bass-cluster tags → weighting.bass.positions.
  */
-/**
- * D-047: has the user chosen to use this (unverified) take in designs anyway? The ONE place that knows where that choice is
- * stored: session.takeOverrides {[measurementId]: {useUnverified: true}} (architect, §11.2: session-level user data;
- * measurement records stay immutable engine results).
- */
-export function takeUseAnyway(session, id) { return !!(session && session.takeOverrides && session.takeOverrides[id] && session.takeOverrides[id].useUnverified === true); }
-
-/** Session with the use-anyway choice for take `id` set (on) or removed (off). Pure. */
-export function withTakeUseAnyway(session, id, on) {
-  const t = { ...(session.takeOverrides || {}) };
-  if (on) t[id] = { useUnverified: true }; else delete t[id];
-  const { takeOverrides, ...rest } = session; void takeOverrides;
-  return Object.keys(t).length ? { ...rest, takeOverrides: t } : rest;
-}
-
 export function resolveParams(variant, preset, session, measurements) {
   const p = deepMerge(clone(preset), variant.overrides || {});
   const included = new Set(session.positions.filter((x) => !x.excluded).map((x) => x.id));
@@ -69,9 +54,6 @@ export function resolveParams(variant, preset, session, measurements) {
   const ms = Object.values(activeMeasurements(session, measurements)).filter((m) => m.status === 'ok' && m.kind !== 'verify' && included.has(m.positionId)
     && takeValidity(session, m)?.state !== 'invalid');   // US-011 step 2: an invalid take (rate/driver/chain gain changed) is no input
   p.measurementIds = ms.map((m) => m.id).sort();
-  // D-047: "Use this take anyway" → params.measurementOverrides[id].useUnverified (storage of the choice: takeUseAnyway)
-  const ov = Object.fromEntries(ms.filter((m) => takeUseAnyway(session, m.id)).map((m) => [m.id, { useUnverified: true }]));
-  if (Object.keys(ov).length) p.measurementOverrides = { ...(p.measurementOverrides || {}), ...ov };
   p.channels = session.setup.channels.map((c) => ({ out: c.out, role: c.role, kind: c.kind }));
   p.micCalId = session.setup.micCalId ?? null;
   // architecture §11.2 (B'): the design ALWAYS gets the topology from the UI. A legacy session sends the one projection
@@ -87,8 +69,8 @@ export function resolveParams(variant, preset, session, measurements) {
   p.topology = t;
   // F-89 manual alignment keys stored by legacy role ('Sub') → the projection's driver id
   if (legacy && p.alignment?.manual) p.alignment.manual = legacyAlignmentKeys(p.alignment.manual, session.setup.channels);
-  // consent to design uncalibrated only means anything without a cal: with a cal it's false (QE pass 4 item 4)
-  p.allowUncalibrated = !!variant.allowUncalibrated && !p.micCalId;
+  // #30 (owner rule, ux-spec v1.192): no confirmation; without a cal the design simply runs uncalibrated (with its note)
+  p.allowUncalibrated = !p.micCalId;
   p.name = variant.label;
   p.preset = variant.template;
   const posIds = ms.map((m) => m.positionId);
@@ -290,7 +272,6 @@ export function createDesignService({ store, db, toast, loadClient, newId = () =
     const st = get(), v = st.designs[id];
     const params = currentParams(id);
     if (!params) return;
-    if (!params.micCalId && !params.allowUncalibrated) { setDesign((d) => ({ ...d, variants: { ...d.variants, [id]: { status: 'needs-confirm' } } })); return; }
     if (params.measurementIds.length < 1) { setDesign((d) => ({ ...d, variants: { ...d.variants, [id]: { status: 'error', error: 'No usable measurements.' } } })); return; }
     setDesign((d) => ({ ...d, variants: { ...d.variants, [id]: { status: 'running' } } }));
     try {
@@ -372,14 +353,8 @@ export function createDesignService({ store, db, toast, loadClient, newId = () =
   });
 
   /** Confirm "design without calibration" for every variant of the session (explicit, ux-spec §1.4). */
-  function allowUncalibratedAll() {
-    for (const id of get().session.designIds || []) { update(id, { allowUncalibrated: true }); runVariant(id); }
-  }
 
-  /** D-047: does the active choice include this unverified take in designs? */
-  function usesUnverified(id) { return takeUseAnyway(get().session, id); }
-
-  return { usesUnverified, allowUncalibratedAll, ensureClient, getPresets, ensureDefaults, addVariant, runVariant, setParam, resetParam, undo, removeVariant, update, isStale, currentParams, predict, compareVerify };
+  return { ensureClient, getPresets, ensureDefaults, addVariant, runVariant, setParam, resetParam, undo, removeVariant, update, isStale, currentParams, predict, compareVerify };
 }
 
 // ---------------------------------------------------------------------------------------------------- issue texts

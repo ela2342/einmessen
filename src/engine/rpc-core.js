@@ -1,10 +1,16 @@
 // Engine RPC handlers, shared by the module worker (worker.js) and the inline client (Node, tests). Pure: no Worker,
 // DOM or WebAudio. Protocol (architecture §3.4): { id, op, args } → { id, ok, result | error }, plus { id, progress }.
 
-import { analyse, AnalysisError } from './analysis.js';
+import { analyse as analyseHadamard, AnalysisError } from './analysis.js';
+import { analyseCont } from './cont/take.js';
+import { contPrepareWork } from './cont/prepare.js';
+// §3.3a: the plan's method picks the analysis (absent ⇒ 'hadamard'); both return the same internal result shape
+const analyse = (rec, plan, opts) => (plan?.method === 'cont' ? analyseCont(rec, plan, opts) : analyseHadamard(rec, plan, opts));
 import { toMeasurement } from './result.js';
 import { CaptureAssembler } from './io/capture-assembler.js';
-import { InterimAnalyser } from './interim.js';
+import { InterimAnalyser, stimulusSpectrum, programSpectrum } from './interim.js';
+import { pinkProgram } from './io/adapter.js';
+import { runLadderDsp, warmLadderDsp, ladderPinkUnits, ladderShapeChecks, fftPlans } from './ladder-dsp.js';
 
 /** Collect the ArrayBuffers of all typed arrays in a value (for postMessage transfer lists), deduplicated. */
 export function transferablesOf(value, out = new Set()) {
@@ -32,6 +38,28 @@ export function createEngineCore() {
   const captures = new Map();     // id → { asm, port, resolve, reject }
 
   const ops = {
+    /** BUG-095: a batch of the ladder's DSP tasks (ladder-dsp.js runLadderDsp) off the main thread. */
+    ladderDsp(_id, args) { return runLadderDsp(args); },
+    /** BUG-095: build the ladder's FFT plans before its first check (here, in the thread that runs them). */
+    warm(_id, { fs }) { return warmLadderDsp(fs); },
+    /** BUG-095: the ladder's periodic pink units (pure, deterministic), so the main thread doesn't build them during a ramp. */
+    pinkUnits(_id, { params }) { return ladderPinkUnits(params); },
+    /** BUG-095: the governor's E-12a shape check of the ladder's pink units, run here (ladder-dsp.js ladderShapeChecks). */
+    shapeChecks(_id, { params }) { return ladderShapeChecks(params); },
+    /** BUG-095 (the Continuous start click at ×4): the continuous sequence and its shape verdicts, built here (cont/prepare.js). */
+    contPrepare(_id, args) { return contPrepareWork(args); },
+    /** BUG-095: FFT plan tables built here and handed to the main thread (fft.js primeFftPlan), so it builds none at the ladder start. */
+    fftPlans(_id, { sizes }) { return fftPlans(sizes); },
+    /** BUG-095 (worker-live, 974c842: ≈ 50 ms unthrottled at the measurement start): the interim display's stimulus spectrum. */
+    stimulusSpectrum(_id, { plan }) { return stimulusSpectrum(plan); },
+    /**
+     * BUG-095 (worker-live, ×4: the dock's pink-line shape, a 245 ms main-thread task): the 1/3-octave spectrum of a pink
+     * program, exactly programSpectrum(pinkProgram(…)), computed here. Display only: the program is built only to measure
+     * it, never played. → { [out]: { fHz, dbfs } } (fresh arrays; transferring them detaches no cache).
+     */
+    pinkSpectrum(_id, { out, levelDbfsRms, stimulusHpHz = null, durationS = 2, sampleRate = 48000 }) {
+      return programSpectrum(pinkProgram({ out, levelDbfsRms, durationS, stimulusHpHz, sampleRate }));
+    },
     /** args: { recording: Float32Array, plan, meta } → Measurement without ids (status 'ok' | 'invalid'). */
     async analyse(id, { recording, plan, meta = {}, testHooks }, progress) {
       const signal = { aborted: false };
@@ -48,9 +76,9 @@ export function createEngineCore() {
      * args: { startFrame, nFrames, port, interimPlan?, excise? } — assembles worklet chunks from `port` ({ frame, data }) until complete.
      * Rejects with code 'capture-gap' on any gap/overlap (E-17), 'capture-late' if its start had passed (D1). Resolves { samples, frameGaps, peakDbfs }.
      */
-    capture(id, { startFrame, nFrames, port, interimPlan, excise = null }, progress) {
+    capture(id, { startFrame, nFrames, port, interimPlan, excise = null, tolerateRerun = false }, progress) {
       return new Promise((resolve, reject) => {
-        const asm = new CaptureAssembler(startFrame, nFrames, { excise });   // E-70: the measurement preamble is cut out
+        const asm = new CaptureAssembler(startFrame, nFrames, { excise, tolerateRerun });   // E-70: the measurement preamble is cut out; BUG-115: ladder windows only
         // D-040: interim pass on the frames captured so far (read-only; chunks queue on the port meanwhile)
         const interim = interimPlan ? new InterimAnalyser(interimPlan) : null;
         const finish = (fn, v) => { port.onmessage = null; try { port.close?.(); } catch { /* ignore */ } captures.delete(id); fn(v); };
@@ -70,7 +98,7 @@ export function createEngineCore() {
               : Object.assign(new Error(`capture gap at frame ${data.frame} (${data.reason ?? 'missing input'})`), { code: 'capture-gap' }));
             if (asm.done) {
               const r = asm.result();
-              finish(resolve, { ...r, peakDbfs: 20 * Math.log10(Math.max(asm.peak, 1e-12)) });
+              finish(resolve, { ...r, peakDbfs: 20 * Math.log10(Math.max(asm.peak, 1e-12)), rerunFrames: asm.rerunFrames });
             }
           } catch (e) { finish(reject, e); }
         };

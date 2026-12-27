@@ -457,7 +457,8 @@ export function analyse(recording, plan, opts = {}) {
   let peak = 0;
   for (let i = 0; i < recording.length; i++) { const a = Math.abs(recording[i]); if (a > peak) peak = a; }
   const peakDbfs = db20(peak);
-  if (peak >= 0.99) throw new AnalysisError('input-clipping', `input peak ${peakDbfs.toFixed(2)} dBFS (≥ 0.99 FS)`);
+  // audit set (owner: a warning never blocks): a clipped recording is kept and flagged (the watchdog's overload stop stays)
+  if (peak >= 0.99) warnings.push('input-clipping');
 
   // stimulus references (E-05)
   const stim = plan.channels.map((ch) => channelStimulus({ seed: ch.seed, L, fs, bandHz: plan.stimulusBandHz, hpHz: ch.stimulusHpHz ?? null,
@@ -500,11 +501,19 @@ export function analyse(recording, plan, opts = {}) {
       eps0 += d;
       Yi = segmentSpectra(resampleDrift(recording, eps0, P, kernel), starts, L);
     }
-    if (!converged) throw new AnalysisError('drift-not-determinable', 'drift not determinable with B = 1, use B ≥ 2');
+    // audit set: not converged → the last estimate, with the note 'drift-uncertain' (never a refusal)
+    if (!converged) { est = estimateDrift(Yi, plan, stim, M, kLo, kHi, L, tCentres, validity, false, 'peaks'); if (!warnings.includes('drift-uncertain')) warnings.push('drift-uncertain'); }
     est.eps = eps0 + (est.valid.length ? est.eps : 0);
     for (const d of est.perChannel) d.eps += eps0;
   }
-  if (!est.valid.length) throw new AnalysisError('no-valid-drift-channel', NO_DRIFT_MESSAGE);
+  // audit set: no drift-valid channel → the best estimate (the median over the channels that gave one, else 0) and the
+  // note 'drift-uncertain' (never a refusal; the drift correction then uses that estimate)
+  if (!est.valid.length) {
+    const all = est.perChannel.map((d) => d.eps).filter(Number.isFinite);
+    const m = all.length ? median(all) : 0;
+    est.eps = Math.abs(m) <= 1e-3 ? m : 0;                              // a noise-only fit beyond ±1000 ppm is no estimate: 0
+    if (!warnings.includes('drift-uncertain')) warnings.push('drift-uncertain');
+  }
   // the slip LOCATION as a time range in RECORDING time (sample index / fs, index 0 = recording start): from the start of
   // the earlier bracketing window to the end of the later one (AE / QE: a field, plus the text)
   const intervalOf = (br) => [starts[Math.max(0, br[0])] / fs, (starts[Math.min(S - 1, br[1])] + L) / fs];
@@ -512,10 +521,13 @@ export function analyse(recording, plan, opts = {}) {
     return Object.assign(new AnalysisError('clock-discontinuity', `${what} between t = ${iv[0].toFixed(2)} s and ${iv[1].toFixed(2)} s`), { slipIntervalS: iv }); };
   const slipError = (sl) => slipErr(sl, `clock discontinuity / dropout (${sl.sizeSamples.toFixed(2)} samples)`);
   if (est.slip?.slip) throw slipError(est.slip);
-  if (est.slip?.unreliable) { warnings.push('slip-detection-unreliable'); unverified.add('slip-detection-unreliable:E-26'); }
+  // hotfix-slip (owner at the rig, 2026-12-26: every clean take came out 'clock slip inconclusive'): an inconclusive slip
+  // test is a warning note only; it no longer makes the take unverified (D-047's slip-unverified status is withdrawn).
+  // A detected slip still refuses the take (clock-discontinuity, above and below).
+  if (est.slip?.unreliable) warnings.push('slip-detection-unreliable');
   if (B === 1) unverified.add('single-block');                         // E-26c: slip freedom not provable with one block
   // E-23 v1.6: with B = 1 a disagreement > 0.5 ppm between channels means ε is not determinable — never report a wrong ε
-  if (B === 1 && est.inconsistent) throw new AnalysisError('drift-not-determinable', 'drift not determinable with B = 1, use B ≥ 2');
+  if (B === 1 && est.inconsistent && !warnings.includes('drift-uncertain')) warnings.push('drift-uncertain');   // audit set: a note, the estimate is used
   if (est.inconsistent) warnings.push('drift-inconsistent');
   let eps = est.eps, epsRes = 0, y = recording, iterations = 0;
   let slipStat = est.slip ? { k: est.slip.segment, type: est.slip.type, sizeSamples: est.slip.sizeSamples, sigma: est.slip.sigma, pairRange: null } : null;   // diagnostics (AE bias check)
@@ -531,17 +543,17 @@ export function analyse(recording, plan, opts = {}) {
         // E-26 (v1.2) on the drift-corrected segment lags, without crosstalk removal (a slip corrupts Z̄_d)
         const sl = estimateDrift(Ys, plan, stim, M, kLo, kHi, L, tCentres, validity, false).slip;
         if (sl?.slip) throw slipError(sl);
-        if (sl?.unreliable) { if (!warnings.includes('slip-detection-unreliable')) warnings.push('slip-detection-unreliable'); unverified.add('slip-detection-unreliable:E-26'); }
+        if (sl?.unreliable && !warnings.includes('slip-detection-unreliable')) warnings.push('slip-detection-unreliable');   // a note only (hotfix-slip)
         // BUG-082 sibling (rehearsal 2026-12-24, AE v1.94 drift-band rule): the pair lags are whitened by 1/|X_0|², so the
         // band starts at channel 0's E-03b valid band (≥ hpHz / 1.5) — below it its stop band amplifies the noise
         const ps = pairSlip(Ys, M, { re: stim[0].Xre, im: stim[0].Xim }, driftKLo(plan.channels[0], kLo, L, fs), kHi, L);
-        if (ps.unreliable) { if (!warnings.includes('slip-detection-unreliable')) warnings.push('slip-detection-unreliable'); unverified.add('slip-detection-unreliable:E-26b'); }
+        if (ps.unreliable && !warnings.includes('slip-detection-unreliable')) warnings.push('slip-detection-unreliable');   // a note only (hotfix-slip)
         // E-26b v1.33 (iii): with a reliable E-26, the pair verdict must overlap E-26's best-step range, else no verdict
         if (ps.slip && sl && !sl.unreliable && sl.bracket) {
           const e = intervalOf(sl.bracket), q = intervalOf(ps.bracket);
           if (!(q[0] <= e[1] && e[0] <= q[1])) { ps.slip = false; ps.unreliable = true; }
         }
-        if (ps.unreliable && !ps.slip) { if (!warnings.includes('slip-detection-unreliable')) warnings.push('slip-detection-unreliable'); unverified.add('slip-detection-unreliable:E-26b'); }
+        if (ps.unreliable && !ps.slip && !warnings.includes('slip-detection-unreliable')) warnings.push('slip-detection-unreliable');   // a note only
         if (ps.slip) throw slipErr(ps, `lag step between identical segments: clock slip or mic moved (${ps.stepSamples.toFixed(2)} samples, E-26b)`);
         slipStat = { k: sl?.segment ?? null, type: sl?.type ?? null, sizeSamples: sl?.sizeSamples ?? null, sigma: sl?.sigma ?? null, pairRange: ps.rangeSamples ?? null };
       }
@@ -578,27 +590,28 @@ export function analyse(recording, plan, opts = {}) {
     if (amb) for (let k = kLo; k <= kHi; k++)
       ambientNoise[k] = (amb.re[k] ** 2 + amb.im[k] ** 2) / (M * B * (X.re[k] ** 2 + X.im[k] ** 2));
     if (noiseSource === 'ambient') for (let k = kLo; k <= kHi; k++) sigma2[k] = ambientNoise[k] * B;
-    // lag per block (E-31): cross-correlation of H_cb with H̄ (X = 1 here, so pass unit spectrum)
-    const one = unitSpectrum(h);
-    const lagPerBlock = Float32Array.from(blocks.map((b) => xcorrLag(b.re, b.im, hRe, hIm, one, kLo, kHi, L)));
-    // IR (E-32): uncalibrated, window rotation, ir[i] ↔ (D_shift + i)/fs
-    const { R, I } = irFromH(hRe, hIm, L, fs, plan, kLo, kHi);
-    const rot = rotateToWindow(R, I, L, dShift, kLo, kHi), ir = rot.ir;
-    const tm = irTiming(ir, fs, { re: rot.re, im: rot.im, kLo, kHi });
     // quality
     const Nbar = new Float64Array(h + 1), Shat = new Float64Array(h + 1), H2 = new Float64Array(h + 1);
     for (let k = kLo; k <= kHi; k++) { Nbar[k] = sigma2[k] / B; H2[k] = hRe[k] ** 2 + hIm[k] ** 2; Shat[k] = Math.max(H2[k] - Nbar[k], 0); }
     let usefulBandHz = USEFUL_BAND_BY_KIND[ch.kind] ?? autoUsefulBand(Shat, L, fs);
     if (ch.stimulusHpHz) usefulBandHz = [Math.max(usefulBandHz[0], ch.stimulusHpHz / 1.5), usefulBandHz[1]];   // E-03b valid band
     const q = bandQuality(H2, Nbar, usefulBandHz, L, fs);
+    // lag per block (E-31, display + grade cap only; E-37a v1.129, AE): H_cb against H̄ over the useful band U_c, weighted
+    // W_k = Ŝ_k/(Ŝ_k + N̄_k) so noise-only bins can't steer the peak; a block counts only with a correlation peak ≥ 15 dB
+    // over its RMS (NaN = too little signal to time this block). The drift paths keep their own lags and gates.
+    const lagPerBlock = blockLags(blocks, hRe, hIm, Shat, Nbar, usefulBandHz, kLo, kHi, L, fs);
+    // IR (E-32): uncalibrated, window rotation, ir[i] ↔ (D_shift + i)/fs
+    const { R, I } = irFromH(hRe, hIm, L, fs, plan, kLo, kHi);
+    const rot = rotateToWindow(R, I, L, dShift, kLo, kHi), ir = rot.ir;
+    const tm = irTiming(ir, fs, { re: rot.re, im: rot.im, kLo, kHi });
     // E-37b spike metric via Parseval: mean_i var_b(ir_b[i]) = (1/L²)·Σ_full σ²·W²
     let vs = 0;
     for (let k = kLo; k <= kHi; k++) { const w = taper(k * fs / L, plan.stimulusBandHz, plan.validBandHz); vs += 2 * sigma2[k] * w * w; }
     const meanVar = vs / (L * L);
     const irPeakToNoiseDb = meanVar > 0 ? db20(tm.peakAbs / Math.sqrt(meanVar / B)) : 300;
-    const spread = Math.max(...lagPerBlock) - Math.min(...lagPerBlock);
+    const spread = lagSpreadOf(lagPerBlock);
     const caps = [];
-    if (spread > (ch.kind === 'sub' ? 2 : 0.5)) caps.push('ok');
+    if (spread !== null && spread > (ch.kind === 'sub' ? 2 : 0.5)) caps.push('ok');
     if (Math.abs(eps) > 100e-6 || Math.abs(epsRes) > 0.1e-6) caps.push('ok');
     if (peakDbfs >= -1) caps.push('weak');
     const dr = est.perChannel[c];
@@ -619,7 +632,7 @@ export function analyse(recording, plan, opts = {}) {
   for (const ch of channels) {
     const w = { ambient: 'noise-from-ambient', 'spare-row': 'noise-from-spare-row' }[ch.noiseSource];
     if (w && !warnings.includes(w)) warnings.push(w);
-    if (ch.kind === 'main' && ch.lagSpreadSamples > 0.5 && !warnings.includes('block-lag-step')) warnings.push('block-lag-step');
+    if (ch.kind === 'main' && ch.lagSpreadSamples !== null && ch.lagSpreadSamples > 0.5 && !warnings.includes('block-lag-step')) warnings.push('block-lag-step');
   }
 
   // ---- E-21 window checks — only on channels that carry signal (BUG-012, S6/A6): a silent channel (below ambient + 20 dB,
@@ -642,8 +655,8 @@ export function analyse(recording, plan, opts = {}) {
     if (e > Math.max(ch.peakAbs ** 2 * 1e-5, 2 * noiseFloor) && !warnings.includes('decay-longer-than-window')) warnings.push('decay-longer-than-window');
   }
   const onsets = withSignal.map((c) => c.onsetIdx).filter((v) => v != null);
-  if (onsets.length > 1 && Math.max(...onsets) - Math.min(...onsets) > 0.5 * fs)
-    throw new AnalysisError('arrival-spread', 'channel arrivals differ by more than 0.5 s');
+  if (onsets.length > 1 && Math.max(...onsets) - Math.min(...onsets) > 0.5 * fs && !warnings.includes('arrival-spread'))
+    warnings.push('arrival-spread');                                   // audit set: a note on the take, never a refusal
   for (const ch of channels) if (!withSignal.includes(ch) && !warnings.includes('channel-low-level')) warnings.push('channel-low-level');
 
   progress({ phase: 'analysing', pass: 'done' });
@@ -666,9 +679,42 @@ export function periodRmsDbfs(period) {
   return db10(s / period.length);
 }
 
-function unitSpectrum(h) {
-  const re = new Float64Array(h + 1).fill(1), im = new Float64Array(h + 1);
-  return { re, im };
+export const BLOCK_LAG_MIN_PEAK_DB = 15;   // E-37a v1.129 (AE): the presence threshold of E-19 / E-70e
+/** E-37a v1.129: max − min over the timeable blocks; null with fewer than 2 (then no 'block-lag-step' and no grade cap) */
+export function lagSpreadOf(lags) {
+  const v = [...lags].filter(Number.isFinite);
+  return v.length >= 2 ? Math.max(...v) - Math.min(...v) : null;
+}
+
+/**
+ * E-37a v1.129 (AE): the per-block lag for the display and the grade cap — the cross-correlation of each block H_cb with
+ * H̄ over the useful band, weighted W_k = Ŝ_k/(Ŝ_k + N̄_k); NaN where its peak is < BLOCK_LAG_MIN_PEAK_DB over the
+ * correlation RMS (or the band holds no signal).
+ */
+export function blockLags(blocks, hRe, hIm, Shat, Nbar, band, kLo, kHi, L, fs) {
+  const out = new Float32Array(blocks.length).fill(NaN);
+  const k0 = Math.max(kLo, Math.ceil(band[0] * L / fs)), k1 = Math.min(kHi, Math.floor(band[1] * L / fs));
+  if (!(k1 > k0)) return out;
+  const h = L / 2, W = new Float64Array(h + 1);
+  let any = false;
+  for (let k = k0; k <= k1; k++) { const d = Shat[k] + Nbar[k]; W[k] = d > 0 ? Shat[k] / d : 0; if (W[k] > 0) any = true; }
+  if (!any) return out;
+  blocks.forEach((b, i) => {
+    const re = new Float64Array(h + 1), im = new Float64Array(h + 1);
+    for (let k = k0; k <= k1; k++) {                                    // W · H_cb · conj(H̄)
+      re[k] = W[k] * (b.re[k] * hRe[k] + b.im[k] * hIm[k]);
+      im[k] = W[k] * (b.im[k] * hRe[k] - b.re[k] * hIm[k]);
+    }
+    const r = irfft(re, im, L);
+    let pk = 0, pv = -1, ss = 0;
+    for (let j = 0; j < L; j++) { const v = Math.abs(r[j]); ss += v * v; if (v > pv) { pv = v; pk = j; } }
+    const peakDb = ss > 0 ? db20(pv / Math.sqrt(ss / L)) : -Infinity;
+    if (!(peakDb >= BLOCK_LAG_MIN_PEAK_DB)) return;
+    let lag = refinePeak(re, im, k0, k1, L, pk).t;
+    if (lag > L / 2) lag -= L;
+    out[i] = lag;
+  });
+  return out;
 }
 
 /**

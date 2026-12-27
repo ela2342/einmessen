@@ -1,0 +1,158 @@
+// ux-spec v1.200 §10.3.6: the continuous-take service against a fake engine session (worker-engine's announced API):
+// start → feed (latest per frame) → Finish → result card; STOP discards; averaging; nothing new blocks or stops.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createStore, initialState } from '../../../src/ui/state/store.js';
+import { createContService } from '../../../src/ui/services/cont.js';
+import { makeSession } from '../../../src/ui/services/session.js';
+import { makePositions } from '../../../src/ui/services/measure.js';
+import { LRSUB } from './fixtures.js';
+
+function rig({ blockReason = () => null, ladder = { handle: {}, summary: { channels: { 0: { confirmedDbfs: -42 }, 1: { confirmedDbfs: -30 }, 2: { confirmedDbfs: -30 } } } }, finishResult = { status: 'ok', channels: [], plan: { method: 'cont' } } } = {}) {
+  const session = { ...makeSession('t', undefined, { channels: LRSUB }), positions: makePositions() };
+  const store = createStore({ ...initialState(), session });
+  const ended = []; const ext = [];
+  const audio = { blockReason, adapter: { raw: { openInfo: { sampleRate: 48000 }, nowFrame: () => 0 } },
+    beginExternal: (spec, stop) => { ext.push(spec); let on = true; return { active: () => on, end: () => { on = false; ended.push(spec.kind); }, extendTo: () => {}, stop }; } };
+  const subs = [];
+  const listeners = {};
+  let stopped = false;
+  const session0 = {
+    on: (ev, cb) => { (listeners[ev] ||= []).push(cb); return () => {}; },
+    subscribe: (live, opts, cb) => { const off = () => {}; off.update = (u) => subs.push(['update', u]); off.resetAveraging = () => subs.push(['reset']); subs.push(['sub', opts]); session0.feed = cb; return off; },
+    stop: () => { stopped = true; for (const cb of listeners.stopped || []) cb({ reason: 'user' }); },
+    finish: async () => finishResult,
+  };
+  const calls = [];
+  const eng = { buildContPlan: ({ channels, sampleRate }) => { calls.push(['plan', channels]); return { kind: 'cont', sampleRate, L: 131072, channels }; },
+    startContinuous: (o) => { calls.push(['start', o.durationS, o.record]); return session0; } };
+  const reviewed = [], kept = [];
+  const measure = { toReview: (m) => reviewed.push(m), keep: async (o) => kept.push(o) };
+  const frames = [];
+  const svc = createContService({ store, audio, getEngine: async () => eng, getLadder: () => ladder, getLive: () => ({}), measure, getClient: async () => 'client',
+    raf: (fn) => { frames.push(fn); return frames.length; }, caf: () => {} });
+  return { store, svc, session0, subs, calls, reviewed, kept, ended, ext, frames, isStopped: () => stopped };
+}
+
+test('start: the plan plays the set level, never above the ladder-confirmed level; the take is recorded; band open-ended; averaging 2', async () => {
+  const r = rig();
+  r.store.set((s) => ({ ...s, session: { ...s.session, setup: { ...s.session.setup, levelDbfsRms: -35 } } }));
+  assert.deepEqual(await r.svc.start('P1'), { ok: true });
+  const ch = r.calls[0][1];
+  assert.deepEqual(ch.map((c) => c.out), [0, 1, 2]);
+  const want = (o) => Math.min(-35 + Math.max(-20, Math.min(0, r.store.get().session.setup.channels.find((c) => c.out === o).trimDb || 0)), o === 0 ? -42 : -30);
+  assert.deepEqual(ch.map((c) => c.levelDbfsRms), [0, 1, 2].map(want));
+  assert.ok(ch.every((c) => c.levelDbfsRms <= (c.out === 0 ? -42 : -30)), 'never above the confirmed level');
+  assert.equal(r.calls[1][2].client, 'client'); assert.ok(r.calls[1][2].roles);
+  assert.equal(r.ext[0].kind, 'cont'); assert.equal(r.ext[0].openEnded, true);
+  assert.deepEqual(r.subs[0], ['sub', { averaging: 2 }]);
+  assert.equal(r.store.get().cont.phase, 'running'); assert.equal(r.store.get().cont.loopS.toFixed(2), '2.73');
+});
+
+test('the feed is drawn from the latest event per frame (one event per hop, the rest dropped)', async () => {
+  const r = rig(); await r.svc.start('P1');
+  const seen = []; r.svc.onFeed((e) => seen.push(e.n));
+  r.session0.feed({ n: 1 }); r.session0.feed({ n: 2 }); r.session0.feed({ n: 3 });
+  assert.equal(r.frames.length, 1); r.frames.shift()();
+  assert.deepEqual(seen, [3]); assert.equal(r.svc.latest().n, 3);
+});
+
+test('Finish take → the take goes to the result card; STOP discards; nothing is refused on the way', async () => {
+  const r = rig(); await r.svc.start('P2');
+  const f = await r.svc.finish();
+  assert.equal(f.ok, true); assert.equal(r.reviewed.length, 1); assert.equal(r.reviewed[0].positionId, 'P2');
+  assert.equal(r.store.get().cont.phase, 'idle'); assert.deepEqual(r.ended, ['cont']);
+  const s = rig(); await s.svc.start('P1'); s.svc.stop();
+  assert.equal(s.isStopped(), true); assert.equal(s.reviewed.length, 0, 'STOP keeps nothing');
+  assert.equal(s.store.get().cont.phase, 'idle'); assert.equal(s.store.get().cont.stopReason, 'user');
+});
+
+test('averaging 1·2·4·8·16·∞ and Reset averaging go to the running subscription', async () => {
+  const r = rig(); await r.svc.start('P1');
+  r.svc.setAveraging(8); r.svc.setAveraging('inf'); r.svc.setAveraging(3); r.svc.resetAveraging();
+  assert.deepEqual(r.subs.slice(1), [['update', { averaging: 8 }], ['update', { averaging: 'inf' }], ['reset']]);
+  assert.equal(r.store.get().cont.averaging, 'inf');
+});
+
+test('only the existing start rules apply; a pending take is kept first (never blocks)', async () => {
+  const r = rig({ blockReason: () => 'Open audio in Setup first.' });
+  assert.deepEqual(await r.svc.start('P1'), { ok: false, reason: 'Open audio in Setup first.' });
+  const n = rig({ ladder: null });
+  assert.match((await n.svc.start('P1')).reason, /level ladder first/);
+  const p = rig();
+  p.store.set((s) => ({ ...s, measure: { ...s.measure, phase: 'review', pendingResult: { measurement: { id: 'x' } } } }));
+  await p.svc.start('P2');
+  assert.deepEqual(p.kept, [{ pendingHint: true }]);
+});
+
+test('QE: a new take starts with no feed — never the previous take\'s loops or curves', async () => {
+  const r = rig(); await r.svc.start('P1');
+  const seen = []; r.svc.onFeed((e) => seen.push(e));
+  r.session0.feed({ n: 1, loops: 3 }); r.frames.shift()();
+  assert.equal(r.svc.latest().loops, 3);
+  await r.svc.finish();
+  await r.svc.start('P2');
+  assert.equal(r.svc.latest(), null, 'cleared at the start');
+  assert.equal(seen[seen.length - 1], null, 'the view is told at once');
+});
+
+test('BUG-095: the plan is prepared in the engine worker when the engine offers it; a STOP meanwhile cancels the start', async () => {
+  let prepared = null;
+  // a fake engine with prepareContinuous: same plan shape as buildContPlan, after an await
+  const calls = [];
+  const session = { ...makeSession('t', undefined, { channels: LRSUB }), positions: makePositions() };
+  const store = createStore({ ...initialState(), session });
+  let stopGen = 0, release;
+  const audio = { blockReason: () => null, get stopGeneration() { return stopGen; }, adapter: { raw: { openInfo: { sampleRate: 48000 }, nowFrame: () => 0 } },
+    beginExternal: () => ({ active: () => true, end: () => {}, extendTo: () => {} }) };
+  const sess0 = { on: () => () => {}, subscribe: () => { const o = () => {}; o.update = () => {}; return o; }, stop: () => {}, finish: async () => ({}) };
+  const eng = {
+    buildContPlan: () => { calls.push('build'); return { kind: 'cont', sampleRate: 48000, L: 131072, channels: [{ out: 0, levelDbfsRms: -40 }] }; },
+    prepareContinuous: (a) => { calls.push(['prepare', a.client, a.sampleRate]); prepared = a; return new Promise((res) => { release = () => res({ kind: 'cont', sampleRate: 48000, L: 131072, channels: a.channels }); }); },
+    startContinuous: () => { calls.push('start'); return sess0; },
+  };
+  const ladder = { handle: {}, summary: { channels: { 0: { confirmedDbfs: -30 }, 1: { confirmedDbfs: -30 }, 2: { confirmedDbfs: -30 } } } };
+  const svc = createContService({ store, audio, getEngine: async () => eng, getLadder: () => ladder, getLive: () => ({}), getClient: async () => 'client', raf: () => 0, caf: () => {} });
+  const p = svc.start('P1');
+  await new Promise((res) => setTimeout(res, 0));
+  assert.deepEqual(calls[0], ['prepare', 'client', 48000]); assert.ok(!calls.includes('build'), 'not built on the main thread');
+  release(); assert.deepEqual(await p, { ok: true }); assert.ok(calls.includes('start'));
+  assert.deepEqual(prepared.channels.map((c) => c.out), [0, 1, 2]);
+  // a STOP while the worker prepares: nothing starts
+  const svc2 = createContService({ store, audio, getEngine: async () => eng, getLadder: () => ladder, getLive: () => ({}), getClient: async () => 'client', raf: () => 0, caf: () => {} });
+  calls.length = 0;
+  const p2 = svc2.start('P2');
+  await new Promise((res) => setTimeout(res, 0));
+  stopGen++; release();
+  assert.deepEqual(await p2, { ok: false, reason: 'Stopped before it started.' });
+  assert.ok(!calls.includes('start'), 'no output after a STOP during the preparation');
+});
+
+test('BUG-141: the live view is shown (phase preparing) before the take starts; a failed start goes back to idle', async () => {
+  const r = rig();
+  const phases = []; r.store.subscribe((s) => { const p = s.cont && s.cont.phase; if (p && phases[phases.length - 1] !== p) phases.push(p); });
+  await r.svc.start('P1');
+  assert.deepEqual(phases.slice(0, 2), ['preparing', 'running']);
+  const n = rig(); n.calls.length = 0;
+  const bad = rig();
+  bad.store.set((s) => s);
+  const svcFail = bad.svc;
+  // an engine without the continuous API: the start fails after 'preparing' and returns to idle
+  const { createContService } = await import('../../../src/ui/services/cont.js');
+  const s2 = createContService({ store: bad.store, audio: { blockReason: () => null, adapter: { raw: { openInfo: { sampleRate: 48000 } } } }, getEngine: async () => ({}), getLadder: () => ({ handle: {} }), getLive: () => ({}), getClient: async () => 'c' });
+  const res = await s2.start('P1');
+  assert.equal(res.ok, false); assert.equal(bad.store.get().cont.phase, 'idle');
+  void svcFail; void n;
+});
+
+test('gate 52051864738: when the live view appears (preparing), the previous take\'s feed is already gone', async () => {
+  const r = rig(); await r.svc.start('P1');
+  r.session0.feed({ n: 1, loops: 3 }); r.frames.shift()();
+  assert.equal(r.svc.latest().loops, 3);
+  await r.svc.finish();
+  let atPreparing = 'unset';
+  const off = r.store.subscribe((s) => { if (s.cont && s.cont.phase === 'preparing' && atPreparing === 'unset') atPreparing = r.svc.latest(); });
+  await r.svc.start('P2');
+  off && off();
+  assert.equal(atPreparing, null, 'the feed is cleared before the phase turns preparing (the view mounts then)');
+});

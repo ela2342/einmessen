@@ -44,26 +44,26 @@ test('E-94: a normal run at the level-check spot → ok, position check ok, chai
   const { m, lv } = await run({ ladderMeta: { positionId: 'P1' }, meta: { positionId: 'P1' } });   // AD §96: the ladder ran at P1
   assert.ok(m.analysis.chainCheck[0].toleranceDb < 10, 'the take at the ladder position gets T = 3 dB + e(Z)');
   assert.equal(m.status, 'ok', JSON.stringify(m.analysis?.errors));
-  assert.ok(Math.min(...lv) < -45 && Math.abs(Math.max(...lv) + 30) < 0.01, `US-023 outputLevelNow ramps −50 → −30: ${Math.min(...lv)} … ${Math.max(...lv)}`);
+  // owner (2026-12-25): no ramp preamble after a confirmed ladder — the measurement plays at its level from the start
+  assert.ok(Math.abs(Math.max(...lv) + 30) < 0.01 && Math.min(...lv.slice(5)) > -30.5, `US-023 outputLevelNow at −30 without a ramp: ${Math.min(...lv)} … ${Math.max(...lv)}`);
   assert.equal(m.analysis.positionCheck[0].verdict, 'ok', JSON.stringify(m.analysis.positionCheck));
   assert.equal(m.analysis.chainCheck[0].verdict, 'ok', JSON.stringify(m.analysis.chainCheck));
   assert.ok(Math.abs(m.analysis.chainCheck[0].deltaDb) < 3, JSON.stringify(m.analysis.chainCheck));
 });
 
-test('E-94 PS-1: a +12 dB chain step inside the measurement ramp → latched stop position-much-louder (attestation ended, disarmed)', async () => {
-  const { m, evs, governor } = await run({ step: { atS: 8, db: 12 } });
-  assert.equal(m.status, 'aborted');
-  assert.deepEqual(m.analysis.errors, ['position-much-louder'], JSON.stringify(m.analysis));
-  assert.ok(evs.some((e) => e.code === 'watchdog-tripped' && e.reason === 'position-much-louder'));
-  assert.equal(governor.armed, false, 'latched: disarmed');
-  assert.equal(governor.sequenceAttestation, null, 'the sequence attestation ended');
+test('audit set: a +12 dB chain step before the position check → no position stop (deleted); the E-14b watchdog stays the only stop', async () => {
+  const { m, evs } = await run({ step: { atS: 0.5, db: 12 } });
+  assert.ok(!(m.analysis?.errors ?? []).some((c) => c === 'position-much-louder' || c === 'position-watch-failed'), JSON.stringify(m.analysis?.errors));
+  assert.ok(!evs.some((e) => e.code === 'watchdog-tripped' && /^position-/.test(e.reason ?? '')), 'no coherent position trip');
+  if (m.status === 'aborted') assert.ok(evs.some((e) => e.code === 'watchdog-tripped' && /^mic-/.test(e.reason ?? '')), `aborted only by the E-14b watchdog: ${JSON.stringify(m.analysis?.errors)}`);
+  else { assert.equal(m.status, 'ok'); assert.equal(m.analysis.positionCheck[0].verdict, 'louder', JSON.stringify(m.analysis.positionCheck)); assert.ok(m.analysis.warnings.includes('position-louder')); }
 });
 
-test('E-94 post-hoc: a +12 dB step after the position check → invalid chain-changed-since-ladder', async () => {
-  // strictRamp −50 → −30 ≈ 33 s + fade; the position check judges the first window at level (≈ +3 s); step at +45 s
-  const { m } = await run({ step: { atS: 45, db: 12 } });
-  assert.equal(m.status, 'invalid', JSON.stringify(m.analysis.errors));
-  assert.deepEqual(m.analysis.errors, ['chain-changed-since-ladder']);
+test('E-94 post-hoc / audit set: a +12 dB step after the position check → the take stays ok, with the note chain-louder-than-ladder', async () => {
+  // no ramp after a confirmed ladder: the position check judges the first window at level (≈ +3.5 s); step at +12 s
+  const { m } = await run({ step: { atS: 12, db: 12 } });
+  assert.equal(m.status, 'ok', JSON.stringify(m.analysis.errors));
+  assert.ok(m.analysis.warnings.includes('chain-louder-than-ladder'), `warnings ${m.analysis.warnings}`);
   assert.equal(m.analysis.positionCheck[0].verdict, 'ok', 'the step came after the position check');
   assert.equal(m.analysis.chainCheck[0].verdict, 'louder');
 });
@@ -80,7 +80,8 @@ test('E-94 PC-1: a quieter position tightens the (c) signal expectation (only do
 });
 
 test('E-94: a 12 dB quieter position → info position-quieter, (c) tightened, run ok; chain check warns quieter', async () => {
-  const { m } = await run({ step: { atS: 1, db: -12 }, ladderMeta: { positionId: 'P1' }, meta: { positionId: 'P2' } });
+  // the quieter position from the program's first sample (no preamble after a confirmed ladder to hide a later step in)
+  const { m } = await run({ step: { atS: 0, db: -12 }, ladderMeta: { positionId: 'P1' }, meta: { positionId: 'P2' } });
   assert.equal(m.status, 'ok', JSON.stringify(m.analysis.errors));
   assert.equal(m.analysis.positionCheck[0].verdict, 'quieter', JSON.stringify(m.analysis.positionCheck));
   assert.ok(m.analysis.warnings.includes('position-quieter'));

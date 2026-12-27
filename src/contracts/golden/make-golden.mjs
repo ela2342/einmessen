@@ -37,6 +37,31 @@ const SIM_OUTPUT_LABEL = 'Sim output (16 ch)';   // §19: a neutral sim output l
   write('measurement-einmessen.json', m);
 }
 
+// --- architecture §3.3a: a continuous take (plan.method 'cont', engine-spec §14): 1 output (L = Δ = 65536), 5 periods,
+// the same sim room as above, analysed by the real engine core
+{
+  const { buildContPlan, contLayouts } = await import('../../engine/cont/stimulus.js');
+  const { measurementPlanOfCont } = await import('../../engine/cont/take.js');
+  const { renderLayout } = await import('../../engine/io/layout-player-core.js');
+  const cp = buildContPlan({ channels: [{ out: 0, kind: 'main', levelDbfsRms: -35 }] });
+  const plan = measurementPlanOfCont(cp, { roles: { 0: 'L' }, timingRefOut: 0, tPrerollS: 0.5 });
+  const fs = 48000, P0 = Math.round(0.5 * fs), N = 7 * cp.L, F = Math.round(0.05 * fs);
+  const x = renderLayout(contLayouts(cp, N).get(0));
+  const prog = new Map([[0, x]]);
+  const fadeAt = (i) => (i < F ? i / F : i >= N - F ? (N - 1 - i) / F : 1);
+  const rec = new SimRoom({ channels: { 0: { delayMs: 10, filters: [{ type: 'hp', fHz: 60 }] } }, noise: { rmsDbfs: -80, color: 'pink', seed: 1 } })
+    .render(prog, -P0, P0 + N + Math.round(0.2 * fs), fadeAt);
+  const core = createEngineCore();
+  const m = await core.ops.analyse(1, { recording: rec, plan, meta: {
+    id: 'golden-m3', sessionId: 'golden-s1', positionId: 'MLP', createdAt: CREATED, source: 'sim', micCalId: 'golden-cal1',
+    keepRecording: false, capDbfsRms: -35, policyKind: 'strict',
+    capture: { inputLabel: 'sim mic', outputLabel: SIM_OUTPUT_LABEL, inputSettings: { echoCancellation: false, noiseSuppression: false,
+      autoGainControl: false, sampleRate: 48000, channelCount: 1 }, baseLatencyS: 0, outputLatencyS: 0, browser: 'node', peakDbfs: -30, clipped: false },
+  } }, () => {});
+  m.analysis.engineVersion = 'golden';
+  write('measurement-cont.json', m);
+}
+
 // --- REW import Measurement: 3 channels, short synthetic IRs (shape of npz_import output)
 {
   const mk = (d, g) => { const ir = new Float32Array(4096); ir[d] = g; ir[d + 1] = g * 0.3; return ir; };

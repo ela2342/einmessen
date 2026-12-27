@@ -450,13 +450,14 @@ test('step (c): after a ladder confirmed at −50 (default room), a −35 run is
 });
 
 // ---- AD §53 PR-1…PR-3 (derived preamble limit, hard total): an independent oracle of worker-engine's rule
-test('PR-1/PR-2: maxPreambleS(strict) = (cap + 50 + 10·log10 n) / 0.6 + 5.05 ≈ 63.0 s; program + preamble ≤ 180 s, one frame more → duration', async () => {
+test('PR-1/PR-2: maxPreambleS(strict) = (cap + 50 + 10·log10 n) / 0.6 + 5.05 ≈ 80.1 s (n = 32, D-068); program + preamble ≤ 180 s, one frame more → duration', async () => {
   const { maxPreambleS, totalDurationIssue, MAX_TOTAL_S } = await import('../../src/engine/io/adapter.js');
   const { STRICT_POLICY } = await import('../../src/engine/index.js');
   const n = STRICT_POLICY.channels.length;
   const oracle = (STRICT_POLICY.capDbfsRms + 50 + 10 * Math.log10(n)) / 0.6 + 5 + 0.05;
   assert.ok(Math.abs(maxPreambleS(STRICT_POLICY) - oracle) < 1e-9, `maxPreambleS ${maxPreambleS(STRICT_POLICY)} vs oracle ${oracle}`);
-  assert.ok(Math.abs(oracle - 63.0) < 0.05, `strict ≈ 63.0 s (${oracle.toFixed(3)})`);
+  assert.equal(n, 32, 'D-068: the strict policy allows every output up to 32');
+  assert.ok(Math.abs(oracle - 80.136) < 0.05, `strict (32 outputs) ≈ 80.1 s (${oracle.toFixed(3)})`);
   // the 3-output joint ramp to −20 from the RA-7 floor fits under it (the case that failed before)
   const jointS = (-20 - (-50 - 10 * Math.log10(3))) / 0.6;
   assert.ok(jointS + 2 < maxPreambleS(STRICT_POLICY), `joint ramp ${jointS.toFixed(1)} s + hold fits`);
