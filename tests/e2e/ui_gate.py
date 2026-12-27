@@ -218,6 +218,17 @@ def shoot(page, label, view, restore=(1440, 900)):
     return out
 
 
+def shoot_current(page, label, view):
+    """Screenshot `view` at the CURRENT viewport only, no resize (team-lead 2026-12-27: four relayouts during a playing take
+    tripped S1 at ×4, BUG-141). For views that only exist while a programme plays. → the file path."""
+    vp = page.viewport_size or {"width": 1440, "height": 900}
+    w, h = vp["width"], vp["height"]
+    if not park_mouse(page, w, h):
+        print(f"WARN  screenshot {label}-{view} {w}x{h}: a tooltip is still open")
+    p = os.path.join(screens_dir(), f"{label}-{view}-{w}x{h}.png"); page.screenshot(path=p)
+    return p
+
+
 def hero(page, name):
     """README hero shot (team lead): with E2E_HERO_DIR set, a clean 1440×900 shot of the current view to <dir>/<name>.png
     — no hover tooltip, no focus ring. Returns the path or None. The caller picks a neutral session name (E2E_SESSION_NAME)."""

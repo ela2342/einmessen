@@ -337,6 +337,29 @@ def ended_by_alert(al):
 CONT_SHOT = []                                                         # the live-view shot is taken once per run
 # the continuous take's own end, from the store (cont.stopReason / stopMessage): a rejected start or finish shows only there
 CONT_STOP_JS = f"async () => {{ const c = {CTX}.store.get().cont || {{}}; return {{ phase: c.phase ?? null, stopReason: c.stopReason ?? null, stopMessage: c.stopMessage ?? null }}; }}"
+CONT_TAKE = {}                    # this take: the stopReason before the click, whether it left 'idle', the click time
+CONT_LIVE_SIZE = (1440, 780)      # her viewport (L-P20): the live view is shot at this size, set BEFORE the take plays
+
+
+def script_label():
+    return "S2" if "rehearsal_page_s2" in os.path.basename(sys.argv[0]) else "S1"
+
+
+def cont_ended(page):
+    """→ None while the continuous take is alive (or ended normally), else why it ended without a result. AD on 8c2670c:
+    only a CHANGE to 'error' counts (a start refused before cont.js resets stopReason keeps the previous take's), and a
+    start refused during preparation goes back to 'idle' with stopReason null, which must end the wait too."""
+    st = page.evaluate(CONT_STOP_JS)
+    if st.get("phase") in ("preparing", "running", "analysing"):
+        CONT_TAKE["seen"] = True
+        return None
+    if st.get("stopReason") == "error" and (CONT_TAKE.get("seen") or CONT_TAKE.get("prev") != "error"):
+        return f"stopReason 'error': {st.get('stopMessage')!r}"
+    if CONT_TAKE.get("seen") and st.get("stopReason") is None:
+        return "back to idle with no stopReason (the start was refused while it was prepared)"
+    if not CONT_TAKE.get("seen") and time.time() - CONT_TAKE.get("t", time.time()) > 30:
+        return "the take never left idle within 30 s of the click (the start was refused before it was prepared)"
+    return None
 
 
 def finish_continuous(page, pos_index):
@@ -369,8 +392,8 @@ def finish_continuous(page, pos_index):
         if loops >= CONT_LOOPS:
             break
         al = " ".join(page.evaluate("() => [...document.querySelectorAll('[role=alert]')].map((e) => e.innerText)"))
-        if ended_by_alert(al) or page.evaluate(CONT_STOP_JS).get("stopReason") == "error":
-            break                                                        # an error before Finish: the measure step reports it
+        if ended_by_alert(al) or cont_ended(page):
+            break                                                        # ended without a result: the measure step reports it
         page.wait_for_timeout(500)
     check(f"P{pos_index + 1} continuous: {CONT_LOOPS} loops reached before Finish take", loops >= CONT_LOOPS, f"{loops} loops after {time.time() - t0:.0f} s")
     # the live view names the session's drivers (74f8206 showed "Out 1/2/3" and white curves after the worker-built start)
@@ -403,7 +426,8 @@ def finish_continuous(page, pos_index):
           f"expected {expected}, rows show {wrong}" if wrong else ", ".join(f"{o}: {n}" for o, n in sorted(expected.items())))
     if pos_index == 0 and os.environ.get("E2E_UI_GATE", "1") == "1" and not CONT_SHOT:   # the live view DURING the run's first continuous take
         # named by the script (S1 / S2), once per run: S2's later black-box session (generic Out 1-3) must not overwrite it
-        G.shoot(page, "S2" if "rehearsal_page_s2" in os.path.basename(sys.argv[0]) else "S1", "cont-live"); CONT_SHOT.append(True)
+        # at the current size only (set to CONT_LIVE_SIZE before the take): no viewport change while a programme plays
+        G.shoot_current(page, script_label(), "cont-live"); CONT_SHOT.append(True)
     fin = page.locator("[data-testid=cont-finish]:visible")
     check(f"P{pos_index + 1} continuous: Finish take visible", fin.count() > 0)
     if fin.count():
@@ -426,8 +450,14 @@ def measure(page, pos_index=0, attest_before=0):
         meth.first.click(); page.wait_for_timeout(300)
     page.wait_for_function(f"() => ({ENABLED})('measure-start')", timeout=30000)
     n0 = page.evaluate(f"async () => Object.keys({CTX}.store.get().measurements || {{}}).length")
+    cont_take = has_method and METHOD == "cont"
+    live_shot = cont_take and pos_index == 0 and os.environ.get("E2E_UI_GATE", "1") == "1" and not CONT_SHOT
+    if live_shot:                     # resize now, while nothing plays (team-lead: mid-take resizes tripped S1 at ×4)
+        page.set_viewport_size({"width": CONT_LIVE_SIZE[0], "height": CONT_LIVE_SIZE[1]}); page.wait_for_timeout(300)
+    if cont_take:
+        CONT_TAKE.clear(); CONT_TAKE.update(prev=page.evaluate(CONT_STOP_JS).get("stopReason"), seen=False, t=time.time())
     tid(page, "measure-start").click()
-    if has_method and METHOD == "cont":
+    if cont_take:
         finish_continuous(page, pos_index)
     t1, card_t, unv, al, cont_err = time.time(), "", False, "", None
     while time.time() - t1 < 900:
@@ -440,12 +470,11 @@ def measure(page, pos_index=0, attest_before=0):
         al = " ".join(page.evaluate("() => [...document.querySelectorAll('[role=alert]')].map((e) => e.innerText)"))
         if ended_by_alert(al):
             break                                                    # refused, failed or stopped: no result will come
-        if has_method and METHOD == "cont":
+        if cont_take:
             # gate sim 52101407276: finish() rejected silently and the reason stayed only in the store, so the step waited
-            # out 900 s. A continuous take that ended in an error has no result coming: stop waiting at once.
-            cst = page.evaluate(CONT_STOP_JS)
-            if cst.get("stopReason") == "error":
-                cont_err = cst
+            # out 900 s. A continuous take that ended without a result has none coming: stop waiting at once.
+            cont_err = cont_ended(page)
+            if cont_err:
                 break
         rc = tid(page, "result-card")
         if rc.count():
@@ -460,12 +489,14 @@ def measure(page, pos_index=0, attest_before=0):
         start: document.querySelector('[data-testid=measure-start]')?.getAttribute('data-tip-reason') || null,
         progress: document.querySelector('[data-testid=measure-progress]')?.innerText?.slice(0, 160) || null,
         lastRun: document.querySelector('[data-testid=last-run]')?.innerText?.slice(0, 200) || null })""")
-    if has_method and METHOD == "cont":
+    if cont_take:
         diag["cont"] = page.evaluate(CONT_STOP_JS)                  # stopReason / stopMessage: the take's own end, from the store
+    if live_shot:                     # the take has ended (result or failure): back to the gate size, the other sizes now
+        page.set_viewport_size({"width": 1440, "height": 900}); page.wait_for_timeout(200)
+        G.shoot(page, script_label(), "cont-after")
     print("INFO  after the measurement:", json.dumps(diag)[:1200])
     if cont_err is not None:
-        check("measurement: the continuous take did not end in an error", False,
-              f"stopReason 'error': {cont_err.get('stopMessage')!r} after {time.time() - t1:.0f} s")
+        check("measurement: the continuous take did not end in an error", False, f"{cont_err} after {time.time() - t1:.0f} s")
     # a hang (e.g. the capture worklet's single measurement stream taken over by the position watch, live adapter only)
     # shows as no card, no failure alert, until the time limit
     check("measurement: ended (a result card or a failure) before the time limit", bool(card_t) or ended_by_alert(al) or cont_err is not None,
