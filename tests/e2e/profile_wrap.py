@@ -13,8 +13,10 @@ stop the trace first), then runs the file as __main__. Its exit code is passed t
 
 Teardown mark (team-lead, 2026-12-27): stop_tracing() collects and serialises the trace on the page's main thread for about
 half a second, which the page's gate sees as a missed heartbeat. So right before it, the wrapper writes teardown.json
-({teardownEpochMs}) next to the trace and puts performance.mark('profile-teardown') into every open page: a gate trip in the
-page telemetry with `at` ≥ teardownEpochMs is the profiler's own teardown, not the app. Nothing in the page changes.
+({teardownEpochMs}) next to the trace and puts performance.mark('profile-teardown') into every open page. A gate trip is the
+profiler's own teardown only if its GAP STARTED at or after teardownEpochMs: gap start = at − (trace.receivedMs − the last
+beat's sentMs). `at` alone is not enough (AD): a trip is reported ≥ 200 ms after the last beat, so an app stall that began
+just before the teardown is reported after it. Nothing in the page changes.
 """
 import gzip, json, os, runpy, sys, time
 
@@ -69,8 +71,8 @@ def mark_teardown(browser):
     try:
         os.makedirs(OUT, exist_ok=True)
         with open(os.path.join(OUT, "teardown.json"), "w") as f:
-            json.dump({"teardownEpochMs": t, "note": "gate trips in the page telemetry at or after this time are the "
-                       "profiler's trace collection (stop_tracing), not the app"}, f)
+            json.dump({"teardownEpochMs": t, "note": "a gate trip whose gap STARTED at or after this time (at - (receivedMs - last "
+                       "beat sentMs)) is the profiler's trace collection (stop_tracing), not the app"}, f)
     except OSError as e:
         print(f"INFO  profile: teardown.json not written ({e})", flush=True)
     for ctx in getattr(browser, "contexts", []):
@@ -79,7 +81,8 @@ def mark_teardown(browser):
                 page.evaluate("() => { try { performance.mark('profile-teardown'); } catch (e) {} }")
             except Exception:                                          # a closed or crashed page: the file still has the time
                 pass
-    print(f"INFO  profile: teardown at {t:.0f} (epoch ms): any gate trip from here on is the trace collection", flush=True)
+    print(f"INFO  profile: teardown at {t:.0f} (epoch ms): a gate trip whose gap starts from here on is the trace collection",
+          flush=True)
 
 
 def close(self, *a, **kw):
