@@ -283,6 +283,11 @@ export function createLadderService({ store, audio, getEngine, planFor }) {
       if (handle.active()) handle.end();
       if (ctl === myCtl) ctl = null;
     }
+    // team-lead / worker-live (ref run 52150023282): the ladder's end was a chain with no gap (the engine's last frame, this
+    // result's store sets + render, the layout) and the gate's main-thread heartbeat missed. Yield once, so a due heartbeat
+    // runs before the result is handled. The output has already ended (handle.end above); until the result is stored, `cur`
+    // is null, so a start in that moment is refused ("run the level ladder first"), never allowed.
+    await new Promise((r) => setTimeout(r, 0));
     // E-70c: per-channel verdicts, non-stopping warnings and reset comparisons, for the result display (plain data)
     // v1.52: the confirmed level per channel (the level the ladder stopped at) comes from the plain summary
     const confirmedOf = (o) => { const c = res.summary && res.summary.channels ? res.summary.channels[o] : null; return c && Number.isFinite(c.confirmedDbfs) ? c.confirmedDbfs : null; };

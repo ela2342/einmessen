@@ -96,3 +96,11 @@ test('the memo\'s premise: every topology writer leaves its (deep-frozen) input 
     void sub;
   }
 });
+
+test('team-lead (ladder-end chain): the top bar\'s structural look runs after the frame as its own task, cancelled on cleanup', async () => {
+  const { readFileSync } = await import('node:fs');
+  const tb = readFileSync(new URL('../../../src/ui/components/topbar.js', import.meta.url), 'utf8');
+  assert.match(tb, /if \(!scheduled && !tmo\) scheduled = requestAnimationFrame\(\(\) => \{ scheduled = 0; tmo = setTimeout\(checkIfChanged, 0\); \}\);/);
+  assert.match(tb, /if \(scheduled\) cancelAnimationFrame\(scheduled\); if \(tmo\) clearTimeout\(tmo\);/);
+  assert.match(tb, /const ro = new ResizeObserver\(\(\) => \{ check\(\); sig = widths\(\); \}\);/, 'a real size change still re-checks at once');
+});

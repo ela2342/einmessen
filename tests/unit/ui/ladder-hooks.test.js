@@ -127,3 +127,19 @@ test('ux-spec v1.215 §5.6: an engine timeout on the operator pause (chain-wait-
   const v = readFileSync(new URL('../../../src/ui/services/verify.js', import.meta.url), 'utf8');
   assert.match(v, /\(\(lad\.code === 'aborted' && pausedBefore\) \|\| lad\.code === 'chain-wait-timeout'\)\)[\s\S]{0,200}`Run ended before \$\{pausedBefore \|\| names\}: no chain check\. Nothing was saved\.`/);
 });
+
+test('team-lead (ladder-end chain): after the engine returns, the ladder yields once before handling its result; the output has ended first', async () => {
+  const order = [];
+  let ended = false;
+  const eng = { runLevelLadder: async () => { order.push('engine'); setTimeout(() => order.push(`timer (output ended: ${ended})`), 0); return { ok: false, code: 'aborted', channel: null }; },
+    createEngineClient: () => ({}), LADDER_STEPS_DBFS: [-50, -35], ladderDurationS: () => 30 };
+  const audio = { ...fakeAudio(), blockReason: () => null, beginExternal: () => ({ end() { ended = true; }, extendTo() {}, active: () => !ended }),
+    adapter: { raw: { sessionToken: 't' }, governor: { policy: { capDbfsRms: -20 } } } };
+  const store = createStore(initialState());
+  store.set((s) => ({ ...s, session: { id: 's', setup: { levelDbfsRms: -35, channels: [{ out: 0, name: 'L', kind: 'main' }] } } }));
+  const off = store.subscribe((s) => { if (s.ladder && s.ladder.phase === 'failed' && !order.includes('result')) order.push('result'); });
+  const lad = createLadderService({ store, audio, getEngine: async () => eng, planFor: () => ({ channels: [{ out: 0 }], levelDbfsRms: -35 }) });
+  await lad.run();
+  off();
+  assert.deepEqual(order, ['engine', 'timer (output ended: true)', 'result'], 'a due timer (the heartbeat) runs between the engine and the result');
+});
