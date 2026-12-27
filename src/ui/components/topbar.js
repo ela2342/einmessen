@@ -151,7 +151,9 @@ export function TopBar() {
     const observeAll = () => {
       ro.observe(el);
       const band = el.parentElement && el.parentElement.querySelector('[data-testid=output-band]');
-      if (band) ro.observe(band);
+      if (band) { ro.observe(band); for (const c of band.children) ro.observe(c); }   // the band's parts: their text grows their own box
+      for (const c of el.children) ro.observe(c);   // brand, session menu, nav, Next, Learning chip: a text change (even a
+      // characterData one, which the MutationObserver ignores) grows the child's box although the group keeps its width
       for (const step of el.querySelectorAll('.stepnav, .stepnav .step')) ro.observe(step);   // label/font growth inside the nav
     };
     observeAll();

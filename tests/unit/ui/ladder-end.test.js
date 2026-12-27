@@ -105,6 +105,9 @@ test('team-lead (ladder-end chain): the top bar looks only in ResizeObserver cal
   assert.match(tb, /ro\.unobserve\(el\); ro\.observe\(el\);   \/\/ re-arm/);
   assert.match(tb, /pend = requestAnimationFrame\(\(\) => \{ pend = 0; setYieldLevel\(pick\); \}\);/);
   assert.match(tb, /return \(\) => \{ ro\.disconnect\(\); mo\.disconnect\(\); if \(pend\) cancelAnimationFrame\(pend\); \};/);
+  // text that grows inside a box that keeps its width: each direct part of the group and of the band is observed itself
+  assert.match(tb, /for \(const c of band\.children\) ro\.observe\(c\);/);
+  assert.match(tb, /for \(const c of el\.children\) ro\.observe\(c\);/);
   // nothing reads the layout from a timer or an animation-frame callback any more
   assert.doesNotMatch(tb, /setTimeout\(checkIfChanged|requestAnimationFrame\(checkIfChanged|checkIfChanged/);
 });
