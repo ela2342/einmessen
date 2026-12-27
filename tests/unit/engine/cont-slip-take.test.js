@@ -35,7 +35,7 @@ test('E-104: a take with a repaired slip drops the slip periods and resamples wi
   const Pa = a.analysis.cont.periods, Pb = b.analysis.cont.periods, dropped = b.analysis.cont.slipPeriodsDropped;
   assert.ok(dropped >= 1 && dropped <= 2 * b.analysis.cont.slipsRepaired, `1–2 periods dropped per slip (${dropped})`);
   assert.ok(Pb >= Pa - dropped && Pb < Pa, `fewer periods with the slip: ${Pb} vs ${Pa}`);
-  assert.deepEqual(b.analysis.cont.slipStepsSamples.map(Math.abs), b.analysis.cont.slipStepsSamples.map(() => 1), `a whole-sample step (${b.analysis.cont.slipStepsSamples})`);
+  assert.deepEqual(b.analysis.cont.slipStepsSamples, b.analysis.cont.slipStepsSamples.map(() => -1), `the −1-sample insertion measured as a whole-sample step (${b.analysis.cont.slipStepsSamples})`);
   for (const ca of a.channels) {
     const cb = b.channels.find((c) => c.out === ca.out);
     assert.ok(Math.abs(cb.tPeakS - ca.tPeakS) <= 1e-5, `out ${ca.out}: tPeakS ${cb.tPeakS} vs ${ca.tPeakS} (≤ 0.01 ms)`);
@@ -45,14 +45,13 @@ test('E-104: a take with a repaired slip drops the slip periods and resamples wi
   }
 });
 
-test('E-104: the stepped lag model — one ε over every segment, a whole-sample step rounded within ±0.2, no slip → the plain fit', () => {
-  const lag = (tc) => 2 + 3e-6 * tc + (tc >= 500000 ? -1.07 : 0);
+test('E-104: the lag model — one ε over every segment (each segment\'s lags only consistent within it), the slips as bounds; no slip → the plain fit', () => {
+  // two segments with different arbitrary offsets (the estimator rebuilds its lag reference after a repair): the common slope
+  const lag = (tc) => 2 + 3e-6 * tc + (tc >= 500000 ? 7.3 : 0);
   const lagLog = []; for (let tc = 100000; tc < 1000000; tc += 4096) lagLog.push({ tc, lag: lag(tc), used: true, rho: 1 });
-  const m = takeLagModel({ slips: [500000], slipSteps: [-1.07], lagLog, model: { a: 0, b: 0 } });
+  const m = takeLagModel({ slips: [500000], slipSteps: [-0.5], lagLog, model: { a: 0, b: 0 } }, { L: 65536, hop: 4096 });
   assert.ok(Math.abs(m.b - 3e-6) < 1e-12, `the common slope ${m.b}`);
-  assert.deepEqual(m.bounds, [500000]); assert.deepEqual(m.offsets, [0, -1], 'the step rounds to −1 (within 0.2)');
-  const m2 = takeLagModel({ slips: [500000], slipSteps: [-0.6], lagLog: lagLog.map((q) => ({ ...q, lag: q.lag + (q.tc >= 500000 ? 1.07 - 0.6 : 0) })), model: { a: 0, b: 0 } });
-  assert.ok(Math.abs(m2.offsets[1] - -0.6) < 1e-9, `a non-integer step stays measured (${m2.offsets[1]})`);
+  assert.deepEqual(m.bounds, [500000]); assert.equal(m.offsets.length, 2, 'one offset per segment (measured from the data, slipOffsets)');
   const m0 = takeLagModel({ slips: [], slipSteps: [], lagLog, model: { a: 0, b: 0 } });
   assert.deepEqual(m0.bounds, []); assert.deepEqual(m0.offsets, [0]);
 });

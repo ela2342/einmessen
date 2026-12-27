@@ -70,10 +70,10 @@ function takeSlope(est) {
 export const CONT_SLIP_INTEGER_TOL = 0.2;
 /**
  * E-104 (the AE, 2026-12-27): the take's lag model with its repaired slips — one common slope ε over EVERY segment (an
- * offset per segment; the whole take's lags, not only those after the last slip) and the step at each slip (the offsets'
- * difference; rounded to the whole sample when within ±0.2). Segments are split at the slips' tc; the reference segment
- * is the first one (it holds the take's r = 0, E-27), so the stored arrival times keep the live delay's axis (BUG-137).
- * Without a slip → takeSlope exactly (bit-identical). → { b, bounds: [tc…], offsets: [0, A1, A2…] (cumulative, samples) }.
+ * offset per segment; the whole take's lags, not only those after the last slip; each segment's lags are only consistent
+ * within it). Segments are split at the slips' tc; the first one (it holds the take's r = 0, E-27) is the reference, so the
+ * stored arrival times keep the live delay's axis (BUG-137). Without a slip → takeSlope exactly (bit-identical).
+ * → { b, bounds: [tc…], offsets } (offsets filled by slipOffsets).
  */
 export function takeLagModel(est, { L = est.L, hop = est.hop } = {}) {
   if (!est.slips.length) return { b: takeSlope(est).b, bounds: [], offsets: [0] };
@@ -87,16 +87,46 @@ export function takeLagModel(est, { L = est.L, hop = est.hop } = {}) {
   const means = groups.map((g) => { if (!g.length) return null; let mt = 0, my = 0; for (const q of g) { mt += q.tc; my += q.lag; } return { mt: mt / g.length, my: my / g.length }; });
   groups.forEach((g, k) => { const m = means[k]; if (!m) return; for (const q of g) { sxy += (q.tc - m.mt) * (q.lag - m.my); sxx += (q.tc - m.mt) ** 2; } });
   const b = sxx > 0 ? sxy / sxx : est.model.b;
-  // per segment its offset c_k = ȳ_k − b·t̄_k; the step at slip k = c_k − c_{k−1} (the estimator's own measured step where a
-  // segment has no lag: E-104's dev at the repair)
-  const c = means.map((m) => (m ? m.my - b * m.mt : null));
+  return { b, bounds: [...S], offsets: [0, ...S.map(() => 0)] };   // the steps: slipOffsets (from the data)
+}
+
+/**
+ * E-104 (the AE): the step at each slip, measured from the take itself. The lag log can't give it: after a repair the
+ * estimator's lag reference is rebuilt from windows read with the step as first measured (part of a straddling window),
+ * so the lags after it are relative to a new reference. Here: the recording resampled with ε only; the mean combined
+ * response of the slip-free periods on each side; the delay between consecutive segments' means (the cross-spectrum's
+ * integer peak + its phase slope, as the lag track measures). A whole sample within ±0.2 → that integer (a real slip).
+ * → cumulative offsets [0, A1, …] in samples (the first segment, which holds r = 0, is the reference).
+ */
+function slipOffsets(y1, starts, bounds, est, L) {
+  const K = L / 2 + 1, kLo = est.kLo, kHi = est.kHi, segOf = (s) => { let k = 0; while (k < bounds.length && s >= bounds[k]) k++; return k; };
+  const sums = bounds.map(() => null).concat([null]);
+  for (const s of starts) {
+    const { Hr, Hi } = est.combinedOf(Float64Array.from(y1.subarray(s, s + L)), s), k = segOf(s);
+    const acc = (sums[k] ??= { re: new Float64Array(K), im: new Float64Array(K), n: 0 });
+    for (let j = kLo; j <= kHi; j++) { acc.re[j] += Hr[j]; acc.im[j] += Hi[j]; }
+    acc.n++;
+  }
   const offsets = [0];
-  for (let k = 1; k <= S.length; k++) {
-    let step = c[k] !== null && c[k - 1] !== null ? c[k] - c[k - 1] : (est.slipSteps?.[k - 1] ?? 0);
-    if (Math.abs(step - Math.round(step)) <= CONT_SLIP_INTEGER_TOL) step = Math.round(step);
+  for (let k = 1; k < sums.length; k++) {
+    const A = sums[k - 1], B = sums[k];
+    let step = 0;
+    if (A && B) {
+      const Cr = new Float64Array(K), Ci = new Float64Array(K);
+      for (let j = kLo; j <= kHi; j++) { Cr[j] = B.re[j] * A.re[j] + B.im[j] * A.im[j]; Ci[j] = B.im[j] * A.re[j] - B.re[j] * A.im[j]; }   // B · conj(A)
+      const r = irfft(Cr, Ci, L); let m = 0, best = -Infinity;
+      for (let i = -64; i <= 64; i++) { const v = r[(i + L) % L]; if (v > best) { best = v; m = i; } }
+      let num = 0, den = 0;
+      for (let j = kLo; j <= kHi; j++) {
+        const ph = 2 * Math.PI * ((j * m) % L) / L, c = Math.cos(ph), sn = Math.sin(ph), re = Cr[j] * c - Ci[j] * sn, im = Cr[j] * sn + Ci[j] * c, w = Math.hypot(re, im);
+        if (w > 0) { num += w * j * Math.atan2(im, re); den += w * j * j; }
+      }
+      step = m + (den > 0 ? -(num / den) * L / (2 * Math.PI) : 0);
+      if (Math.abs(step - Math.round(step)) <= CONT_SLIP_INTEGER_TOL) step = Math.round(step);
+    }
     offsets.push(offsets[k - 1] + step);
   }
-  return { b, bounds: [...S], offsets };
+  return offsets;
 }
 
 /**
@@ -138,20 +168,7 @@ export function analyseCont(recording, mplan, opts = {}) {
   if (e1.slips.length) warnings.push('clock-slip-repaired');
   // ---- pass 2: resample the original by ε (+ E-28 residual, ≤ 2 ×)
   check(); progress({ phase: 'analysing', pass: 2 });
-  // E-104 (the AE): the lag model with its repaired slips — one ε over the whole take, a step per slip (none: as before)
-  const lm = takeLagModel(e1);
-  let eps = lm.b, epsRes = 0, iterations = 0, y = recording;
-  if (!opts.testHooks?.disableDriftCorrection) for (;;) {
-    y = resampleStepped(recording, eps, P0, kernel, lm.bounds, lm.offsets);
-    const r = takeSlope(track(y, plan, P0));
-    epsRes = r.b;
-    if (Math.abs(epsRes) <= 0.001e-6 || iterations >= 2) break;
-    eps += epsRes; iterations++;
-    check();
-  }
-  if (Math.abs(epsRes) > 0.02e-6) warnings.push('drift-residual-high');
-  // ---- the periods: non-overlapping L-windows from the first steady-state window to the fade-out
-  check(); progress({ phase: 'analysing', pass: 3 });
+  // the periods: non-overlapping L-windows from the first steady-state window to the fade-out
   const valid = e1.arrivals.filter((a) => a.valid), Dmax = Math.max(...valid.map((a) => a.lagSamples));
   const first = P0 + F + Dmax + D, last = recording.length - F;            // content fade-in … the end of the recording
   // E-104 (the AE): a period that overlaps a repaired slip is not used — conservatively every [s, s + L) touching
@@ -162,6 +179,21 @@ export function analyseCont(recording, mplan, opts = {}) {
   for (let s = first; s + L <= last; s += L) { candidates++; if (!slipZones.some(([a, b]) => s < b && s + L > a)) starts.push(s); }
   const est = new ContEstimator({ plan, startFrame: P0, averaging: 'inf' });
   est.dShift = e1.dShift; est.arrivals = e1.arrivals;
+  // E-104 (the AE): the lag model with its repaired slips — one ε over the whole take; the step at each slip measured from
+  // the data (below); none: exactly as before
+  const lm = takeLagModel(e1, { L, hop: trackHop });
+  if (lm.bounds.length && !opts.testHooks?.disableDriftCorrection) lm.offsets = slipOffsets(resampleDrift(recording, lm.b, P0, kernel), starts, lm.bounds, est, L);
+  let eps = lm.b, epsRes = 0, iterations = 0, y = recording;
+  if (!opts.testHooks?.disableDriftCorrection) for (;;) {
+    y = resampleStepped(recording, eps, P0, kernel, lm.bounds, lm.offsets);
+    const r = takeSlope(track(y, plan, P0));
+    epsRes = r.b;
+    if (Math.abs(epsRes) <= 0.001e-6 || iterations >= 2) break;
+    eps += epsRes; iterations++;
+    check();
+  }
+  if (Math.abs(epsRes) > 0.02e-6) warnings.push('drift-residual-high');
+  check(); progress({ phase: 'analysing', pass: 3 });
   const per = starts.map((s) => est.slots(...Object.values(est.combinedOf(Float64Array.from(y.subarray(s, s + L)), s))));
   const P = per.length;
   if (!P) throw new AnalysisError('recording-too-short', 'no complete steady-state period in the take');
