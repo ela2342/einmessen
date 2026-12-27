@@ -365,15 +365,22 @@ def finish_continuous(page, pos_index):
         page.wait_for_timeout(500)
     check(f"P{pos_index + 1} continuous: {CONT_LOOPS} loops reached before Finish take", loops >= CONT_LOOPS, f"{loops} loops after {time.time() - t0:.0f} s")
     # the live view names the session's drivers (74f8206 showed "Out 1/2/3" and white curves after the worker-built start)
-    # the CURRENT session's names: its topology's drivers, or (a black-box session without a topology) its channel names
-    names = page.evaluate(f"""async () => {{ const st = {CTX}.store.get().session?.setup || {{}};
-        const d = (st.topology?.drivers || []).map((x) => x.name).filter(Boolean);
-        return d.length ? d : (st.channels || []).map((c) => c.name || c.role).filter(Boolean); }}""")
-    live = page.locator("[data-testid=cont-live]")
-    live_txt = live.first.inner_text() if live.count() else ""
-    missing = [n for n in names if n not in live_txt]
-    check(f"P{pos_index + 1} continuous: the live view names the session's drivers", bool(names) and not missing,
-          f"missing {missing} in the live view" if missing else ", ".join(names))
+    # each output's row names THAT output (AD: a whole-view containment check misses swapped names and one-letter roles).
+    # Names by out from the CURRENT session: its topology's drivers, or (a black-box session) its channels.
+    by_out = page.evaluate(f"""async () => {{ const st = {CTX}.store.get().session?.setup || {{}};
+        const m = {{}};
+        for (const d of (st.topology?.drivers || [])) if (d.name && Number.isInteger(d.out)) m[d.out] = d.name;
+        if (!Object.keys(m).length) for (const c of (st.channels || [])) if (Number.isInteger(c.out)) m[c.out] = c.name || c.role;
+        return m; }}""")
+    wrong = {}
+    for out, name in sorted(by_out.items(), key=lambda kv: int(kv[0])):
+        row = page.locator(f"[data-testid=cont-row-{out}]")
+        txt = row.first.inner_text() if row.count() else ""
+        first_line = txt.strip().splitlines()[0].strip() if txt.strip() else ""
+        if first_line != name:
+            wrong[out] = first_line or "(no row)"
+    check(f"P{pos_index + 1} continuous: each output's row names that output", bool(by_out) and not wrong,
+          f"expected {by_out}, rows show {wrong}" if wrong else ", ".join(f"{o}: {n}" for o, n in sorted(by_out.items(), key=lambda kv: int(kv[0]))))
     if pos_index == 0 and os.environ.get("E2E_UI_GATE", "1") == "1" and not CONT_SHOT:   # the live view DURING the run's first continuous take
         # named by the script (S1 / S2), once per run: S2's later black-box session (generic Out 1-3) must not overwrite it
         G.shoot(page, "S2" if "rehearsal_page_s2" in os.path.basename(sys.argv[0]) else "S1", "cont-live"); CONT_SHOT.append(True)
