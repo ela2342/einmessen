@@ -372,15 +372,26 @@ def finish_continuous(page, pos_index):
         for (const d of (st.topology?.drivers || [])) if (d.name && Number.isInteger(d.out)) m[d.out] = d.name;
         if (!Object.keys(m).length) for (const c of (st.channels || [])) if (Number.isInteger(c.out)) m[c.out] = c.name || c.role;
         return m; }}""")
-    wrong = {}
-    for out, name in sorted(by_out.items(), key=lambda kv: int(kv[0])):
+    # BUG-143 (AD): only the outputs THIS take plays have a row. They come from the governor's latest 'checked' event (the
+    # take's program, checked at its start), never from the rows shown, so a missing row for a played output still FAILs.
+    played = page.evaluate(f"""async () => {{ const a = {CTX}.services.audio; const g = a && a.adapter && a.adapter.raw && a.adapter.raw.governor;
+        const L = g ? (g.log || (typeof g.events === 'function' ? g.events() : null)) : null;
+        const c = L ? L.filter((e) => e.type === 'checked' && Array.isArray(e.outs)).pop() : null;
+        return c ? c.outs : null; }}""")
+    if not (isinstance(played, list) and played):
+        played = None
+        print(f"INFO  P{pos_index + 1} continuous: the take's outputs are unknown (no governor 'checked' event): every session output is expected")
+    first_lines = {}
+    for out in sorted(int(o) for o in by_out):
         row = page.locator(f"[data-testid=cont-row-{out}]")
         txt = row.first.inner_text() if row.count() else ""
-        first_line = txt.strip().splitlines()[0].strip() if txt.strip() else ""
-        if first_line != name:
-            wrong[out] = first_line or "(no row)"
-    check(f"P{pos_index + 1} continuous: each output's row names that output", bool(by_out) and not wrong,
-          f"expected {by_out}, rows show {wrong}" if wrong else ", ".join(f"{o}: {n}" for o, n in sorted(by_out.items(), key=lambda kv: int(kv[0]))))
+        first_lines[out] = txt.strip().splitlines()[0].strip() if txt.strip() else ""
+    expected, wrong = G.row_name_issues(by_out, played, first_lines)
+    skipped = sorted(int(o) for o in by_out if int(o) not in expected)
+    if skipped:
+        print(f"INFO  P{pos_index + 1} continuous: the take plays outs {sorted(played)}; no row expected for {skipped}")
+    check(f"P{pos_index + 1} continuous: each output's row names that output", bool(expected) and not wrong,
+          f"expected {expected}, rows show {wrong}" if wrong else ", ".join(f"{o}: {n}" for o, n in sorted(expected.items())))
     if pos_index == 0 and os.environ.get("E2E_UI_GATE", "1") == "1" and not CONT_SHOT:   # the live view DURING the run's first continuous take
         # named by the script (S1 / S2), once per run: S2's later black-box session (generic Out 1-3) must not overwrite it
         G.shoot(page, "S2" if "rehearsal_page_s2" in os.path.basename(sys.argv[0]) else "S1", "cont-live"); CONT_SHOT.append(True)
