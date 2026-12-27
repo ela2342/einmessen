@@ -19,7 +19,7 @@ const room = () => ({ driftPpm: 8, mic: { unknownHiss: true },
 async function run({ step = null, level = -30, meta = {}, ladderMeta = {} } = {}) {
   let a = null;
   const T0 = Date.parse('2026-12-24T19:00:00Z');
-  const governor = new SafetyGovernor({ policy: STRICT_POLICY, attestationFetch: async () => null, clock: () => T0 + (a ? a.nowFrame() / FS * 1000 : 0) });
+  const governor = new SafetyGovernor({ policy: STRICT_POLICY, clock: () => T0 + (a ? a.nowFrame() / FS * 1000 : 0) });
   const cfg = room();
   a = createSimAdapter({ room: cfg, speed: 10, governor });
   const evs = [];
