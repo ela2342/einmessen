@@ -157,3 +157,16 @@ export function placeholderFeed(outs, n = 256) {
   const nan = () => new Float32Array(n).fill(NaN);
   return { status: 'waiting', placeholder: true, fHz, outputs: outs.map((o) => ({ out: o.out, magDb: nan(), latestDb: nan(), phaseDeg: nan(), coherence: null, delayMs: null, tailDb: null, polarity: null })) };
 }
+
+/**
+ * (defect, team-lead 2026-12-27; number from the PM): a continuous take that ended in an error is shown, never lost
+ * silently. → the line for store.cont (phase idle, stopReason 'error'), else null. Display only.
+ */
+export function contFailedText(c) {
+  if (!c || c.phase !== 'idle' || c.stopReason !== 'error') return null;
+  const why = typeof c.stopMessage === 'string' && c.stopMessage.trim() ? c.stopMessage.trim() : 'the engine gave no reason.';
+  const reason = /[.!?]$/.test(why) ? why : `${why}.`;
+  return c.stopWhere === 'finish'
+    ? `✕ The continuous take couldn't be analysed, so nothing was saved: ${reason} Start a new take to measure again.`
+    : `✕ The continuous take stopped, so nothing was saved: ${reason} Start a new take to measure again.`;
+}

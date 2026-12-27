@@ -59,7 +59,7 @@ export function createContService({ store, audio, getEngine, getLadder, getLive,
     // BUG-141: the live view (and its plot) is laid out while the take is prepared, before any sound; any early return
     // below goes back to idle
     publish(null);   // QE + gate 52051864738: cleared before the live view appears, so its very first frame reads 0 loops
-    setC((c) => ({ ...c, phase: 'preparing', positionId, startedAt: null, stopReason: null, stopMessage: null }));
+    setC((c) => ({ ...c, phase: 'preparing', positionId, startedAt: null, stopReason: null, stopWhere: null, stopMessage: null }));
     const r = await startPrepared(positionId, outs, gen);
     if (!r.ok) setC((c) => (c.phase === 'preparing' ? { ...c, phase: 'idle' } : c));
     return r;
@@ -117,7 +117,7 @@ export function createContService({ store, audio, getEngine, getLadder, getLive,
   function ended(my, x) {
     if (sess !== my || my.finishing) return;
     teardown(); sess = null;
-    setC((c) => ({ ...c, phase: 'idle', stopReason: x?.reason ?? 'stopped', stopMessage: x?.reason === 'error' ? (x.code ? safetyCodeText(x.code, x) || x.message : x.message) || null : null }));
+    setC((c) => ({ ...c, phase: 'idle', stopReason: x?.reason ?? 'stopped', stopWhere: 'running', stopMessage: x?.reason === 'error' ? (x.code ? safetyCodeText(x.code, x) || x.message : x.message) || null : null }));
   }
 
   /** ■ Finish take: the output fades out, the recorded take is analysed and goes to the result card (never refused). */
@@ -128,7 +128,7 @@ export function createContService({ store, audio, getEngine, getLadder, getLive,
     setC((c) => ({ ...c, phase: 'analysing' }));
     let m;
     try { m = await my.finish({ positionId: pid }); }
-    catch (e) { teardown(); sess = null; setC((c) => ({ ...c, phase: 'idle', stopReason: 'error', stopMessage: safetyCodeText(e.code, e) || e.message })); return { ok: false, reason: e.message }; }
+    catch (e) { teardown(); sess = null; setC((c) => ({ ...c, phase: 'idle', stopReason: 'error', stopWhere: 'finish', stopMessage: safetyCodeText(e.code, e) || e.message || null })); return { ok: false, reason: e.message }; }
     teardown(); sess = null;
     setC((c) => ({ ...c, phase: 'idle', stopReason: 'finished' }));
     if (m && measure && measure.toReview) measure.toReview({ ...m, positionId: m.positionId || pid });
