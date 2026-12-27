@@ -152,7 +152,7 @@ tests/browser/runner.html      Q  in-browser ES-module test page (Pyodide parity
 tests/e2e/                     Q  Playwright flow scripts (sim adapter by default)
 tests/fixtures/                Q  small committed synthetic fixtures + make_fixtures.py; tests/fixtures/rew/ (derived from
                                   irs.npz, .f32 + manifest.json, regenerated, not committed); tests/fixtures/private/
-                                  git-ignored (UMIK cal file, status.md S-4)
+                                  git-ignored (the owner's mic cal file, status.md S-4)
 package.json                   Q  `{ "type": "module", "private": true }` only — no dependencies, no scripts beyond `test`
 local/                         —  git-ignored, owner-only. **No agent or test creates or edits anything here.**
                                   (`local/safety-unlock.json` is ignored by the engine since D-058; the preflight requires
