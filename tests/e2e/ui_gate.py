@@ -12,8 +12,22 @@ import json, os
 SIZES = [(1440, 780), (1366, 768), (1440, 900)]   # screenshots: her real viewport first (L-P20)
 
 
+def row_name_issues(names_by_out, played, first_lines):
+    """BUG-143 (AD): the continuous live view's per-row name check, pure. names_by_out {out: name} (the session's names),
+    played: the outs the take plays (a list), or None when unknown (then every session output is expected),
+    first_lines {out: the row's first line, '' for no row}. → (expected {out: name}, wrong {out: what the row shows}).
+    Only played outputs need a row; a played output without its own name in its row is wrong."""
+    keep = None if played is None else {int(o) for o in played}
+    expected = {int(o): n for o, n in names_by_out.items() if keep is None or int(o) in keep}
+    wrong = {o: (first_lines.get(o) or "(no row)") for o, n in sorted(expected.items()) if first_lines.get(o, "") != n}
+    return expected, wrong
+
+
 def screens_dir():
     h = os.environ.get("E2E_HASH") or "unknown"
+    # a Blocks run's shots always get their own folder, however it was started (E2E_PART or by hand), so one gate's set is never mixed
+    if os.environ.get("E2E_METHOD") == "blocks" and not h.endswith("-blocks"):
+        h += "-blocks"
     d = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "reports", "e2e", "screens", h)
     os.makedirs(d, exist_ok=True)
     return os.path.abspath(d)
