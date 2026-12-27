@@ -335,6 +335,8 @@ def ended_by_alert(al):
 
 
 CONT_SHOT = []                                                         # the live-view shot is taken once per run
+# the continuous take's own end, from the store (cont.stopReason / stopMessage): a rejected start or finish shows only there
+CONT_STOP_JS = f"async () => {{ const c = {CTX}.store.get().cont || {{}}; return {{ phase: c.phase ?? null, stopReason: c.stopReason ?? null, stopMessage: c.stopMessage ?? null }}; }}"
 
 
 def finish_continuous(page, pos_index):
@@ -367,8 +369,8 @@ def finish_continuous(page, pos_index):
         if loops >= CONT_LOOPS:
             break
         al = " ".join(page.evaluate("() => [...document.querySelectorAll('[role=alert]')].map((e) => e.innerText)"))
-        if ended_by_alert(al):
-            break
+        if ended_by_alert(al) or page.evaluate(CONT_STOP_JS).get("stopReason") == "error":
+            break                                                        # an error before Finish: the measure step reports it
         page.wait_for_timeout(500)
     check(f"P{pos_index + 1} continuous: {CONT_LOOPS} loops reached before Finish take", loops >= CONT_LOOPS, f"{loops} loops after {time.time() - t0:.0f} s")
     # the live view names the session's drivers (74f8206 showed "Out 1/2/3" and white curves after the worker-built start)
@@ -427,7 +429,7 @@ def measure(page, pos_index=0, attest_before=0):
     tid(page, "measure-start").click()
     if has_method and METHOD == "cont":
         finish_continuous(page, pos_index)
-    t1, card_t, unv, al = time.time(), "", False, ""
+    t1, card_t, unv, al, cont_err = time.time(), "", False, "", None
     while time.time() - t1 < 900:
         assert_sim(page)
         pause = tid(page, "chain-pause")
@@ -438,6 +440,13 @@ def measure(page, pos_index=0, attest_before=0):
         al = " ".join(page.evaluate("() => [...document.querySelectorAll('[role=alert]')].map((e) => e.innerText)"))
         if ended_by_alert(al):
             break                                                    # refused, failed or stopped: no result will come
+        if has_method and METHOD == "cont":
+            # gate sim 52101407276: finish() rejected silently and the reason stayed only in the store, so the step waited
+            # out 900 s. A continuous take that ended in an error has no result coming: stop waiting at once.
+            cst = page.evaluate(CONT_STOP_JS)
+            if cst.get("stopReason") == "error":
+                cont_err = cst
+                break
         rc = tid(page, "result-card")
         if rc.count():
             card_t = rc.first.inner_text()                   # capture now: auto-keep (3 s) replaces it with the last-run line
@@ -451,10 +460,15 @@ def measure(page, pos_index=0, attest_before=0):
         start: document.querySelector('[data-testid=measure-start]')?.getAttribute('data-tip-reason') || null,
         progress: document.querySelector('[data-testid=measure-progress]')?.innerText?.slice(0, 160) || null,
         lastRun: document.querySelector('[data-testid=last-run]')?.innerText?.slice(0, 200) || null })""")
-    print("INFO  after the measurement:", json.dumps(diag)[:900])
+    if has_method and METHOD == "cont":
+        diag["cont"] = page.evaluate(CONT_STOP_JS)                  # stopReason / stopMessage: the take's own end, from the store
+    print("INFO  after the measurement:", json.dumps(diag)[:1200])
+    if cont_err is not None:
+        check("measurement: the continuous take did not end in an error", False,
+              f"stopReason 'error': {cont_err.get('stopMessage')!r} after {time.time() - t1:.0f} s")
     # a hang (e.g. the capture worklet's single measurement stream taken over by the position watch, live adapter only)
     # shows as no card, no failure alert, until the time limit
-    check("measurement: ended (a result card or a failure) before the time limit", bool(card_t) or ended_by_alert(al),
+    check("measurement: ended (a result card or a failure) before the time limit", bool(card_t) or ended_by_alert(al) or cont_err is not None,
           f"{time.time() - t1:.0f} s · {AUDIO}")
     glog = page.evaluate(f"""async () => {{ const a = {CTX}.services.audio; const g = a && a.adapter && a.adapter.raw && a.adapter.raw.governor;
         const L = g ? (g.log || (typeof g.events === 'function' ? g.events() : null)) : null;
