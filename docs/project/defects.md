@@ -1630,6 +1630,8 @@ Critical and high defects block DoD.
 
 **Update (2026-12-26):** on main's `7b4b4c0` code, unthrottled on CI, takes were stored in 2 of 3 runs; run 51955440860 tripped the gate in S1 (345 ms) and S2 (226 ms). The class stays open: see BUG-135 and BUG-136.
 
+**See BUG-147 (medium):** at 4x CPU, S1 intermittently trips the gate during the ladder's ramp starts, on main (runs 52051870190, 52057177728; run 52049322693 stored the take).
+
 ## BUG-096: The first merged-tree sim run on 7335e89 hung (2285 s against about 305 s normally), the rerun was green (2026-12-25)
 
 **Severity:** medium
@@ -2478,3 +2480,20 @@ Critical and high defects block DoD.
 **Fix:** cache `vendor/pyodide` in the workflows, keyed on the hash of the pinned manifest; keep the pinned sha256 check on cache hits; retry longer on misses.
 
 **Tests:** a gate run with the cache warm does not call the CDN; a run with a cold cache and a failing CDN file retries and, if it still fails, names the missing file in the job summary so the lost rehearsal is visible.
+
+## BUG-147: At 4x CPU throttle on the CI runner, S1 intermittently trips the gate during the ladder's ramp starts, on main, so S1's take is not stored (2026-12-27)
+
+**Severity:** medium (slow machines only; her Mac is unaffected)
+**Status:** open (worker-engine; the remaining BUG-095 step; related to BUG-095, BUG-135 and BUG-136)
+**Found in:** the CI gate, loopback, `cpu_throttle=4`, `harness=main`, default room: main `725a5d4` (run 52051870190): S1 gate trip, blocked 250 ms, in the ladder, take not stored; main `8abff49` (run 52057177728): S1 gate trip, blocked 240 ms, take not stored; main `74f8206` (run 52049322693): S1 take stored (no fatal trip)
+**Affects:** US-001, US-005 (the ladder and S1); BUG-095
+**Found by:** worker-live (via team-lead)
+**Owner:** worker-engine
+
+**Description:** it is intermittent: the ladder's ramp-start tasks sit right at the 200 ms dead-man limit at 4x. From the traces, at each ladder ramp start one main-thread task of about 105 to 180 ms at 4x (`rampStep`, `play`, then the governor's check: `#withRamp`, `scanPeriodic` / `scanSegmented`, `pinkProgram` / `pinkSetProgram`, `ambientOf`). With the neighbouring work that makes heartbeat gaps of 200 to 312 ms. Unthrottled (1x) these tasks are about 30 to 45 ms and never trip. It is not caused by BUG-141's UI changes: it happens on main without them.
+
+**Impact:** a machine about 4 times slower than the runner can lose S1's ladder or take.
+
+**Fix direction (worker-engine; the governor check stays complete, only where and when it runs changes):** move or slice the governor's check at the ramp start, as the other BUG-095 steps did.
+
+**Tests:** the 4x CPU gate stores S1's take in 3 of 3 runs on the fixed hash, with no gap of 200 ms or more in the ladder's ramp starts; the paired profile against main.
