@@ -180,6 +180,38 @@ class Telemetry(unittest.TestCase):
         finally:
             serve.TELEMETRY_MAX_TOTAL = old
 
+    def test_bug132_archive_never_overwrites_across_processes(self):
+        # AD: another serve.py (same tests/live/out/) may create the archive name between our free-name check and the move.
+        # Simulate it: lexists says "free" once, but the name exists → the existing file is untouched, the part lands as .dup1.
+        os.makedirs(os.path.join(serve.TELEMETRY_DIR, "archive"), exist_ok=True)
+        part = os.path.join(serve.TELEMETRY_DIR, "telemetry-sQ.part1.jsonl")
+        with open(part, "w", encoding="utf-8") as fh:
+            fh.write("mine\n")
+        theirs = os.path.join(serve.TELEMETRY_DIR, "archive", "telemetry-sQ.part1.jsonl")
+        with open(theirs, "w", encoding="utf-8") as fh:
+            fh.write("theirs\n")
+        real = serve.os.path.lexists
+        calls = {"n": 0}
+        def racy(p):
+            if p == theirs and calls["n"] == 0:
+                calls["n"] += 1
+                return False                                   # the check-then-act window: looks free, but it isn't
+            return real(p)
+        serve.os.path.lexists = racy
+        try:
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                dest = serve.archive_part(part)
+        finally:
+            serve.os.path.lexists = real
+        self.assertEqual(calls["n"], 1, "the race window was exercised")
+        with open(theirs, encoding="utf-8") as fh:
+            self.assertEqual(fh.read(), "theirs\n", "the other process's archived file is never overwritten")
+        self.assertEqual(os.path.basename(dest or ""), "telemetry-sQ.part1.dup1.jsonl", dest)
+        with open(dest, encoding="utf-8") as fh:
+            self.assertEqual(fh.read(), "mine\n", "our part landed under the next free name")
+        self.assertFalse(os.path.exists(part), "the original left the live folder")
+
     def test_rotation_skips_existing_parts_and_symlinks(self):
         serve.TELEMETRY_MAX_FILE = 600
         os.makedirs(serve.TELEMETRY_DIR, exist_ok=True)

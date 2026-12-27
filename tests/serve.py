@@ -108,12 +108,21 @@ def archive_part(path):
         dest = os.path.join(adir, name if n == 0 else f"{name[:-len('.jsonl')]}.dup{n}.jsonl")
         if os.path.lexists(dest):
             continue
+        # AD: claim the name atomically. os.rename would silently REPLACE a dest that another serve.py process (they share
+        # tests/live/out/) created after the lexists check; os.link fails with FileExistsError instead, then the source goes.
         try:
-            os.rename(path, dest)
-            return dest
+            os.link(path, dest, follow_symlinks=False)
+        except FileExistsError:
+            continue
         except OSError as e:
             telemetry_log(f"could not move {name} into {TELEMETRY_ARCHIVE}/ ({e})")
             return None
+        try:
+            os.unlink(path)
+        except OSError as e:                                           # the archived copy exists; the part stays counted
+            telemetry_log(f"archived {name} as {os.path.basename(dest)} but could not remove the original ({e})")
+            return None
+        return dest
     return None
 
 
