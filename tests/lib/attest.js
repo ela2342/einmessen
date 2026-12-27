@@ -1,32 +1,45 @@
-// QE helper (D-056 step (c)): a governor whose chain attestation behaves like the live harness — every pull gets a FRESH
-// full GO against the strict policy's chainReferenceSha (as tests/live/chain_snapshot.py --check writes it). Sim/Node only.
+// QE helper (D-056 step (c)): a governor whose chain attestation behaves like the live harness did — every start above the
+// attestation level is freshly attested. Sim/Node only.
+// §19.4 (D-068): the chain-check GO file is deleted, so the fresh attestation is now the operator's GO, given right before
+// each check() (single use, as the GO file's nonce was). The signatures stay (the QE's rule 4), so the callers don't change.
+// qe-allow-operator-attest: the harness helper's own operator GO (sim/governor only, never live)
 import { SafetyGovernor, STRICT_POLICY } from '../../src/engine/index.js';
 import { createSafetyPolicy } from '../../src/engine/io/safety-policy.js';   // test-only factory (AD SP-1: not in index.js)
 
-// D-068 (b3c4396): STRICT_POLICY carries no chain data any more (it comes from a matched local output profile), so the
-// harness default is a TEST policy with the strict limits plus a fixture chain reference — the shape a matched profile gives.
-export const QE_CHAIN = Object.freeze({ chainAttestationUrl: 'tests/live/out/chain-go.json', chainReferenceSha: 'a'.repeat(64) });
-export const QE_ATTEST_POLICY = createSafetyPolicy({ capDbfsRms: STRICT_POLICY.capDbfsRms, attestationAboveDbfsRms: STRICT_POLICY.attestationAboveDbfsRms, ...QE_CHAIN });
+/** §19.4: a policy carries no chain fields any more; kept (empty) for the callers that spread it. */
+export const QE_CHAIN = Object.freeze({});
+export const QE_ATTEST_POLICY = createSafetyPolicy({ capDbfsRms: STRICT_POLICY.capDbfsRms, attestationAboveDbfsRms: STRICT_POLICY.attestationAboveDbfsRms });
 
-export function attestedGovernor(policy = QE_ATTEST_POLICY) {
-  let n = 0;
-  return new SafetyGovernor({ policy, attestationFetch: async () => ({ source: 'chain-check', verdict: 'GO', snapshotSha: 'q'.repeat(64),
-    takenAt: new Date().toISOString(), referenceSha: policy.chainReferenceSha, nonce: `qe-${++n}-${Math.random().toString(16).slice(2)}`, mode: 'full' }) });
+/** A governor that gives itself a fresh operator GO right before every check() (what the harness's GO file was per pull). */
+class AttestedGovernor extends SafetyGovernor {
+  check(program, ctx) {
+    try { this.attestChain({ source: 'operator', verdict: 'GO' }); } catch { /* not armed: check() refuses on its own */ }   // qe-allow-operator-attest: the harness helper (sim/governor only)
+    return super.check(program, ctx);
+  }
 }
+export function attestedGovernor(policy = QE_ATTEST_POLICY) { return new AttestedGovernor({ policy }); }
 
 /**
- * SAFE-2 (architecture §3.1 FINAL, constant-only): a TEST policy (strict limits, never deployable) whose trusted chain gain
- * is `gainDbByOut` (= STRICT_POLICY.chainReferenceGainDbByOut in production), plus a governor whose every pull gets a fresh
- * full GO. `goGain` (optional) is written into the GO as the cross-check chainGainDbByOut.
+ * SAFE-2 (architecture §3.1, D-068 / §19.4): the trusted chain gain is the user's topology field, topology.outChainGainDb.
+ * safe2Policy: the strict limits as a TEST policy (the gain no longer lives in a policy; `gainDbByOut` is ignored here).
+ * safe2Governor: an attested governor that arms every topology with outChainGainDb = gainDbByOut (null → none entered).
+ * `goGain` (the deleted GO file's cross-check gain) is accepted and ignored: there is no GO file to carry it.
  */
 export function safe2Policy(gainDbByOut, extra = {}) {
-  return createSafetyPolicy({ capDbfsRms: STRICT_POLICY.capDbfsRms, attestationAboveDbfsRms: STRICT_POLICY.attestationAboveDbfsRms,
-    ...QE_CHAIN, chainReferenceGainDbByOut: gainDbByOut, ...extra });
+  void gainDbByOut;
+  return createSafetyPolicy({ capDbfsRms: STRICT_POLICY.capDbfsRms, attestationAboveDbfsRms: STRICT_POLICY.attestationAboveDbfsRms, ...extra });
 }
 export function safe2Governor(gainDbByOut, { goGain } = {}) {
-  let n = 0;
-  const policy = safe2Policy(gainDbByOut);
-  return new SafetyGovernor({ policy, attestationFetch: async () => ({ source: 'chain-check', verdict: 'GO', snapshotSha: 'q'.repeat(64),
-    takenAt: new Date().toISOString(), referenceSha: policy.chainReferenceSha, nonce: `s2-${++n}-${Math.random().toString(16).slice(2)}`, mode: 'full',
-    ...(goGain !== undefined ? { chainGainDbByOut: typeof goGain === 'function' ? goGain() : goGain } : {}) }) });
+  void goGain;
+  const withGain = (t) => {
+    if (!t || typeof t !== 'object') return t;
+    const { outChainGainDb, ...rest } = t;
+    void outChainGainDb;
+    return gainDbByOut === null || gainDbByOut === undefined ? rest : { ...rest, outChainGainDb: { ...gainDbByOut } };
+  };
+  const G = class extends AttestedGovernor {
+    arm(deviceKey, opts = {}) { return super.arm(deviceKey, opts?.topology ? { ...opts, topology: withGain(opts.topology) } : opts); }
+    setTopology(t, ...rest) { return super.setTopology(withGain(t), ...rest); }
+  };
+  return new G({ policy: safe2Policy(gainDbByOut) });
 }
