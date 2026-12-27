@@ -12,7 +12,7 @@ vendor/pyodide/
 # generated test data and reports (tests/fixtures/make_fixtures.py)
 tests/fixtures/rew/
 tests/reports/
-# REAPER reference snapshot (owner state; tests/live/chain_snapshot.py)
+# REAPER reference snapshots (owner state; the chain tool that wrote them is deleted, §19.4; local copies stay ignored)
 tests/live/reference/
-# D-056 chain attestation (tests/live/chain_snapshot.py --check writes it on GO; engine pulls it)
+# live tool output (telemetry logs, the SLM rig's records; the D-056 chain-go.json went with the GO file, §19.4)
 tests/live/out/

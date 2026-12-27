@@ -311,7 +311,7 @@ A "PASS" without command output is sent back. Failing tests are never classified
 Executed **only by the QE** through the Playwright MCP browser, only with the app's WebAudio adapter and the strict default
 SafetyPolicy, only after T0–T4 **and T4-W** pass on the same build (cap, fades, channel mask, device check, gate and stop
 are proven on the real adapter, rendered into a tap, before anything reaches a device).
-**Status: blocked** until (a) engine M1 and T4-W are green, (b) the AE has signed off the live tolerances, (c) the AD has reviewed `tests/live/chain_snapshot.py` (D-018/D-020) and its reference snapshot has been taken, and (d) E-LIVE-0 is a "go". Procedure per D-018: **both** the read-only snapshot (9a) **and** the AE level ladder (9b) before the first live sound of a session.
+**Status: blocked** until (a) engine M1 and T4-W are green, (b) the AE has signed off the live tolerances, (c) [moot since §19.4 / D-068: the chain tool and its reference snapshot are deleted, 9a], and (d) E-LIVE-0 is a "go". Procedure: the AE level ladder (9b) before the first live sound of a session; above −35 the operator's attestation (9c).
 
 ### 5.1 Allowed and forbidden
 
@@ -340,7 +340,7 @@ are proven on the real adapter, rendered into a tap, before anything reaches a d
    kind === 'strict' (an owner unlock active → agents play nothing); (d) `test -e local/safety-unlock.json` → absent.
    The app opens the WebAudio adapter only with an explicit `?audio=live` (AD §17); the live harness sets it only after this preflight.
    Also: no other audio playing (TIDAL runs on this machine, AD).
-   **Telemetry (D-059; AD §71 TP-1 withdrawn):** app.js attaches telemetry at page start, so records flow about 4×/s while audio is open, with or without the dock. After the page reload and before the owner starts the ladder, the QE confirms that records arrive in `tests/live/out/telemetry-<session>.jsonl` (`python3 -I tests/live/telemetry_summary.py` shows records); none → tell the team lead. The A/C-weighted levels (LAS/LAF/LCpeak) need the dock's live analysis; if they're missing it's only a note in the report, not a reason to ask the owner (agents never click it during her session). After the run: the summary's attestation line must say "chain-check only" for every start above −35.
+   **Telemetry (D-059; AD §71 TP-1 withdrawn):** app.js attaches telemetry at page start, so records flow about 4×/s while audio is open, with or without the dock. After the page reload and before the owner starts the ladder, the QE confirms that records arrive in `tests/live/out/telemetry-<session>.jsonl` (`python3 -I tests/live/telemetry_summary.py` shows records); none → tell the team lead. The A/C-weighted levels (LAS/LAF/LCpeak) need the dock's live analysis; if they're missing it's only a note in the report, not a reason to ask the owner (agents never click it during her session). After the run: the summary's line `attestation check (> −35 → 'operator' only, never an agent with live audio)` must read `OK` (every start above −35 carried an 'operator' attestation, and no agent session played above −35 with live audio); `attestation INFO` lines for agent sim/loopback runs are information only (9c).
    **MX-1 (AD §62, 2026-12-24):** Mixxx feeds the same BlackHole channels 1–3 that einmessen plays on ("mixxx main out" = 1/2, "mixxx hp out" = 3 → the sub). Before any sound: (a) the QE checks the Mixxx process state read-only (`pgrep -fl -i mixxx`) and reports it; (b) **the owner confirms, via the team lead, that Mixxx has no deck playing and no auto-DJ running, or is quit**. Agents never start, stop, quit or otherwise touch Mixxx (CLAUDE.md). No owner confirmation → no sound.
 
 1. Build under test = build that passed T0–T4 and T4-W (same files; no edits since).
@@ -364,20 +364,10 @@ are proven on the real adapter, rendered into a tap, before anything reaches a d
 9e. **Path gains in every live report** (AD, challenges.md §13, from the reference snapshot): BlackHole → USBStreamer Tops ≈ −26.8 dB,
    Sub ≈ −26.2 dB; ReaVerb OFF on both; master −inf without hw out; no monitoring FX; no digital L/R → Sub path. At −35 dBFS RMS that is
    ≈ −62 dBFS at the interface.
-9a. **Chain check (D-018, D-020):** `python3 -I tests/live/chain_snapshot.py --check` must exit 0 (GO). The script reads all
-   tracks and the master: volume/pan/mute/phase, FX enabled/offline and every parameter (ReaVerb wet/dry), sends, receives and
-   hardware outputs, a SHA-256 of each track chunk (no separate FILELDR field: the ReaVerb state is encoded in the chunk, so the field was always empty; removed per AD, challenges.md §13); any difference from the reference, a read
-   error, or a missing reference → no sound, report to the orchestrator. It does not import reapy; it speaks the reapy wire
-   protocol itself, and every call passes an explicit whitelist of Get*/Count* RPR names (no Set*, no GetSet*, no actions),
-   refused before any byte is sent (offline tests: `tests/py/test_chain_snapshot.py`). The reference (`--reference`, first run,
-   never overwritten without the owner) records the state the owner left. It is taken once, before the first live sound,
-   and counts as **owner-authorised via D-007** (orchestrator); it is stored with `takenBy`, `authorisedVia` (the D-007 quote)
-   and `approvedByOwner`. **Owner confirmed the reference on 2026-12-22 (D-028)**: `approvedByOwner: true` recorded by hand with
-   the D-028 quote (the script itself always writes `false`). Open for the owner (AD): IDENT_IN/OUT = "CoreAudio Hauptgerät"
-   (presumably an aggregate device). **Every live report names the reference and its approval.** First use (AD G-3): `--reference`, wait ≥ 1 min,
-   `--check` twice, both GO; self-changing values only via the AD-reviewed `EXEMPT` list in the script. Also read (AD G-1):
-   monitoring FX, audio device (IDENT_IN/OUT, SRATE, BSIZE), transport must be stopped, rec input/arm/monitor. An empty or
-   truncated state chunk = unreadable = no sound. **AD-approved (challenges.md §10); reference taken 22:10:18, GO at 22:12:14, 22:12:41 and 22:48:50 (after the FILELDR removal).**
+9a. **Chain check (D-018, D-020): retired (D-068, architecture §19.4, 2026-12-27).** The chain-check GO file and its
+   tool (`tests/live/chain_snapshot.py`, `chain_gain.py`) are deleted. Agents make no real sound on her rig (sim and
+   loopback only), so no agent reads her REAPER at all. The history (the 2026-12-22 reference, D-028) is in challenges.md
+   §10/§13 and decisions.md D-018.
 9b. **Level ladder = engine-spec v1.3 §9 A0 (D-018), before the first run of a session:** pink only, ch 1, 2, 3 in turn,
    2 s each at −50 / −45 / −40 / −35 dBFS RMS, 0.5 s silence between steps; abort at once (no retry, report for the owner) on
    any A0 condition: mic peak ≥ −10 dBFS, mic RMS > −25 dBFS, a level step outside +3…+7 dB per +5 dB, no signal at −35,
@@ -390,29 +380,20 @@ are proven on the real adapter, rendered into a tap, before anything reaches a d
     - In the safety-check dialog the agent ticks only the gain and people boxes, **never** "I'm at the rig and can reach STOP" (CLAUDE.md).
     - T0 guard: `tests/unit/qe-strictramp-static.test.js` (no `strictRamp: false` / `atRig: true` / at-rig box click in agent-run code).
     - Any deviation → no sound.
-9c. **Chain attestation before every program above −35 dBFS RMS (D-056, AD §43 CC20-1 / §44 AT-1, architecture §3.1):**
-    - Immediately before each such start (every ladder channel or rise above −35, every run, every live-TF chunk and **every Extend**, every preview), run the read-only `tests/live/chain_snapshot.py --check`.
-    - Only on an exact GO does it write `tests/live/out/chain-go.json` = { source 'chain-check', verdict, snapshotSha (unique per snapshot), takenAt, referenceSha }. The engine pulls it at the start, and it is valid ≤ 60 s and single use.
-    - **NO-GO reason file (AD §57 NG-1…NG-6, team-lead decision 2026-12-24):** every NO-GO exit (differences, read error, not stopped, routing, no/unapproved reference) REPLACES the file with `{ source 'chain-check', verdict 'NO-GO', reasons: [code], takenAt }` and nothing else (no nonce/referenceSha/mode/gain). Codes: the closed list `NOGO_CODES` in `chain_snapshot.py` = the engine's `CHAIN_NOGO_CODES` (selftest-pinned): chain-routing-not-diagonal, chain-routing-unknown, chain-differs-from-reference, chain-unreadable, chain-not-stopped, no-reference, reference-not-approved. Single writer, tmp + `os.replace`; if the NO-GO write fails the file is deleted (fail closed). Every check overwrites. The engine refuses a start on it; the UI shows the reason and the check's age (unknown code → "unknown reason", still NO-GO). The engine and UI never write it (OA-4 / AT-S3).
-    - Tests (NG-5): (i) every NO-GO path writes its code, (ii) GO then a failed NO-GO write → no file, no tmp left: `tests/py/test_chain_snapshot.py`; (iii) start refused per code + follow-up stop with the reason, (iv) GO-shaped extras / near-miss verdicts refused, (v) unknown/malformed codes → generic text: `tests/sim/attestation-qe.test.js`.
-    - The harness never calls anything in the page for this (D-024), and never writes under local/.
-    - The live report lists `source: 'chain-check'` and the snapshotSha for each start above −35.
-    - **One mode only:** `--check`, a full check while REAPER is silent, the one-off pre-sound check of an AGENT harness. Never during the owner's sessions, never while she plays (owner 2026-12-25: no REAPER watch mode).
-    - **Multi-program ladders above −35 (architecture §3.1 "Waiting in silence"):**
-      - Before each ladder program above −35, the engine holds the sequence SILENT in `waiting-chain`, shown as testid `ladder-waiting-chain-check`, and polls chain-go.json itself every ≤ 2 s.
-      - The harness:
-        - reads that testid (a chained read-only DOM read, no page writes);
-        - then runs the full `chain_snapshot.py --check` (≈ 17 s; the GO is then ≈ 17 s old of its 60 s);
-        - never clicks anything.
-      - The engine picks the GO up by itself. Waiting ends after 180 s, engine-held, with 'chain-wait-timeout' and the sequence ends.
-    - **Why (AE, rig-facts-from-mugge.md):** −20 dBFS pink at the REAPER Tops reference ≈ 0.56 W into the tops (≈ 11 dB below their 7 W). With REAPER bypassed it would be ≈ 270 W, which destroys them. The attested chain state is the primary protection, together with D-026 (BlackHole only).
-    - Note: "quieter than the reference" is NOT a GO for the attestation, because a changed chunk hash can hide automation. The owner retakes the reference for a new rig state (D-028, owner decision).
-9g. **Reference gain per output (architect §3.1 SAFE-2, AD §55 SG-5; added 2026-12-24):**
-    - The engine trusts only `STRICT_POLICY.chainReferenceGainDbByOut` as the per-output chain gain. Its value comes from the chain snapshot of the owner-approved reference (D-028), computed with the AE's formula (REAPER track/send/master gains from the snapshot plus the rig's analog constants). It changes **only together with** `chainReferenceSha`.
-    - **Status: no value yet.** There is no current reference (D-057 pending: the 2026-12-22 one is archived as `chain_reference.2026-12-22.json`), and `chain_snapshot.py` doesn't compute gains yet.
-    - **One pair (AD §60 WS-1):** `--reference` writes `tests/live/reference/chain_reference.json`; the GO binds to exactly that file. `chainReferenceSha` (= sha256 of that file) and `chainReferenceGainDbByOut` (= `chain_snapshot.py --gain` on that file) are set together in one change; `tests/py/test_chain_snapshot.py` checks the pair and that the file has every field the current code reads (WS-2; both skip until the file exists, then stay red until the constants match).
-    - At the D-057 reference session (team-lead trigger, owner present, transport stopped): (1) `--reference`, wait ≥ 1 min, `--check` twice GO; (2) **the owner confirms in her own words: "amplifier knob unchanged since the reference"** (SG-5; the REAPER read can't see it; recorded by the team-lead with the D-028 approval, never by an agent); (3) the QE computes the per-output gains from that snapshot and sends them with the new sha to worker-engine and the architect.
-    - Once the formula is implemented, every `--check` GO also writes `chainGainDbByOut`, computed the same way. It is a **cross-check only**, never a gain source (architect, FINAL 2026-12-24): higher than the constant for any output → the engine treats the file as NO-GO; absent → no cross-check. The only gain source is the reference constant; until it exists, drivers with confirmed power data are refused entirely (fail-safe).
+9c. **Attestation above −35 dBFS RMS (D-056, architecture §3.1 / §19.4):** the only attestation is the operator's
+    ("I have just checked the amplifier chain", `attestChain({ source: 'operator' })`): one per sequence (ladder plus
+    measurement, its outputs), otherwise a plain GO valid ≤ 60 s and used up by the next start above −35. Agents never give
+    it in a session with real sound (9f), and agent runs never play above −35 on her rig.
+    - The live report quotes `tests/live/telemetry_summary.py`'s line `attestation check (> −35 → 'operator' only, never an
+      agent with live audio): …`. It must read `OK`; `VIOLATION` (a start above −35 without an 'operator' attestation, or
+      from an agent session with live audio) → stop and report. Agent sim/loopback runs above −35 print `attestation INFO`
+      lines: information only.
+    - **Why (AE, rig-facts-from-mugge.md):** −20 dBFS pink at the REAPER Tops reference ≈ 0.56 W into the tops (≈ 11 dB below
+      their 7 W). With REAPER bypassed it would be ≈ 270 W, which destroys them. Above −35 the operator's look at the chain
+      is the protection, together with the caps, the ramp and the gate.
+9g. **Chain gain per output (SAFE-2, architecture §3.1 / §19.4):** the per-output chain gain is the user's
+    `topology.outChainGainDb` field in the setup. Agents never enter or confirm it (CLAUDE.md); agent runs leave it empty.
+    The reference snapshot, its sha/gain pair and the GO's cross-check gain are deleted with the GO file.
 9d. **Tops protection (D-058 / SAFE-3, AE v1.48/v1.49):**
     - read only, after arming: `governor.requiredHpByOutput()` must show ≥ 100 Hz (AE v1.50, = XO/2; owner: tops only above 200 Hz) on the tops' outputs (owner rig: outs 1/2), otherwise no sound. How it is read without page code (D-024) follows the field the engine/UI exposes; until then the Inspector/stim-HP display is the source.
     - A driver with protectionHpHz set but unconfirmed must refuse arming ('protection-unconfirmed').
@@ -420,14 +401,14 @@ are proven on the real adapter, rendered into a tap, before anything reaches a d
 9f. **No operator chain attestation in agent runs (CLAUDE.md line 38, AD §49 OA-1…OA-4):**
     - Agents never tick "I have just checked the amplifier chain" (`ctl.chain-checked`, `governor.attestChain({ source: 'operator' })`).
     - Live report:
-      - every agent start above −35 shows `chainAttestation.source === 'chain-check'` (read only, from the 'playing' event or governor log), never 'operator';
+      - no agent session plays above −35 with live audio (telemetry_summary's attestation line, 9c); in agent sim/loopback rehearsals the harness gives the session's one sequence attestation, and that is information only;
       - the count of operator attestations over the whole session is 0 (OA-3).
     - T0 guard (planned, built after the next live round; extends `tests/unit/qe-strictramp-static.test.js`):
       - agent code: the control only as a chained read; `attestChain(` only with a `qe-allow-operator-attest:` pragma in engine tests, never in e2e/live/browser/lib.
       - src/ui: exactly one attestChain call, in that control's handler, with the pragma, conditional on the user's tick.
       - OA-1: never pre-ticked or persisted (no `useState(true)`, no initial value from store/session, reset after every start).
       - OA-2: not reachable from shortcut tables or bulk "tick all" actions.
-      - OA-4: `chain-go.json` is written only by `tests/live/chain_snapshot.py` (write_go after a parsed full GO); no other code in tests/, tools/ or src/ writes it.
+      - OA-4: no code in tests/, tools/ or src/ writes `chain-go.json` (the GO file and its one writer are deleted, §19.4).
 9b. **Amplifier-gain reference intact (AD §40 AG-1/AG-3):**
     - agents never click "I changed the amplifier gain" (CLAUDE.md);
     - every ladder result of an agent run must have **no `referenceInvalidated`** field, read read-only from the result or the ladder display. If one is present → no further sound, report.
@@ -462,9 +443,8 @@ are proven on the real adapter, rendered into a tap, before anything reaches a d
 - Runner: `tests/run.js` (see `tests/README.md`), tiers `static`, `unit`, `sim`, `py`, `all`. Exit code ≠ 0 on any
   failure (verified with deliberately failing JS and Python tests). Prints a summary per tier and lists every skip. A tier
   without tests reports **EMPTY** and fails (never green). Python warnings raised in finalizers (unclosed files) fail the py tier.
-- **No test touches the real REAPER** (127.0.0.1:2306): `tests/py/test_chain_snapshot.py` replaces the script's `socket` module
-  with a guard that fails on any use and points `REFERENCE` at a non-existent path; it uses an in-memory fake REAPER (the
-  "NO-GO: … track 'Tops'" lines in the py output come from that fake). Real access only via the QE's deliberate `--reference`/`--check`.
+- **No test touches the real REAPER** (127.0.0.1:2306): since §19.4 (2026-12-27) no harness code speaks to REAPER at all; the chain
+  tool and its offline tests (with their fake REAPER) are deleted, and the live preflight no longer reads its play state.
 - **Due dates for `tests/sim/`** (currently: store artifacts only): S1–S16, Q-SENS, Q-SLIP, Q-PLAN, Q-LONG-TRUTH, Q-CAL1 (engine side) as
   soon as M1 is green (engine hooks from E0: `buildPlan`, `buildProgram`/`programFromPlan`, pure `analyse` with `testHooks`);
   V-OFF-ENGINE / V-OFF-CHAIN (A17) after that; the sim-adapter end-to-end measurement (`createAdapter('sim')` → `runMeasurement`)
@@ -520,8 +500,8 @@ expected vs actual, story and AC.
   owner allows `git add` (D-008); rew-api then stays only the golden source. Until then: the rew-api shell.
 - Pyodide vendoring (offline, `vendor/pyodide/` is git-ignored) → architect; until then T4 needs network to the CDN.
 - Committing the UMIK-1 cal file and the REW fixtures → owner (AD S-4).
-- Chain check resolved by D-018/D-020 (snapshot + ladder, whitelist). `tests/live/chain_snapshot.py` is written and passes
-  its offline tests; **AD review pending** before the first run against REAPER.
+- Chain check resolved by D-018/D-020 (snapshot + ladder, whitelist); the snapshot tool was retired with the GO file (§19.4,
+  2026-12-27), so only the ladder (9b) and the operator's attestation (9c) remain.
 
 ## 9. Dress rehearsals: the gates before each live session (QE, roadmap 2026-12-24)
 

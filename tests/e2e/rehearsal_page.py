@@ -123,7 +123,16 @@ def clock_report(page):
 
 
 LONGTASK_INIT = """window.__qeLong = []; try { new PerformanceObserver((l) => { for (const e of l.getEntries()) window.__qeLong.push([e.startTime, e.duration]); })
-    .observe({ type: 'longtask', buffered: true }); } catch (e) { window.__qeLongErr = String(e); }"""
+    .observe({ type: 'longtask', buffered: true }); } catch (e) { window.__qeLongErr = String(e); }
+  window.__qeLoaf = []; try { new PerformanceObserver((l) => { for (const e of l.getEntries()) { if (e.duration < 150) continue;
+      window.__qeLoaf.push({ t: e.startTime, dur: e.duration, blocking: e.blockingDuration ?? null, renderStart: e.renderStart ?? null,
+        styleAndLayoutStart: e.styleAndLayoutStart ?? null,
+        scripts: (e.scripts || []).map((x) => ({ src: String(x.sourceURL || '').replace(location.origin, ''), fn: x.sourceFunctionName || '',
+          invoker: x.invoker || '', type: x.invokerType || '', dur: x.duration, forcedStyleAndLayout: x.forcedStyleAndLayoutDuration ?? null })) }); } })
+    .observe({ type: 'long-animation-frame', buffered: true }); } catch (e) { window.__qeLoafErr = String(e); }"""
+# team-lead 2026-12-27 (worker-live's ladder-end analysis): the trip is intermittent and never reproduces under the profiler, so
+# Chrome's long-animation-frame entries (LoAF, no profiler needed) name the scripts of every frame ≥ 150 ms in every run;
+# "unattributed" = the frame's duration minus its scripts' time (GC-like / rendering). Information only, never a gate.
 
 
 def watch_programmes(page):
@@ -163,10 +172,23 @@ def long_report(page, label, dump=None, gate=True):
     summ = {k: {"n": len(v), "max": round(max(v), 1), "p95": _p95(v)} for k, v in sorted(by.items())}
     playing = [d for k, v in by.items() if k not in ("after-take", "elsewhere") for d in v]
     print(f"INFO  longtasks {label}: " + json.dumps(summ) + (f" · observer error {err}" if err else ""))
+    loaf = page.evaluate("() => window.__qeLoaf || []"); loaf_err = page.evaluate("() => window.__qeLoafErr || null")
+    if loaf_err:
+        print(f"INFO  long-animation-frames {label}: observer error {loaf_err}")
+    for f in loaf[:12]:                                             # the longest are what matters; the dump has them all
+        sc = sum((x.get("dur") or 0) for x in f["scripts"])
+        top = sorted(f["scripts"], key=lambda x: -(x.get("dur") or 0))[:4]
+        print(f"INFO  LoAF {label} {phase(f['t'], f['dur'])} at {t_origin + f['t']:.0f} (epoch ms): {f['dur']:.0f} ms, blocking "
+              f"{(f['blocking'] or 0):.0f}, scripts {sc:.0f}, unattributed {f['dur'] - sc:.0f} · "
+              + "; ".join(f"{x['fn'] or '(anon)'} {x['src'].rsplit('/', 1)[-1]} [{x['type']}: {x['invoker'][:40]}] {x['dur']:.0f} ms"
+                          + (f" (forced style/layout {x['forcedStyleAndLayout']:.0f})" if x.get("forcedStyleAndLayout") else "") for x in top))
+    if len(loaf) > 12:
+        print(f"INFO  LoAF {label}: {len(loaf) - 12} more frames ≥ 150 ms (see the dump)")
     if dump:
         glog = page.evaluate(f"""async () => {{ const g = {CTX}.services.audio?.adapter?.raw?.governor; return g ? g.log : []; }}""")
         with open(dump, "w") as fh:
             json.dump({"label": label, "timeOrigin": t_origin, "longtasks": [{"t": a, "epochMs": t_origin + a, "durMs": d, "phase": phase(a, d)} for a, d in lt],
+                       "longAnimationFrames": [{**f, "epochMs": t_origin + f["t"], "phase": phase(f["t"], f["dur"])} for f in loaf],
                        "programmes": [{"from": a, "to": (None if b == float("inf") else b), "kind": k} for a, b, k in spans], "governor": glog}, fh, indent=1)
         print(f"INFO  longtask dump: {dump}")
     if gate:
@@ -278,6 +300,8 @@ def run_ladder(page):
     while time.time() - t0 < 600:
         assert_sim(page)
         phase = page.evaluate("() => document.querySelector('[data-testid=ladder]')?.dataset.phase || null")
+        if phase not in ("running", None) and time.time() - t0 > 5:
+            break                                                    # done: no Playwright queries in the frame that ends it
         pause = tid(page, "chain-pause")
         if pause.count() and pause.first.is_visible():
             chk = tid(page, "chain-pause-check")
@@ -288,9 +312,14 @@ def run_ladder(page):
             cont = tid(page, "chain-pause-continue")
             if cont.count() and cont.first.is_visible() and cont.first.is_enabled():
                 cont.first.click()
-        if phase not in ("running", None) and time.time() - t0 > 5:
-            break
         page.wait_for_timeout(500)
+    # team-lead / worker-live (profiled ladder-end trip): the harness's own queries right at phase 'done' (Playwright's
+    # computeBox / text matching plus a MinorGC) extended the page's no-yield chain past 200 ms in 1 of 2 traces. Let the
+    # page yield first: one animation frame, then an idle callback (≤ 300 ms), then 100 ms. Test-side only: the heartbeat
+    # still counts the app's own chain. The reads below use data-testid / CSS selectors, no text matching.
+    page.evaluate("""() => new Promise((r) => requestAnimationFrame(() => (window.requestIdleCallback
+        ? requestIdleCallback(() => r(), { timeout: 300 }) : setTimeout(r, 100))))""")
+    page.wait_for_timeout(100)
     rows = page.evaluate("() => [...document.querySelectorAll('[data-testid^=ladder-verdict-]')].map((e) => [e.dataset.testid, e.innerText])")
     err = tid(page, "ladder-error")
     err_t = err.first.inner_text() if err.count() else ""
