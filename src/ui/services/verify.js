@@ -176,7 +176,7 @@ export function createVerifyService({ store, audio, getEngine, design, db, toast
         catch (e) { setV((v) => ({ ...v, phase: 'idle', error: { code: e.code || 'error', text: VERIFY_TEXT[e.code] || e.message } })); return { ok: false }; }
       }
       // (3b) D-056 (b), architecture §3.1 A / OA-5/OA-6: before a measurement above −35, pause in the silence for a fresh
-      // operator chain check (with a chain-check file the engine pulls it instead)
+      // operator chain check
       const runMax = Math.max(...plan.channels.map((c) => plan.levelDbfsRms + (c.trimDb ?? 0)));
       if (audio.needsChainPause && audio.needsChainPause(runMax)) {
         setV((v) => ({ ...v, phase: 'chain-pause' }));

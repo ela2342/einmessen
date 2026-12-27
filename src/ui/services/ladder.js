@@ -220,7 +220,7 @@ export function createLadderService({ store, audio, getEngine, planFor }) {
     const handle = audio.beginExternal({ kind: 'ladder', label: 'Level ladder', outs, levelDbfs: x.steps[x.steps.length - 1], durationS: x.totalS,
       outputEndsS: x.totalS + 1 }, () => myCtl.abort());
     const t0 = Date.now();
-    let endsAt = t0 + (x.totalS + 1) * 1000, waitAt = null, remS = 0;   // D-056 chain waits shift the backstop
+    let endsAt = t0 + (x.totalS + 1) * 1000, waitAt = null, remS = 0;   // the silent wait for the operator's check shifts the backstop
     pausedBefore = null;
     setL(() => ({ phase: 'running', invalidated: null, result: null, levels: null, rows: Object.fromEntries(outs.map((o) => [o, { steps: [], status: 'pending' }])), current: { out: outs[0], step: 0 },
       steps: x.steps, error: null, startedAt: Date.now(), totalS: x.totalS, ramp: null, joint: outs.length > 1 ? { status: 'pending' } : null }));
@@ -242,7 +242,6 @@ export function createLadderService({ store, audio, getEngine, planFor }) {
           const t = Date.now();
           if (w && !waitAt) { waitAt = t; remS = Math.max(0, endsAt - t) / 1000; handle.extendTo(remS + 180 + 1, (t - t0) / 1000 + remS + 180); }
           else if (!w && waitAt) { endsAt = t + remS * 1000; handle.extendTo(remS, (t - t0) / 1000 + remS); waitAt = null; }
-          setL((l) => ({ ...l, chainWait: w }));
         }, (n) => { pausedBefore = n; }, (mc) => {   // GOAL (2): shown while the ladder is still silent, only when flagged
           if (ctl !== myCtl || !micCheckFlagged(mc)) return;
           setL((l) => ({ ...l, micCheck: mc }));
@@ -304,16 +303,9 @@ export function createLadderService({ store, audio, getEngine, planFor }) {
     }
     const lr = get().ladder && get().ladder.ramp;
     const wayOf = (o) => { const c = s.setup.channels.find((q) => q.out === o); return c ? (c.way || c.kind || c.role || null) : null; };
-    if (res.code === 'chain-wait-timeout') {   // ux-spec v1.66 §5.6 (2): never the engine's own message
-      const lw = get().ladder && get().ladder.chainWait;
-      const drv = (lw && lw.driver) || (res.channel !== null && res.channel !== undefined ? nameOf(typeof res.channel === 'object' ? res.channel.out : res.channel) : 'the next driver');
-      const text = `✕ Ladder ended before ${drv}: no fresh chain check arrived within 3 minutes. Nothing was played on ${drv}. Start the ladder again to continue.`;
-      setL((l) => ({ ...l, phase: 'failed', result, current: null, ramp: null, chainWait: null, error: { text, code: 'chain-wait-timeout' } }));
-      return { ok: false, reason: text, code: 'chain-wait-timeout' };
-    }
     if (res.code === 'aborted' && pausedBefore) {   // ux-spec v1.62 §5.6: the operator ended the sequence at a pause
       const text = `Ladder ended before ${pausedBefore}: no chain check. Start the ladder again to continue.`;
-      setL((l) => ({ ...l, phase: 'failed', result, current: null, ramp: null, chainWait: null, error: { text, code: 'chain-pause-ended' } }));
+      setL((l) => ({ ...l, phase: 'failed', result, current: null, ramp: null, error: { text, code: 'chain-pause-ended' } }));
       return { ok: false, reason: text, code: 'chain-pause-ended' };
     }
     const err = ladderAbortText(res, nameOf, { lastLevelDbfs: lr ? lr.levelDbfs : null, lastOut: lr && lr.out !== null && lr.out !== undefined ? lr.out : null, wayOf, capDbfs: audio.adapter.governor?.policy?.capDbfsRms, gateTripped: (audio.lastGateTripAt || 0) >= ladderStartedAt, gateFirst: (audio.lastGateTripAt || 0) >= ladderStartedAt && (audio.lastGateTripAt || 0) <= (audio.lastWatchdogAt || Infinity) });
@@ -345,8 +337,8 @@ export function createLadderService({ store, audio, getEngine, planFor }) {
   let pausedBefore = null;
   /**
    * Architecture §3.1 A, OA-5/OA-6, ux-spec v1.62 §5.6: the ladder's per-program wait in silence. beforeProgram = the
-   * operator path (the pause panel; true only after a fresh check + Continue); onWaiting = display, and a GO file that
-   * arrives first closes the panel. Shared by the verify ladder (exported via the service).
+   * operator path (the pause panel; true only after a fresh check + Continue); onWaiting = the silent wait (the backstop
+   * follows it) and the mic check. Shared by the verify ladder (exported via the service).
    */
   function chainHooks(nameOf, onWait = () => {}, onPausedBefore = () => {}, onMicCheck = () => {}) {
     return {
@@ -357,8 +349,9 @@ export function createLadderService({ store, audio, getEngine, planFor }) {
       },
       onWaiting: (w) => {
         if (w && w.state === 'mic-check') { onMicCheck(w.micCheck || w); return; }   // GOAL (2): before any sound, display only
-        onWait(w.state === 'waiting-chain' ? { outs: w.outs, levelDbfs: w.levelDbfs, driver: w.outs.map(nameOf).join(' + ') } : null);
-        if (w.state === 'resumed') { onPausedBefore(null); if (w.by === 'file' && audio.cancelChainPause) audio.cancelChainPause(); }
+        // the engine's silent wait before a program above −35 (the operator's pause): only the backstop follows it (US-020)
+        onWait(w.state === 'waiting-chain' ? { outs: w.outs, levelDbfs: w.levelDbfs } : null);
+        if (w.state === 'resumed') onPausedBefore(null);
       },
     };
   }
