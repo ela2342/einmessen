@@ -13,6 +13,7 @@ import uPlot from 'uplot';
 import { readTheme, styleFor, traceLabel, groupKey, withAlpha, swatchCss, channelColour, channelName } from './styles.js';
 import { reduceMinMax, align, snrOpacity, coherenceOpacity, breakWraps, logTicks, linTicks, nearestIndex, fitMagnitude, zoomRange, AXES, spreadLabels, stackHeights, thinStep, fitStack, panelMinPx, freqLabelTicks } from './data.js';
 import { freq as fmtFreq, freqTick, num, ms as fmtMs } from '../format.js';
+import { finishDeferredInit } from './deferred-init.js';
 
 /** uPlot's pxRatioFont matches /(\d+)px/ — a fractional size like 10.5px becomes "10.10px" at dpr 2 (≈5 css px).
  *  Axis fonts therefore get an integer px size. */
@@ -104,7 +105,14 @@ export class PlotGroup {
 
     this._onKey = (e) => this._key(e);
     root.addEventListener('keydown', this._onKey);
-    this._ro = new ResizeObserver(() => this._resize());
+    // BUG-141 (worker-live ×4 on 3231793): a size change re-lays the stack in the next frame, once, not in the frame where
+    // the host's own re-render (setPanels → _layout) runs as well; several observations in one frame make one _resize
+    this._ro = new ResizeObserver(() => {
+      if (this._roPending) return;
+      this._roPending = true;
+      const raf = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : (fn) => setTimeout(fn, 16);
+      raf(() => { this._roPending = false; if (this.panels.size) this._resize(); });
+    });
     this._ro.observe(root);
     // D-051 §15.5: a devicePixelRatio change (zoom, another screen) re-renders the canvases even without a size change
     this._watchDpr = () => {
@@ -151,8 +159,11 @@ export class PlotGroup {
         this.panels.set(cfg.id, p);
       }
       p.cfg = cfg;
-      this.panelsEl.appendChild(p.el);   // keeps order (_layout moves a tabbed panel to the end)
     });
+    // keeps order (_layout moves a tabbed panel to the end); only when the panel list changed: re-appending every panel on
+    // every feed event re-laid the whole stack 47 times a second (worker-live ×4 on 77a4a7f, worker-ui probe)
+    const orderKey = panels.map((cfg) => cfg.id).join('\u0000');
+    if (orderKey !== this._orderKey) { this._orderKey = orderKey; panels.forEach((cfg) => this.panelsEl.appendChild(this.panels.get(cfg.id).el)); }
     this._layout();
     for (const p of this.panels.values()) {
       if (!p.u && this.opts.staggerBuild) { this._queueBuild(p); continue; }
@@ -234,10 +245,10 @@ export class PlotGroup {
       this._buildPending = false;
       let p2;
       while ((p2 = this._buildQ.shift()) && (p2.u || !this.panels.has(p2.cfg.id))) { /* built or removed meanwhile */ }
-      if (p2) { this._rebuild(p2); }
+      if (p2) { this._rebuild(p2, { deferDraw: true }); }
       if (this._buildQ.length) { this._buildPending = true; raf(step); }
     };
-    raf(step);
+    raf(() => raf(step));   // the first build waits one more frame, so the new DOM's own layout and paint get theirs (×4 trace)
   }
 
   _resize() {
@@ -245,7 +256,7 @@ export class PlotGroup {
     for (const p of this.panels.values()) {
       if (p.el.hidden) continue;
       if (p.u && p.builtLast !== p.isLast) { this._rebuild(p); continue; }   // the x labels moved to another panel
-      if (!p.u || (p.u.width === p.w && p.u.height === p.h)) continue;   // unchanged: no redraw
+      if (!p.u || p.initPending || (p.u.width === p.w && p.u.height === p.h)) continue;   // unchanged (or not drawn yet): no redraw
       p.u.setSize({ width: p.w, height: p.h }); this._setData(p);
     }
   }
@@ -333,8 +344,9 @@ export class PlotGroup {
     return any ? g : base;
   }
 
-  _rebuild(p) {
+  _rebuild(p, { deferDraw = false } = {}) {
     if (p.u) { p.u.destroy(); p.u = null; }
+    p.initPending = false;
     p.el.replaceChildren();
     const self = this;
     const series = [{}, ...p.cfg.series.map((s) => this._seriesCfg(p, s))];
@@ -366,13 +378,23 @@ export class PlotGroup {
     p.builtLast = p.isLast;
     p.seriesIds = p.cfg.series.map((s) => s.id);
     p.data = this._buildData(p);
-    p.u = new uPlot(opts, p.data, p.el);
+    if (deferDraw) {
+      const raf = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : (fn) => setTimeout(fn, 16);
+      p.initPending = true;
+      p.u = new uPlot(opts, p.data, (u, init) => {
+        p.el.appendChild(u.root);
+        // replays series, visibility and data (AD). After the frame, as a task of its own (setTimeout 0): a due main-thread
+        // heartbeat runs between the previous task (layout) and this draw (worker-live ×4 on b0ba3d7: 47 + 55 ms back to back)
+        raf(() => setTimeout(() => finishDeferredInit(p, u, init, (q) => this._syncSeries(q)), 0));
+      });
+    } else p.u = new uPlot(opts, p.data, p.el);
     p.u.over.addEventListener('wheel', (e) => this._wheel(p, e), { passive: false });
     p.u.over.addEventListener('dblclick', () => this._reset());
     p.u.over.addEventListener('mouseleave', () => { this.readoutEl.hidden = true; });
   }
 
   _syncSeries(p) {
+    if (p.initPending) return;   // its init frame applies the current series and data
     const ids = p.cfg.series.map((s) => s.id);
     const same = ids.length === p.seriesIds.length && ids.every((id, i) => id === p.seriesIds[i]);
     if (!same) {
@@ -413,7 +435,7 @@ export class PlotGroup {
   }
 
   _setData(p) {
-    if (!p.u) return;
+    if (!p.u || p.initPending) return;
     p.data = this._buildData(p);
     p.u.setData(p.data, false);
     p.u.setScale('x', { min: this.xRange[0], max: this.xRange[1] });
@@ -471,7 +493,7 @@ export class PlotGroup {
   }
 
   /** Fit Y of every panel to its data (key F). */
-  fitY() { for (const p of this.panels.values()) { p.yOverride = null; if (p.u) p.u.redraw(true); } }
+  fitY() { for (const p of this.panels.values()) { p.yOverride = null; if (p.u && !p.initPending) p.u.redraw(true); } }
 
   _key(e) {
     if (e.target !== this.root) return;
@@ -593,6 +615,10 @@ export class PlotGroup {
       if (s.legendHidden) continue;   // drawn and toggled with its group, but never its own chip
       if (!groups.has(k)) groups.set(k, { k, s, label: s.role === 'position' || s.role === 'mlp' ? `${channelName(s.channelRole)} positions` : traceLabel(s) });
     }
+    // only when a chip would change (set, label, colour, pressed): a rebuild per feed event churned the DOM (see setPanels)
+    const legendKey = [...groups.values()].map((g) => `${g.k}\u0001${g.label}\u0001${swatchCss(styleFor(this.theme, g.s))}\u0001${!this.hidden.has(g.k)}`).join('\u0000');
+    if (legendKey === this._legendKey) return;
+    this._legendKey = legendKey;
     this.legendEl.replaceChildren();
     for (const g of groups.values()) {
       const st = styleFor(this.theme, g.s);
@@ -613,8 +639,8 @@ export class PlotGroup {
   _toggle(k, solo, groups) {
     if (solo) { this.hidden = new Set([...groups.keys()].filter((x) => x !== k)); }
     else if (this.hidden.has(k)) this.hidden.delete(k); else this.hidden.add(k);
-    for (const p of this.panels.values()) if (p.u) p.cfg.series.forEach((s, i) => p.u.setSeries(i + 1, { show: !this.hidden.has(groupKey(s)) }, false));
-    for (const p of this.panels.values()) if (p.u) p.u.redraw(true);
+    for (const p of this.panels.values()) if (p.u && !p.initPending) p.cfg.series.forEach((s, i) => p.u.setSeries(i + 1, { show: !this.hidden.has(groupKey(s)) }, false));
+    for (const p of this.panels.values()) if (p.u && !p.initPending) p.u.redraw(true);
     this._renderLegend();
   }
 
@@ -624,7 +650,7 @@ export class PlotGroup {
     this.focusRole = null;
     for (const p of this.panels.values()) for (const s2 of p.cfg.series) if (k !== null && groupKey(s2) === k) this.focusRole = s2.channelRole;
     for (const p of this.panels.values()) {
-      if (!p.u) continue;
+      if (!p.u || p.initPending) continue;
       if (k === null) { p.u.setSeries(null, { focus: false }, false); continue; }
       p.cfg.series.forEach((s, i) => { if (groupKey(s) === k) p.u.setSeries(i + 1, { focus: true }, false); });
     }
@@ -633,7 +659,7 @@ export class PlotGroup {
 
   setHidden(keys) { this.hidden = new Set(keys); for (const p of this.panels.values()) if (p.u) this._syncSeries(p); this._renderLegend(); }
 
-  _redrawAll() { for (const p of this.panels.values()) if (p.u) p.u.redraw(false); }
+  _redrawAll() { for (const p of this.panels.values()) if (p.u && !p.initPending) p.u.redraw(false); }
 
   // ------------------------------------------------------------------------------------------------- overlays
 
