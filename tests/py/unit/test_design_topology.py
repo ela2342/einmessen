@@ -191,9 +191,9 @@ class SimCases(unittest.TestCase):
         pa, pb = a["curves"]["predicted"]["MLP"]["in-L"], b["curves"]["predicted"]["MLP"]["in-L"]
         fl = a["_internal"]["grid"].fl
         # sub-only region: below fc/2 the mains are ≥ 24 dB down (LR4 HP at fc/2 = −24.6 dB, plus the room's own 70 Hz
-        # HP), so the sub route's −6 dB shows as −6 dB in the sum (with the owner's 200 Hz this was 40–80 Hz)
+        # HP), so the sub route's −6 dB shows as −6 dB in the sum
         fc = c.neutral_preset("dj")["crossover"]["fcHz"]
-        lo = (fl > 40) & (fl < fc / 2)
+        lo = (fl > 1.2 * c.neutral_preset("dj")["subHighpass"]["fcHz"]) & (fl < fc / 2)   # above the sub HP's knee
         self.assertAlmostEqual(float(np.median(pa[lo] - pb[lo])), 6.0, delta=0.3)
         self.assertNotEqual(a["alignment"]["pairs"][0]["lossDb"], b["alignment"]["pairs"][0]["lossDb"])
         self.assertIn("in-L·10^(-6/20)", b["routing"]["summing"][0]["statement"])
@@ -300,25 +300,31 @@ class ExcludeFromTarget(unittest.TestCase):
 class MusicProtection(unittest.TestCase):
     """F-81b: a driver whose exported filter passes below its protectionHpHz → 'music-unprotected'."""
 
-    def run_with(self, php, low_edge="xo-200"):
+    def run_with(self, php, low_edge=None):
         c.require(c.NEW_NPZ, c.OLD_NPZ, c.CAL)
         p = reference_params("EA")
         t = p["topology"]
         tops = next(d for d in t["drivers"] if d["id"] == "drv-tops-l")
         tops["protectionHpHz"] = php
-        tops["band"]["low"] = low_edge
+        tops["band"]["low"] = low_edge if low_edge is not None else next(e["id"] for e in t["edges"] if e["kind"] == "crossover")
+        self.name = tops["name"]                                        # the private topology's name for it
         return ed.design(list(c.measurements("new")), p, c.cal())
 
     def has(self, r):
         return any(w.startswith("music-unprotected") for w in r["warnings"])
 
     def test_reference_rig_no_warning(self):
-        self.assertFalse(self.has(self.run_with(100)))                      # XO 200 Hz ≥ 100 Hz
+        c.require(c.NEW_NPZ, c.OLD_NPZ, c.CAL)
+        xo = int(next(e["fcHz"] for e in reference_topology("EA")["edges"] if e["kind"] == "crossover"))
+        self.assertFalse(self.has(self.run_with(xo // 2)))                  # a protection limit below the crossover
 
     def test_edge_below_limit_warns(self):
-        r = self.run_with(300)                                              # XO 200 Hz < 300 Hz
+        c.require(c.NEW_NPZ, c.OLD_NPZ, c.CAL)
+        xo = int(next(e["fcHz"] for e in reference_topology("EA")["edges"] if e["kind"] == "crossover"))
+        php = xo * 3 // 2                                                    # a protection limit above the crossover
+        r = self.run_with(php)
         self.assertTrue(self.has(r))
-        self.assertTrue(any("Tops L" in w and "(300 Hz)" in w for w in r["warnings"] if w.startswith("music-")))
+        self.assertTrue(any(self.name in w and f"({php} Hz)" in w for w in r["warnings"] if w.startswith("music-")))
 
 
 class OpenLowEdge(unittest.TestCase):

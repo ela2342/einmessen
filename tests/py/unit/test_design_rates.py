@@ -151,7 +151,7 @@ class PerRate(unittest.TestCase):
                         self.assertFalse(over, (preset, r, k, ck["firErrorDb"][k], ck["firErrorDeg"][k]))
                     elif over:
                         # F-45 is a warning: dj-lowlatency's 50 ms pre truncates the zero-phase 120 Hz LR4 of the neutral
-                        # mains (≈ 0.49 dB; the time extent scales with 1/fc, so the owner's 200 Hz stayed below 0.3 dB)
+                        # mains (≈ 0.49 dB; the time extent scales with 1/fc, so a higher crossover stays below 0.3 dB)
                         self.assertTrue(any(w.startswith("fir-truncation-large") for w in res["warnings"]), (preset, r, k))
 
     def test_consistency_vs_48k(self):
