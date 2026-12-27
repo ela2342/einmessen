@@ -13,7 +13,7 @@
     "drivers": [
       { "id": "drv-left", "name": "Left top", "out": 0, "way": "full", "protectionHpHz": 60, "band": { "low": "xo-1", "high": null }, "trimDb": 0, "group": "Tops" },
       { "id": "drv-right", "name": "Right top", "out": 1, "way": "full", "protectionHpHz": 60, "band": { "low": "xo-1", "high": null }, "trimDb": 0, "group": "Tops" },
-      { "id": "drv-sub", "name": "Subwoofer", "out": 2, "way": "sub", "protectionHpHz": 25, "band": { "low": "hp-1", "high": null }, "trimDb": 0, "group": "Sub" }
+      { "id": "drv-sub", "name": "Subwoofer", "out": 2, "way": "sub", "protectionHpHz": 25, "band": { "low": "hp-1", "high": "xo-1" }, "trimDb": 0, "group": "Sub" }
     ],
     "edges": [
       { "id": "xo-1", "kind": "crossover", "fcHz": 90, "type": "lr", "order": 4, "phase": "zero" },
