@@ -155,7 +155,8 @@ export function startContinuous({ adapter, ladder, plan, durationS, record = nul
       for (const w of need) if (w.samples) recording.set(w.samples.subarray(0, Math.min(w.samples.length, n - (w.start - r0))), w.start - r0);
       // the take's content (stimulus phase 0) starts at contentStart (after any governor preamble): that is the pre-roll's end
       const mplan = measurementPlanOfCont(plan, { tPrerollS: (contentStart - r0) / fs, roles: record.roles, timingRefOut: record.timingRefOut, driverIds: record.driverIds });
-      const m = await record.client.analyse(recording, mplan, { meta });
+      // D-064 §16.3: the cap and overrides the take was checked under (its first chunk; a grant needs silence)
+      const m = await record.client.analyse(recording, mplan, { meta: { capDbfsRms: first.capDbfsRms ?? adapter.governor.effectiveCapDbfs(), policyKind: adapter.governor.policy.kind, ...meta, overrides: [...(first.overrides ?? [])] } });
       // diagnostics for defect reports (worker-live: continuous takes emitted none), as measure.js does for block takes:
       // one small summary per finished analysis, never shown; telemetry never affects the take
       try { tEvent('measurement-summary', measurementSummary(m, { take: meta.take ?? null })); } catch { /* telemetry off */ }

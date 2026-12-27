@@ -30,6 +30,7 @@ import { freezeTopology, minHpMap, riskIncreaseDetail, hpSatisfies, verifyRoutin
 import { previewMix, topologyFingerprint } from './preview.js';
 import { SAMPLE_RATES, PERIOD_SAMPLES_BY_RATE } from '../../contracts/constants.js';
 import { driverConfirmed, BLACK_BOX_CAP_DBFS } from '../../contracts/session.js';
+import { validateOverrideGrant, OVERRIDE_RULES } from '../../contracts/overrides.js';
 
 export { SafetyError };
 
@@ -38,7 +39,15 @@ export const MAX_DURATION_S = 120;
 // E-90 (D-056, AD CC20-6): the stimulus peak ceiling = the strict cap + 14.1 dB = −5.9 dBFS (was −12 at the −35 cap);
 // per program peak ≤ min(cap + 14.1, level + 14.1) — only as high as the stimulus needs
 export const PEAK_CREST_DB = 14.1;
-export const PEAK_LIMIT_DBFS = STRICT_POLICY.capDbfsRms + PEAK_CREST_DB;
+export const PEAK_LIMIT_DBFS = STRICT_POLICY.capDbfsRms + PEAK_CREST_DB;   // the strict profile's bound (display/tests); the check uses peakBoundDbfs
+/**
+ * D-064 (architecture §16.2/§18.1): a program's peak bound = min(effective cap + 14.1, the gate's −3 dBFS ceiling,
+ * declared + 14.1). At the strict cap −20 this is min(−5.9, declared + 14.1) — exactly the bound before D-064 (every
+ * policy cap is ≤ −20); with a granted level-cap the gate's −3 dBFS becomes the binding ceiling.
+ */
+export function peakBoundDbfs(capDbfs, declaredDbfs) { return Math.min(capDbfs + PEAK_CREST_DB, OUTPUT_PEAK_CEILING_DBFS, declaredDbfs + CREST_LIMIT_DB); }
+/** D-064 §16.1: an agent session (?agent=1, set by every harness) never grants an override. */
+function agentSession() { try { return new URLSearchParams(globalThis.location?.search ?? '').get('agent') === '1'; } catch { return false; } }
 export const CREST_LIMIT_DB = 14.1;          // E-03.6 crest ≤ 14 dB + float32/rotation margin (AE, SP-4)
 export const FADE_S = 0.05;                  // E-10, fixed (AE ruling SP-3)
 export const RMS_WINDOW = 65536;             // SP-3: sliding RMS window (≤), hop below
@@ -120,13 +129,12 @@ export function goReasons(f) { return [...new Set([f?.reason, ...(Array.isArray(
 export const CHAIN_GAIN_RANGE_DB = Object.freeze([-20, 80]);   // AE engine-spec v1.72: only catches garbage (both sides fail closed)
 export function chainGainValid(v) { return typeof v === 'number' && Number.isFinite(v) && v >= CHAIN_GAIN_RANGE_DB[0] && v <= CHAIN_GAIN_RANGE_DB[1]; }
 const preambleCache = new WeakMap();
-export function maxPreambleS(policy) {
+export function maxPreambleS(policy, capDbfs = policy.capDbfsRms) {
+  // D-064 (architecture §18.1): with a granted level-cap the ramp may climb to the effective cap (uncached: rare)
+  const n = Math.max(1, policy.channels.length), of = (cap) => (cap - RAMP_FLOOR_DBFS + 10 * Math.log10(n)) / RAMP_RATE_DB_PER_S + MAX_PRE_HOLD_S + FADE_S;
+  if (capDbfs !== policy.capDbfsRms) return of(capDbfs);
   let v = preambleCache.get(policy);
-  if (v === undefined) {
-    const n = Math.max(1, policy.channels.length);
-    v = (policy.capDbfsRms - RAMP_FLOOR_DBFS + 10 * Math.log10(n)) / RAMP_RATE_DB_PER_S + MAX_PRE_HOLD_S + FADE_S;
-    preambleCache.set(policy, v);
-  }
+  if (v === undefined) { v = of(policy.capDbfsRms); preambleCache.set(policy, v); }
   return v;
 }
 /** PR-2: the hard total bound (program + preamble), → null or the refusal message. Pure (tested directly: no legal program reaches it today). */
@@ -583,6 +591,9 @@ export class SafetyGovernor {
   // D-056 / AD §43–§46 chain attestation: operator GO (pushed) and the chain-check GO file (PULLED from the policy's URL)
   #att = { operator: null, file: null, consumed: new Set(), sequence: null };
   #fetchGo; #clock; #opForPreview = null;
+  // D-064 (architecture §16.1): the operator overrides — in memory only, this #private registry, written ONLY by grantOverride
+  // (a QE static check: no other write path). rule → frozen { rule, kind, value, grantedAt }. Per page session.
+  #overrides = new Map(); #lastDeviceKey = null;
   /**
    * opts.attestationFetch(url) → Promise<object | null> (tests/sim: inject; browser default: fetch no-store of the policy
    * URL relative to the repo root), opts.clock() → ms (default Date.now; the engine's own clock for the GO file's age).
@@ -600,7 +611,48 @@ export class SafetyGovernor {
   get strictRamp() { return this.#strictRamp; }
   /** 'strict' | 'atRig' — the ramp mode of the current arming (also in every 'checked' log entry and 'playing' event). */
   get rampMode() { return this.#strictRamp ? 'strict' : 'atRig'; }
-  get capDbfsRms() { return this.#policy.capDbfsRms; }
+  /** The cap in force (D-064: the effective cap — the policy's, or a granted level-cap). The policy object itself never changes. */
+  get capDbfsRms() { return this.effectiveCapDbfs(); }
+  /** D-064 §16.1: the granted level-cap's value, else the policy cap (D-056: −20). Every reader of the cap reads this. */
+  effectiveCapDbfs() { return this.#overrides.get('level-cap')?.value ?? this.#policy.capDbfsRms; }
+  /**
+   * D-064 §16.1 (architecture §16, owner 2026-12-26: "I understand and accept the risk"): grant one override. Only while
+   * silent (the adapters' bindActivity), never in an agent session (?agent=1), validated by the
+   * contract (rule, raise-to value above the limit it replaces, ≤ its maximum). Replaces a grant of the same rule. → the
+   * frozen entry; events 'override-granted'. Throws SafetyError (override-playing | override-agent | override-unknown | override-invalid).
+   */
+  grantOverride(rule, { value } = {}) {
+    if (this.#playingNow()) throw new SafetyError('override-playing', 'Stop first to change safety rules');
+    if (agentSession()) throw new SafetyError('override-agent', 'overrides are refused in agent sessions (?agent=1): only the operator grants them');
+    // black-box-cap is bounded by the effective cap; a level-cap grant is judged against the policy cap
+    const v = validateOverrideGrant(rule, { value }, { policyCapDbfs: this.#policy.capDbfsRms, effectiveCapDbfs: this.effectiveCapDbfs() });
+    if (!v.ok) throw new SafetyError(v.code, v.why, { rule, value });
+    const entry = Object.freeze({ ...v.entry, grantedAt: new Date(this.#clock()).toISOString() });
+    this.#overrides.set(rule, entry);
+    this.#emit({ type: 'override-granted', rule, kind: entry.kind, value: entry.value, grantedAt: entry.grantedAt });
+    this.#capBlackBoxOverride();
+    return entry;
+  }
+  /** D-064: end one override ("End": always possible, also while playing — the running program keeps its checked level). */
+  endOverride(rule, reason = 'ended') {
+    const e = this.#overrides.get(rule);
+    if (!e) return false;
+    this.#overrides.delete(rule);
+    this.#emit({ type: 'override-ended', rule, value: e.value, reason });
+    this.#capBlackBoxOverride();
+    return true;
+  }
+  /** D-064 §16.1: end every override (session change, device change, close()). → how many ended. */
+  endAllOverrides(reason = 'ended') { let n = 0; for (const r of [...this.#overrides.keys()]) if (this.endOverride(r, reason)) n++; return n; }
+  /** D-064 §16.3: the active overrides, for every result's record: [{ rule, kind, value, grantedAt }] (frozen copies). */
+  activeOverrides() { return Object.freeze([...this.#overrides.values()].map((e) => Object.freeze({ ...e }))); }
+  // a grant needs silence: any adapter bound with bindActivity reports playing (a probe that throws counts as playing)
+  #playingNow() { for (const f of this.#busy) { try { if (f()) return true; } catch { return true; } } return false; }
+  // black-box-cap can never exceed the effective cap: ending (or lowering) level-cap ends a black-box-cap above it
+  #capBlackBoxOverride() {
+    const bb = this.#overrides.get('black-box-cap');
+    if (bb && bb.value > this.effectiveCapDbfs() + 1e-9) this.endOverride('black-box-cap', 'above-effective-cap');
+  }
   get log() { return this.#log.slice(); }
   on(cb) { this.#listeners.add(cb); return () => this.#listeners.delete(cb); }
   #emit(e) { this.#log.push({ ...e, at: Date.now() }); for (const cb of this.#listeners) { try { cb(e); } catch { /* listeners never block safety */ } } }
@@ -646,6 +698,8 @@ export class SafetyGovernor {
     }
     // AD ST-2: the opt-out lives only for THIS arming; every arm without it (re-arm, new device, after any disarm) is strict
     this.#strictRamp = strictRamp !== false;
+    if (this.#lastDeviceKey !== null && this.#lastDeviceKey !== deviceKey) this.endAllOverrides('device-changed');   // D-064 §16.1
+    this.#lastDeviceKey = deviceKey;
     this.#armedKey = deviceKey; this.#armedIdentity = JSON.stringify(this.#identity());   // QE: a re-arm does NOT clear a below-floor verdict
     this.#emit({ type: 'armed', deviceKey, strictRamp: this.#strictRamp });
   }
@@ -698,7 +752,9 @@ export class SafetyGovernor {
     return { ...f, map: minHpMap(f.topology, this.#identity()) };
   }
   /** BB-1: the highest level out may play under this topology (the policy cap, or −35 for a black-box output). */
-  outputCapDbfs(out) { return this.#blackBox(out) ? Math.min(this.#policy.capDbfsRms, BLACK_BOX_CAP_DBFS) : this.#policy.capDbfsRms; }
+  outputCapDbfs(out) { const cap = this.effectiveCapDbfs(); return this.#blackBox(out) ? Math.min(cap, this.#blackBoxCapDbfs()) : cap; }
+  /** D-064: BB-1's −35 for an undescribed output, or a granted black-box-cap (≤ the effective cap). */
+  #blackBoxCapDbfs() { return this.#overrides.get('black-box-cap')?.value ?? BLACK_BOX_CAP_DBFS; }
   /** Is `out` a black-box output (no speaker description, D-065)? */
   isBlackBoxOutput(out) { return this.#blackBox(out); }
   /** BB-1 (AD §92, D-065): is `out` a black-box output (no speaker description) → capped at BLACK_BOX_CAP_DBFS. */
@@ -1029,16 +1085,16 @@ export class SafetyGovernor {
     if (!pv || typeof pv !== 'object') throw new SafetyError('provenance', 'program has no provenance: only engine-generated programs can play');
     if (pv.kind === 'live-tf') {
       const { out, levelDbfsRms, durationS, seed, stimulusHpHz = null, phaseOffset, sampleRate } = pv;
-      if (typeof levelDbfsRms !== 'number' || levelDbfsRms > this.#policy.capDbfsRms + 1e-9)
-        throw new SafetyError('level-above-cap', `live-TF level ${levelDbfsRms} dBFS RMS > cap ${this.#policy.capDbfsRms}`, { requested: levelDbfsRms, cap: this.#policy.capDbfsRms });
+      if (typeof levelDbfsRms !== 'number' || levelDbfsRms > this.effectiveCapDbfs() + 1e-9)
+        throw new SafetyError('level-above-cap', `live-TF level ${levelDbfsRms} dBFS RMS > cap ${this.effectiveCapDbfs()}`, { requested: levelDbfsRms, cap: this.effectiveCapDbfs() });
       return liveTfProgram({ out, levelDbfsRms, durationS, seed, stimulusHpHz, phaseOffset, sampleRate }, { continuation });
     }
     if (pv.kind === 'cont') {
       // §14: the plan is rebuilt from its channels under the engine's own rules (sizes, sequence, slots) and must be the same
       const p = pv.plan;
       if (!p || p.kind !== 'cont' || !Array.isArray(p.channels)) throw new SafetyError('provenance', 'continuous: plan missing');
-      for (const c of p.channels) if (!(typeof c.levelDbfsRms === 'number' && c.levelDbfsRms <= this.#policy.capDbfsRms + 1e-9))
-        throw new SafetyError('level-above-cap', `continuous output ${c.out + 1}: ${c.levelDbfsRms} dBFS RMS > cap ${this.#policy.capDbfsRms}`, { requested: c.levelDbfsRms, cap: this.#policy.capDbfsRms });
+      for (const c of p.channels) if (!(typeof c.levelDbfsRms === 'number' && c.levelDbfsRms <= this.effectiveCapDbfs() + 1e-9))
+        throw new SafetyError('level-above-cap', `continuous output ${c.out + 1}: ${c.levelDbfsRms} dBFS RMS > cap ${this.effectiveCapDbfs()}`, { requested: c.levelDbfsRms, cap: this.effectiveCapDbfs() });
       const plan = buildContPlan({ channels: p.channels.map((c) => ({ out: c.out, kind: c.kind, levelDbfsRms: c.levelDbfsRms, stimulusHpHz: c.stimulusHpHz ?? null, ...(c.driverId ? { driverId: c.driverId } : {}) })),
                                    sampleRate: p.sampleRate, tPreS: p.tPreS });
       if (JSON.stringify(plan) !== JSON.stringify(p)) throw new SafetyError('provenance', 'continuous: the plan does not regenerate (sizes, sequence or slots differ)');
@@ -1046,19 +1102,19 @@ export class SafetyGovernor {
     }
     if (continuation) throw new SafetyError('continuation-mismatch', 'only a live-TF or a continuous chunk can be a continuation (E-54)');
     if (pv.kind === 'plan') {
-      const plan = buildPlan(pv.plan, { policy: this.#policy });         // re-validated: cap, channels, fade, rows
+      const plan = buildPlan(pv.plan, { policy: this.#policy, capDbfsRms: this.effectiveCapDbfs() });   // re-validated: the effective cap (D-064), channels, fade, rows
       return layoutProgramFromPlan(plan);                                // BUG-095 (B): layouts, never materialised
     }
     if (pv.kind === 'pink') {
       const { out, levelDbfsRms, durationS, seed, stimulusHpHz = null, verifyInputId, preHoldS = 0 } = pv;
-      if (typeof levelDbfsRms !== 'number' || levelDbfsRms > this.#policy.capDbfsRms + 1e-9)
-        throw new SafetyError('level-above-cap', `pink level ${levelDbfsRms} dBFS RMS > cap ${this.#policy.capDbfsRms}`, { requested: levelDbfsRms, cap: this.#policy.capDbfsRms });
+      if (typeof levelDbfsRms !== 'number' || levelDbfsRms > this.effectiveCapDbfs() + 1e-9)
+        throw new SafetyError('level-above-cap', `pink level ${levelDbfsRms} dBFS RMS > cap ${this.effectiveCapDbfs()}`, { requested: levelDbfsRms, cap: this.effectiveCapDbfs() });
       return pinkProgram({ out, levelDbfsRms, durationS, seed, stimulusHpHz, verifyInputId, preHoldS, sampleRate: pv.sampleRate ?? 48000 });
     }
     if (pv.kind === 'pink-set') {
       const { channels, levelDbfsRms, durationS, preHoldS = 0 } = pv;
-      if (typeof levelDbfsRms !== 'number' || levelDbfsRms > this.#policy.capDbfsRms + 1e-9)
-        throw new SafetyError('level-above-cap', `pink-set level ${levelDbfsRms} dBFS RMS > cap ${this.#policy.capDbfsRms}`, { requested: levelDbfsRms, cap: this.#policy.capDbfsRms });
+      if (typeof levelDbfsRms !== 'number' || levelDbfsRms > this.effectiveCapDbfs() + 1e-9)
+        throw new SafetyError('level-above-cap', `pink-set level ${levelDbfsRms} dBFS RMS > cap ${this.effectiveCapDbfs()}`, { requested: levelDbfsRms, cap: this.effectiveCapDbfs() });
       if (!Array.isArray(channels)) throw new SafetyError('provenance', 'pink set: channels');
       return pinkSetProgram({ channels: channels.map((c) => ({ out: c?.out, seed: c?.seed, stimulusHpHz: c?.stimulusHpHz ?? null, ...(c?.levelDbfsRms !== undefined ? { levelDbfsRms: c.levelDbfsRms } : {}) })), levelDbfsRms, durationS, preHoldS, sampleRate: pv.sampleRate ?? 48000 });
     }
@@ -1072,7 +1128,7 @@ export class SafetyGovernor {
    * does not apply (the output has the filter's shape; the SOURCE is proven by the render provenance).
    */
   #checkPreview(program, ctx, fail) {
-    const P = this.#policy, r = program.provenance.render;
+    const P = this.#policy, r = program.provenance.render, cap = this.effectiveCapDbfs();   // D-064: the effective cap
     let info;
     try { info = verifyRender(r); } catch (e) { fail('unbranded-render', e.message); }
     const fs = r.sampleRate, n = r.lengthSamples, F = Math.round(FADE_S * fs);
@@ -1093,16 +1149,16 @@ export class SafetyGovernor {
       if (ctx.maxOutChannels !== undefined && out >= ctx.maxOutChannels) fail('channel-missing', `device has no output ${out + 1}`);
       let pk = 0; for (let i = 0; i < n; i++) { const a = Math.abs(b[i]); if (a > pk) pk = a; }
       const peakDb = 20 * Math.log10(Math.max(pk, 1e-300));
-      if (this.#blackBox(out) && winMax(b, Math.round(fs)) > BLACK_BOX_CAP_DBFS + 0.5)   // BB-1, as the preview cap rule (1 s RMS + 0.5 dB)
-        fail('black-box-cap', `preview output ${out + 1} has no speaker description: at most ${BLACK_BOX_CAP_DBFS} dBFS RMS (BB-1)`, { cap: BLACK_BOX_CAP_DBFS, out });
+      if (this.#blackBox(out) && winMax(b, Math.round(fs)) > this.#blackBoxCapDbfs() + 0.5)   // BB-1, as the preview cap rule (1 s RMS + 0.5 dB); D-064 black-box-cap
+        fail('black-box-cap', `preview output ${out + 1} has no speaker description: at most ${this.#blackBoxCapDbfs()} dBFS RMS (BB-1)`, { cap: this.#blackBoxCapDbfs(), out });
       const r1 = winMax(b, fs), r03 = winMax(b, Math.round(0.3 * fs));
-      if (r1 > P.capDbfsRms + 0.5) fail('level-above-cap', `preview output ${out + 1}: RMS (1 s) ${r1.toFixed(2)} dBFS > cap + 0.5 dB`, { requested: r1, cap: P.capDbfsRms });
-      if (r03 > P.capDbfsRms + 3) fail('level-above-cap', `preview output ${out + 1}: RMS (300 ms) ${r03.toFixed(2)} dBFS > cap + 3 dB`, { requested: r03, cap: P.capDbfsRms });
-      if (peakDb > P.capDbfsRms + 18 || peakDb >= -3) fail('peak', `preview output ${out + 1}: peak ${peakDb.toFixed(2)} dBFS > min(cap + 18, −3)`);   // E-90
+      if (r1 > cap + 0.5) fail('level-above-cap', `preview output ${out + 1}: RMS (1 s) ${r1.toFixed(2)} dBFS > cap + 0.5 dB`, { requested: r1, cap });
+      if (r03 > cap + 3) fail('level-above-cap', `preview output ${out + 1}: RMS (300 ms) ${r03.toFixed(2)} dBFS > cap + 3 dB`, { requested: r03, cap });
+      if (peakDb > cap + 18 || peakDb >= -3) fail('peak', `preview output ${out + 1}: peak ${peakDb.toFixed(2)} dBFS > min(cap + 18, −3)`);   // E-90
       // F-105a (AE, AD PV-12): RMS over the whole program between the master fades ≤ cap + 0.1 dB (D-007 literally)
       { let s = 0; for (let i = F; i < n - F; i++) s += b[i] * b[i];
         const whole = 10 * Math.log10(Math.max(s / (n - 2 * F), 1e-300));
-        if (whole > P.capDbfsRms + 0.1) fail('level-above-cap', `preview output ${out + 1}: whole-program RMS ${whole.toFixed(2)} dBFS > cap + 0.1 dB (F-105a)`, { requested: whole, cap: P.capDbfsRms }); }
+        if (whole > cap + 0.1) fail('level-above-cap', `preview output ${out + 1}: whole-program RMS ${whole.toFixed(2)} dBFS > cap + 0.1 dB (F-105a)`, { requested: whole, cap }); }
       const src = info.sourceBands?.[out];                              // F-106 (AE): recorded inside the branded render
       if (!src) fail('preview-signal-shape', `preview output ${out + 1}: no source spectrum recorded`);
       const why = previewShapeIssue(b, fs, F, n - F, src);
@@ -1121,11 +1177,11 @@ export class SafetyGovernor {
     const pMax = Math.max(...Object.values(levels));
     const chainAttestation = pMax > P.attestationAboveDbfsRms + 1e-9 ? this.#takeAttestation(fail, pMax, this.#opForPreview) : null;   // D-056
     const warnings = this.#driverLimits(levels, chainAttestation, fail);   // SAFE-2
-    this.#emit({ type: 'checked', signalType: 'preview', outs: [...r.buffers.keys()], rampMode: this.rampMode, startDb: envelope ? envelope.startDb : 0, preambleFrames: 0 });
+    this.#emit({ type: 'checked', signalType: 'preview', outs: [...r.buffers.keys()], rampMode: this.rampMode, startDb: envelope ? envelope.startDb : 0, preambleFrames: 0, overrides: this.activeOverrides() });
     const copies = new Map([...r.buffers].map(([k, v]) => [k, Float32Array.from(v)]));
     const checked = Object.freeze({ ...program, buffers: new ReadonlyBuffers(copies), fade: Object.freeze({ ...program.fade }),
                            levelDbfsRms: Object.freeze(levels), preambleFrames: 0, envelope, rampMode: this.rampMode, chainAttestation, warnings,
-                           expectedPeak: programPeak({ buffers: copies }), checked: true });
+                           expectedPeak: programPeak({ buffers: copies }), overrides: this.activeOverrides(), capDbfsRms: this.effectiveCapDbfs(), checked: true });
     this.#issued.add(checked);
     return checked;
   }
@@ -1140,7 +1196,7 @@ export class SafetyGovernor {
    * @returns {object} the frozen, governor-regenerated program — the ONLY object an adapter may schedule (SP-9)
    */
   check(program, ctx) {
-    const P = this.#policy;
+    const P = this.#policy, capEff = this.effectiveCapDbfs();          // D-064: the cap in force for this check
     const fail = (code, msg, details) => { this.#emit({ type: 'refused', code, msg }); this.#clearSequence(`refused: ${code}`); throw new SafetyError(code, msg, details); };
     // D-056 AT-2: an operator GO is consumed by the next start ABOVE the attestation level, even one refused below
     const op = this.#att.operator;
@@ -1220,9 +1276,9 @@ export class SafetyGovernor {
       if (ctx.maxOutChannels !== undefined && out >= ctx.maxOutChannels) fail('channel-missing', `device has no output ${out + 1}`);
       const declared = ref.levelDbfsRms[out];
       if (typeof declared !== 'number' || !Number.isFinite(declared)) fail('level-missing', `no declared level for output ${out + 1}`);
-      if (declared > P.capDbfsRms + 1e-9) fail('level-above-cap', `declared ${declared} dBFS RMS > cap ${P.capDbfsRms}`, { requested: declared, cap: P.capDbfsRms });
-      if (this.#blackBox(out) && declared > BLACK_BOX_CAP_DBFS + 1e-9)
-        fail('black-box-cap', `output ${out + 1} has no speaker description: at most ${BLACK_BOX_CAP_DBFS} dBFS RMS until it is described (BB-1)`, { requested: declared, cap: BLACK_BOX_CAP_DBFS, out });
+      if (declared > capEff + 1e-9) fail('level-above-cap', `declared ${declared} dBFS RMS > cap ${capEff}`, { requested: declared, cap: capEff });
+      if (this.#blackBox(out) && declared > this.#blackBoxCapDbfs() + 1e-9)
+        fail('black-box-cap', `output ${out + 1} has no speaker description: at most ${this.#blackBoxCapDbfs()} dBFS RMS until it is described (BB-1)`, { requested: declared, cap: this.#blackBoxCapDbfs(), out });
       // BUG-095 (B): a plan output is the governor's own layout (built here from the plan, nothing materialised): scanned
       // from its period (scanSegmented ≡ scanBuffer of the stream it plays); anything else → the full scan
       const layOk = !!lay;
@@ -1233,12 +1289,12 @@ export class SafetyGovernor {
         if (Number.isNaN(sc.peak)) fail('program', 'non-finite sample');
         const peak = sc.peak;
         peaks.set(out, peak);
-        const peakDb = 20 * Math.log10(Math.max(peak, 1e-300)), peakLim = Math.min(P.capDbfsRms + PEAK_CREST_DB, PEAK_LIMIT_DBFS, declared + CREST_LIMIT_DB);
+        const peakDb = 20 * Math.log10(Math.max(peak, 1e-300)), peakLim = peakBoundDbfs(capEff, declared);
         if (peakDb > peakLim) fail('peak', `buffer ${out + 1}: peak ${peakDb.toFixed(2)} dBFS > ${peakLim.toFixed(2)}`);
         // SP-3 RMS: max over sliding windows between the fades
         const worst = sc.worstRmsDbfs;
-        if (worst > declared + TOL_DB || worst > P.capDbfsRms + TOL_DB)
-          fail('level-above-cap', `buffer ${out + 1}: RMS ${worst.toFixed(3)} dBFS > declared ${declared} / cap ${P.capDbfsRms}`, { requested: worst, cap: P.capDbfsRms });
+        if (worst > declared + TOL_DB || worst > capEff + TOL_DB)
+          fail('level-above-cap', `buffer ${out + 1}: RMS ${worst.toFixed(3)} dBFS > declared ${declared} / cap ${capEff}`, { requested: worst, cap: capEff });
       }
       // SP-8 / E-12a: signal shape on a steady period with the governor's own FFT (own copy, never the generator's X)
       const L = ref.periodSamples;
@@ -1294,13 +1350,14 @@ export class SafetyGovernor {
     fin.chainAttestation = chainAttestation;
     fin.warnings = this.#driverLimits(fin.levelDbfsRms, chainAttestation, fail);   // SAFE-2: min(cap, the driver's own limit)
     fin.expectedPeak = peakLimitFrom(Math.max(0, ...peaks.values()));    // E90-1: the gate's per-program output-peak limit (the same scans)
-    this.#emit({ type: 'checked', signalType: fin.signalType, outs: [...(fin.layouts ?? fin.buffers).keys()], rampMode: this.rampMode,
+    this.#emit({ type: 'checked', signalType: fin.signalType, outs: [...(fin.layouts ?? fin.buffers).keys()], rampMode: this.rampMode, overrides: this.activeOverrides(),
                  startDb: fin.envelope ? fin.envelope.startDb : 0, preambleFrames: fin.preambleFrames, chainAttestation });
     // SP-9: the adapter schedules ONLY this object (regenerated by the governor), never the caller's program
     // BUG-095 (B): a layout program keeps its layouts (what the player plays) and a buffers VIEW of them (keys; values only on read)
     const checked = Object.freeze({ ...fin, ...(fin.layouts ? { layouts: new ReadonlyBuffers(fin.layouts), buffers: new LayoutBuffers(fin.layouts) } : { buffers: new ReadonlyBuffers(fin.buffers) }),
                            fade: Object.freeze({ ...fin.fade }),
-                           levelDbfsRms: Object.freeze({ ...fin.levelDbfsRms }), provenance: Object.freeze({ ...fin.provenance }), rampMode: this.rampMode, checked: true });
+                           levelDbfsRms: Object.freeze({ ...fin.levelDbfsRms }), provenance: Object.freeze({ ...fin.provenance }), rampMode: this.rampMode,
+                           overrides: this.activeOverrides(), capDbfsRms: capEff, checked: true });   // D-064 §16.3: what it was checked under
     this.#issued.add(checked);
     return checked;
   }
@@ -1345,7 +1402,7 @@ export class SafetyGovernor {
     const startDb = this.#allowedStartDb(ref.levelDbfsRms, ctx, pv?.kind);
     if (startDb >= -1e-9) return { ...ref, preambleFrames: 0, envelope: null };
     const H = Math.round((pv.preHoldS ?? 0) * fs), R = rampFrames(-startDb, fs), P = F + H + R;
-    const maxP = maxPreambleS(this.#policy);
+    const maxP = maxPreambleS(this.#policy, this.effectiveCapDbfs());   // D-064: the ramp may climb to the effective cap
     if (P > Math.round(maxP * fs)) fail('duration', `the ramp preamble would be ${(P / fs).toFixed(1)} s > ${maxP.toFixed(1)} s`);
     const n = ref.playFrames, N = n + P;
     const tot = totalDurationIssue(n, P, fs);
@@ -1421,9 +1478,9 @@ export class SafetyGovernor {
     if (Number.isNaN(sc.peak)) fail('program', 'non-finite sample');
     const peak = sc.peak;
     peaks?.set(out, peak);
-    if (20 * Math.log10(Math.max(peak, 1e-300)) > Math.min(this.#policy.capDbfsRms + PEAK_CREST_DB, PEAK_LIMIT_DBFS, declared + CREST_LIMIT_DB)) fail('peak', `buffer ${out + 1} with preamble: peak too high`);
+    if (20 * Math.log10(Math.max(peak, 1e-300)) > peakBoundDbfs(this.effectiveCapDbfs(), declared)) fail('peak', `buffer ${out + 1} with preamble: peak too high`);
     const worst = sc.worstRmsDbfs;
-    if (worst > declared + TOL_DB || worst > this.#policy.capDbfsRms + TOL_DB) fail('level-above-cap', `buffer ${out + 1} with preamble: RMS ${worst.toFixed(3)} dBFS > declared ${declared}`, { requested: worst, cap: this.#policy.capDbfsRms });
+    if (worst > declared + TOL_DB || worst > this.effectiveCapDbfs() + TOL_DB) fail('level-above-cap', `buffer ${out + 1} with preamble: RMS ${worst.toFixed(3)} dBFS > declared ${declared}`, { requested: worst, cap: this.effectiveCapDbfs() });
   }
 
   /** Preview (not periodic): the envelope ramps over the START of the rendered buffer (no preamble, RA-5). */
