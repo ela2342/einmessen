@@ -10,6 +10,30 @@ import { parseMicCal } from '../../../src/engine/cal.js';
 export const WEIGHTINGS = Object.freeze(['A', 'C', 'Z']);
 export const TIMES = Object.freeze(['S', 'F']);
 export const SERIES = Object.freeze(WEIGHTINGS.flatMap((w) => TIMES.map((t) => `${w}${t}`)));   // 'AS', 'AF', …
+// E-61d: the REW-compatible wide Z (weighting 'Zwide'), shown next to REW's Z for a like-for-like comparison. Only on the
+// cal-shaped core (Z wide differs from Z only through the cal shape); the analysis ignores these series.
+export const WIDE_SERIES = Object.freeze(TIMES.map((t) => `Zw${t}`));   // 'ZwS', 'ZwF'
+export const LEQ_WINDOW_S = 30;
+
+/** Leq over the last windowS from cumulative (time, Leq dB, count) samples: E = 10^(Leq/10)·count is the running energy,
+ *  so the window Leq is 10·log10(ΔE/Δcount) between the newest sample and the one ≥ windowS older. count: the meter's
+ *  sample count (einmessen) or REW's elapsedTime. null until the history spans windowS. */
+export class WindowLeq {
+  constructor(windowS = LEQ_WINDOW_S) { this.w = windowS; this.h = []; }
+  push(t, leqDb, count) {
+    if (!Number.isFinite(t) || !Number.isFinite(leqDb) || !(count > 0)) return;
+    const last = this.h[this.h.length - 1];
+    if (last && (count < last.c || t < last.t)) this.h = [];                     // a restart (REW Leq reset, new session)
+    this.h.push({ t, c: count, e: Math.pow(10, leqDb / 10) * count });
+    while (this.h.length > 2 && this.h[1].t <= t - this.w) this.h.shift();       // keep one sample at or before the window
+  }
+  value() {
+    const a = this.h[0], b = this.h[this.h.length - 1];
+    if (!a || b.t - a.t < this.w - 1e-9 || !(b.c > a.c)) return null;
+    const p = (b.e - a.e) / (b.c - a.c);
+    return p > 0 ? 10 * Math.log10(p) : null;
+  }
+}
 
 const r3 = (x) => (Number.isFinite(x) ? Math.round(x * 1000) / 1000 : null);
 
@@ -21,6 +45,7 @@ export class RigCore {
     this.on = new LiveCore({ fs, emit: (id, ev) => this.#onEmit('on', id, ev) });
     this.off = new LiveCore({ fs, emit: (id, ev) => this.#onEmit('off', id, ev) });
     for (const c of [this.on, this.off]) for (const s of SERIES) c.subscribe(s, { layer: 'slm', weighting: s[0], timeWeighting: s[1] });
+    for (const s of WIDE_SERIES) this.on.subscribe(s, { layer: 'slm', weighting: 'Zwide', timeWeighting: s[2] });
     this.on.setMicCal(this.micCal, input);                              // G on + the SPL offset (the app's path)
     const spl = this.on.spl ?? {};
     this.offset = Number.isFinite(spl.offsetDb) ? spl.offsetDb : null;
@@ -34,7 +59,9 @@ export class RigCore {
     const leq = g === 'on' && ev.spl ? ev.spl.leqDb : (this.offset !== null ? ev.leqDbfs + this.offset : ev.leqDbfs);
     // leq unrounded: the analysis differences the running Leq into 10 s windows (AE), which needs full precision
     this.records.push({ kind: 'em', g, s: id, at: ev.at, level: r3(level), leq: Number.isFinite(leq) ? leq : null, levelDbfs: r3(ev.levelDbfs),
-                        calShape: !!ev.calShape, dropped: ev.dropped || 0, wall: this.wall });
+                        calShape: !!ev.calShape, dropped: ev.dropped || 0, wall: this.wall,
+                        // the meter's sample count behind its running Leq (test tooling reads it: E = 10^(leq/10)·n)
+                        n: (g === 'on' ? this.on : this.off).subs.get(id)?.inst?.n ?? null });
   }
   /** One capture chunk. wallMs: the page's clock when the chunk arrived (performance.timeOrigin + now). */
   push(frame, data, wallMs = null) {
