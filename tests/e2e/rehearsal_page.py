@@ -300,6 +300,8 @@ def run_ladder(page):
     while time.time() - t0 < 600:
         assert_sim(page)
         phase = page.evaluate("() => document.querySelector('[data-testid=ladder]')?.dataset.phase || null")
+        if phase not in ("running", None) and time.time() - t0 > 5:
+            break                                                    # done: no Playwright queries in the frame that ends it
         pause = tid(page, "chain-pause")
         if pause.count() and pause.first.is_visible():
             chk = tid(page, "chain-pause-check")
@@ -310,9 +312,14 @@ def run_ladder(page):
             cont = tid(page, "chain-pause-continue")
             if cont.count() and cont.first.is_visible() and cont.first.is_enabled():
                 cont.first.click()
-        if phase not in ("running", None) and time.time() - t0 > 5:
-            break
         page.wait_for_timeout(500)
+    # team-lead / worker-live (profiled ladder-end trip): the harness's own queries right at phase 'done' (Playwright's
+    # computeBox / text matching plus a MinorGC) extended the page's no-yield chain past 200 ms in 1 of 2 traces. Let the
+    # page yield first: one animation frame, then an idle callback (≤ 300 ms), then 100 ms. Test-side only: the heartbeat
+    # still counts the app's own chain. The reads below use data-testid / CSS selectors, no text matching.
+    page.evaluate("""() => new Promise((r) => requestAnimationFrame(() => (window.requestIdleCallback
+        ? requestIdleCallback(() => r(), { timeout: 300 }) : setTimeout(r, 100))))""")
+    page.wait_for_timeout(100)
     rows = page.evaluate("() => [...document.querySelectorAll('[data-testid^=ladder-verdict-]')].map((e) => [e.dataset.testid, e.innerText])")
     err = tid(page, "ladder-error")
     err_t = err.first.inner_text() if err.count() else ""
