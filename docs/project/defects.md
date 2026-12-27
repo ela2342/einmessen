@@ -2275,3 +2275,18 @@ Critical and high defects block DoD.
 **Fix:** regenerate `src/contracts/golden/measurement-cont.json` deliberately, with a diff review (every changed value is explained by the estimator work, not by a behaviour change).
 
 **Tests:** the golden test passes against the regenerated file; the diff review is named in the commit.
+
+## BUG-140: `tests/test_hash.sh` uses a shared /tmp path, so two runs on the same hash delete each other's checkout (2026-12-27)
+
+**Severity:** low (a tooling defect: one run's cleanup deleted the QE's checkout in the middle of a gate)
+**Status:** open (the QE has worked around it with `/tmp/qe-harness-<hash>`)
+**Found in:** `tests/test_hash.sh`: it checks out into `/tmp/einmessen-test-<hash>` and removes the directory afterwards. Two agents testing the same hash share that path
+**Affects:** every test run through `tests/test_hash.sh` (the clean-checkout rule for tests); the QE's gates
+**Found by:** the QE, 2026-12-27 about 01:20Z on `c8c3d7a` ("not a git repository" in the middle of a gate), via team-lead
+**Owner:** the QE, or whoever owns `tests/test_hash.sh`
+
+**Description:** one run's cleanup deleted the QE's checkout mid-gate, because both runs used the same path for the same hash.
+
+**Fix:** make the path unique per run (for example `mktemp -d` with the hash in the name), and only remove what that run created.
+
+**Tests:** two concurrent runs of `tests/test_hash.sh` on the same hash do not interfere; the cleanup removes only its own directory.
