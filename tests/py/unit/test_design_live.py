@@ -30,8 +30,9 @@ def need():
 class Crossover(unittest.TestCase):
     def test_minphase_lr4_sums_to_allpass(self):
         """F-44.1 / F-32: |HP_min + LP_min| = 1 ± 0.01 dB over 10 Hz–20 kHz; both minimum phase (≤ −100 dB before t=0)."""
-        g = make_grid(c.reference_preset("live"), 48000)
-        hp, lp = crossover.lr_zero_phase(g.f, 200.0, 4)
+        p = c.neutral_preset("live")                                      # synthetic: neutral 120 Hz (BUG-079)
+        g = make_grid(p, 48000)
+        hp, lp = crossover.lr_zero_phase(g.f, float(p["crossover"]["fcHz"]), 4)
         HP, LP = correction.minphase(hp, g.n), correction.minphase(lp, g.n)
         sel = (g.f >= 10) & (g.f <= 20000)
         dev = float(np.max(abs(20 * np.log10(abs(HP + LP)[sel]))))

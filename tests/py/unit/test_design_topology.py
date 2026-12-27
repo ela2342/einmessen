@@ -2,7 +2,7 @@
 
     nix develop ~/hacks/rew-api --command python3 -I tests/py/unit/test_design_topology.py -v
 
-A8 gate: the reference topology from tests/fixtures/rew-reference-topology.json reproduces FIR_EA_* / FIR_EA0_* bit-exactly
+A8 gate: the reference topology from tests/fixtures/private/rew-reference-topology.json (git-ignored) reproduces FIR_EA_* / FIR_EA0_* bit-exactly
 (float32 taps identical to the WAVs), with the reference bands given explicitly per driver (design-spec F-81: "A8 uses the
 explicit owner values"). Further cases use the analytic sim room from test_design_rates (3-way, shared sub for L/R/C,
 mains only, route gains).
@@ -16,10 +16,27 @@ import design_testlib as c  # noqa: E402
 import einmessen_design as ed  # noqa: E402
 from einmessen_design import topology  # noqa: E402
 
-GOLDEN = os.path.join(c.REPO, "tests", "fixtures", "rew-reference-topology.json")
-REFERENCE_BANDS = {"correction": {"drv-tops-l": [150, 12000], "drv-tops-r": [150, 12000], "drv-sub": [30, 250]},
-               "level": {"drv-tops-l": [250, 10000], "drv-tops-r": [250, 10000], "drv-sub": [32, 180]}}
-WAV_ROLE = {"drv-tops-l": ("tops", 0), "drv-tops-r": ("tops", 1), "drv-sub": ("sub", 0)}
+GOLDEN = os.path.join(c.PRIVATE, "rew-reference-topology.json")    # her rig's topology: private, local only
+# The synthetic cases (Plan, SimCases, ArchitectRules, HfAlignment) run on NEUTRAL public values: the contracts' example
+# topology (drv-1/2/3, xo-1 at 120 Hz, hp-1 at 30 Hz) with c.neutral_preset / c.neutral_bands, so they run in CI.
+# Only the bit-exact A8 reproduction uses the owner's private topology and parameter set (BUG-079, team lead 2026-12-27).
+NEUTRAL_BANDS = c.neutral_bands()
+
+
+def reference_bands(topo):
+    """The A8 per-driver bands: the private parameter set's per-kind bands, per driver of the private topology."""
+    p = c.reference_preset("dj")
+    return {w: {d["id"]: list(p[w]["bandsHz"]["sub" if d.get("way") == "sub" else "main"]) for d in topo["drivers"]}
+            for w in ("correction", "level")}
+
+
+def wav_role(topo, driver):
+    """Which column of the rew-api reference WAVs holds a driver: the sub file for the sub, else the mains file by output."""
+    d = next(x for x in topo["drivers"] if x["id"] == driver)
+    if d.get("way") == "sub":
+        return "sub", 0
+    mains = sorted(x["out"] for x in topo["drivers"] if x.get("way") != "sub")
+    return "tops", mains.index(d["out"])
 
 
 def resolve_phases(t, preset):
@@ -35,8 +52,20 @@ def resolve_phases(t, preset):
     return t
 
 
+def resolve_phases_neutral(t, preset):
+    """resolve_phases with the neutral preset's variant phases (the synthetic cases)."""
+    t = copy.deepcopy(t)
+    p = c.neutral_preset(preset)
+    for e in t["edges"]:
+        if e["kind"] == "crossover":
+            e["phase"] = p["crossover"]["phase"]
+        elif e["kind"] == "protect-hp":
+            e["phase"] = p["subHighpass"]["phase"]
+    return t
+
+
 def reference_topology(variant):
-    c.require(GOLDEN)
+    c.require_private(GOLDEN)
     with open(GOLDEN, encoding="utf-8") as fh:
         t = json.load(fh)
     return resolve_phases(t, {"EA": "dj", "EA0": "dj-lowlatency"}[variant])
@@ -45,21 +74,23 @@ def reference_topology(variant):
 def reference_params(variant):
     p = c.params_for(variant)
     p["topology"] = reference_topology(variant)
+    rb = reference_bands(p["topology"])
     for which in ("correction", "level"):
-        p[which]["bandsHz"] = dict(p[which]["bandsHz"], **REFERENCE_BANDS[which])
+        p[which]["bandsHz"] = dict(p[which]["bandsHz"], **rb[which])
     return p
 
 
 class ReferenceA8(unittest.TestCase):
     def check(self, variant):
         c.require(c.NEW_NPZ, c.OLD_NPZ, c.CAL, *c.WAV[variant])
-        res = ed.design(list(c.measurements("new")), reference_params(variant), c.cal())
+        rp = reference_params(variant)
+        res = ed.design(list(c.measurements("new")), rp, c.cal())
         legacy = c.einmessen_result(variant)
         _, t = c.read_wav_f32(c.WAV[variant][0])
         _, s = c.read_wav_f32(c.WAV[variant][1])
         wav = {"tops": t, "sub": s}
         for flt in res["filters"]:
-            grp, col = WAV_ROLE[flt["driver"]]
+            grp, col = wav_role(rp["topology"], flt["driver"])
             self.assertTrue(np.array_equal(flt["taps"], wav[grp][:, col]), f"{variant} {flt['driver']}: not bit-exact")
         self.assertEqual(res["alignment"]["subDelaySamples"], legacy["alignment"]["subDelaySamples"])
         self.assertEqual(res["alignment"]["polarity"], legacy["alignment"]["polarity"])
@@ -86,17 +117,18 @@ class ReferenceA8(unittest.TestCase):
 
 class Plan(unittest.TestCase):
     def test_reference_structure(self):
-        p = topology.Plan(reference_topology("EA"))
+        """two mains + a shared sub (the example topology): one component; the sub aligned to both mains at the crossover."""
+        p = topology.Plan(c.neutral_topology())
         self.assertEqual(len(p.components), 1)
-        self.assertEqual(sorted(p.components[0]["drivers"]), ["drv-sub", "drv-tops-l", "drv-tops-r"])
-        self.assertEqual(p.kind("drv-sub"), "sub")
-        self.assertEqual(p.kind("drv-tops-l"), "main")
+        self.assertEqual(sorted(p.components[0]["drivers"]), ["drv-1", "drv-2", "drv-3"])
+        self.assertEqual(p.kind("drv-3"), "sub")
+        self.assertEqual(p.kind("drv-1"), "main")
         chain = p.alignment_chain(p.components[0])
         self.assertEqual([(d, [(i, n, e["id"]) for i, n, e in links]) for d, links in chain],
-                         [("drv-sub", [("in-L", "drv-tops-l", "xo-200"), ("in-R", "drv-tops-r", "xo-200")])])
+                         [("drv-3", [("in-L", "drv-1", "xo-1"), ("in-R", "drv-2", "xo-1")])])
 
     def test_legacy_equivalent(self):
-        t = topology.from_legacy(c.reference_preset("dj"))
+        t = topology.from_legacy(c.neutral_preset("dj"))
         self.assertEqual([r["input"] + ">" + r["driver"] for r in t["routes"]], ["L>L", "R>R", "L>Sub", "R>Sub"])
 
     def test_three_way_and_two_components(self):
@@ -125,15 +157,16 @@ class SimCases(unittest.TestCase):
         cls.tr = tr
 
     def base(self):
-        p = c.reference_preset("dj-lowlatency")
+        p = c.neutral_preset("dj-lowlatency")
         p["allowUncalibrated"] = True
         p["phaseCorrection"]["modelSource"] = "self"
         return p
 
     def reference_like(self, gains=(0, 0)):
-        t = copy.deepcopy(reference_topology("EA0"))
+        """the example topology (≡ the neutral legacy channels), phases as the dj-lowlatency variant resolves them."""
+        t = resolve_phases_neutral(c.neutral_topology(), "dj-lowlatency")
         for r in t["routes"]:
-            if r["driver"] == "drv-sub":
+            if r["driver"] == "drv-3":
                 r["gainDb"] = gains[0] if r["input"] == "in-L" else gains[1]
         return t
 
@@ -142,7 +175,7 @@ class SimCases(unittest.TestCase):
         p["topology"] = t
         if bands:
             for which in ("correction", "level"):
-                p[which]["bandsHz"] = dict(p[which]["bandsHz"], **{k: v for k, v in REFERENCE_BANDS[which].items()
+                p[which]["bandsHz"] = dict(p[which]["bandsHz"], **{k: v for k, v in NEUTRAL_BANDS[which].items()
                                                                   if any(d["id"] == k for d in t["drivers"])})
         return ed.design(self.tr.room(48000), p, None, internal=True)
 
@@ -157,23 +190,24 @@ class SimCases(unittest.TestCase):
         b = self.run_t(self.reference_like((-6, -6)))
         pa, pb = a["curves"]["predicted"]["MLP"]["in-L"], b["curves"]["predicted"]["MLP"]["in-L"]
         fl = a["_internal"]["grid"].fl
-        lo = (fl > 40) & (fl < 80)                                           # sub-only region: −6 dB route gain
+        # sub-only region: below fc/2 the mains are ≥ 24 dB down (LR4 HP at fc/2 = −24.6 dB, plus the room's own 70 Hz
+        # HP), so the sub route's −6 dB shows as −6 dB in the sum (with the owner's 200 Hz this was 40–80 Hz)
+        fc = c.neutral_preset("dj")["crossover"]["fcHz"]
+        lo = (fl > 40) & (fl < fc / 2)
         self.assertAlmostEqual(float(np.median(pa[lo] - pb[lo])), 6.0, delta=0.3)
         self.assertNotEqual(a["alignment"]["pairs"][0]["lossDb"], b["alignment"]["pairs"][0]["lossDb"])
         self.assertIn("in-L·10^(-6/20)", b["routing"]["summing"][0]["statement"])
 
     def test_shared_sub_three_inputs(self):
         t = self.reference_like()
-        t["inputs"].append({"id": "in-C", "name": "C", "refDriver": "drv-tops-c"})
-        t["drivers"].insert(2, {"id": "drv-tops-c", "name": "Tops C", "out": 1, "band": {"low": "xo-200", "high": None},
-                                "trimDb": 0, "group": "tops"})
-        t["routes"] += [{"input": "in-C", "driver": "drv-tops-c", "gainDb": 0},
-                        {"input": "in-C", "driver": "drv-sub", "gainDb": 0}]
-        p_bands = dict(REFERENCE_BANDS)
+        t["inputs"].append({"id": "in-C", "name": "C", "refDriver": "drv-c"})
+        t["drivers"].insert(2, {"id": "drv-c", "name": "Centre", "out": 1, "way": "full", "band": {"low": "xo-1", "high": None},
+                                "trimDb": 0, "group": "Mains"})
+        t["routes"] += [{"input": "in-C", "driver": "drv-c", "gainDb": 0},
+                        {"input": "in-C", "driver": "drv-3", "gainDb": 0}]
         p = self.base(); p["topology"] = t
         for which in ("correction", "level"):
-            p[which]["bandsHz"] = dict(p[which]["bandsHz"], **p_bands[which],
-                                       **{"drv-tops-c": REFERENCE_BANDS[which]["drv-tops-r"]})
+            p[which]["bandsHz"] = dict(p[which]["bandsHz"], **c.neutral_bands(t)[which])
         res = ed.design(self.tr.room(48000), p, None)        # C reuses output 1's measurement (same box position)
         pr = res["alignment"]["pairs"]
         self.assertEqual(sorted(pr[0]["inputs"]), ["in-C", "in-L", "in-R"])
@@ -188,8 +222,8 @@ class SimCases(unittest.TestCase):
                                      {"input": "in-R", "driver": "dr", "gainDb": 0}], "timingRefDriver": "dl"}
         p = self.base(); p["topology"] = t
         for which in ("correction", "level"):
-            p[which]["bandsHz"] = dict(p[which]["bandsHz"], dl=REFERENCE_BANDS[which]["drv-tops-l"],
-                                       dr=REFERENCE_BANDS[which]["drv-tops-r"])
+            p[which]["bandsHz"] = dict(p[which]["bandsHz"], dl=NEUTRAL_BANDS[which]["drv-1"],
+                                       dr=NEUTRAL_BANDS[which]["drv-2"])
         res = ed.design(self.tr.room(48000), p, None)
         self.assertIsNone(res["alignment"])
         self.assertEqual(len(res["level"]["components"]), 1)                # no edges: ONE component (D-065, AE)
@@ -197,12 +231,12 @@ class SimCases(unittest.TestCase):
         self.assertTrue(res["checks"]["cutOnlyPass"])
 
     def test_live_offset_per_component(self):
-        t = resolve_phases(reference_topology("EA"), "live")
-        p = c.reference_preset("live"); p["allowUncalibrated"] = True; p["topology"] = t
+        t = resolve_phases_neutral(c.neutral_topology(), "live")
+        p = c.neutral_preset("live"); p["allowUncalibrated"] = True; p["topology"] = t
         for which in ("correction", "level"):
-            p[which]["bandsHz"] = dict(p[which]["bandsHz"], **REFERENCE_BANDS[which])
+            p[which]["bandsHz"] = dict(p[which]["bandsHz"], **NEUTRAL_BANDS[which])
         res = ed.design(self.tr.room(48000), p, None)
-        legacy = ed.design(self.tr.room(48000), dict(c.reference_preset("live"), allowUncalibrated=True), None)
+        legacy = ed.design(self.tr.room(48000), dict(c.neutral_preset("live"), allowUncalibrated=True), None)
         for fa, fb in zip(res["filters"], legacy["filters"]):
             np.testing.assert_array_equal(fa["taps"], fb["taps"])
             self.assertEqual(fa["extraDelaySamples"], fb["extraDelaySamples"])
@@ -214,15 +248,15 @@ class ArchitectRules(unittest.TestCase):
 
     def test_topology_as_given_with_guards(self):
         from einmessen_design.topology import resolve
-        p = c.reference_preset("live"); p["topology"] = reference_topology("EA")       # edges zero-phase, variant minimum
+        p = c.neutral_preset("live"); p["topology"] = c.neutral_topology()   # edges zero-phase, variant minimum
         plan = resolve(p)
-        self.assertEqual({e["id"]: e["phase"] for e in plan.edges.values()}, {"xo-200": "zero", "hp-22": "zero"})
+        self.assertEqual({e["id"]: e["phase"] for e in plan.edges.values()}, {"xo-1": "zero", "hp-1": "zero"})
         self.assertEqual(sorted(w.split(":")[0] for w in plan.warnings), ["phase-mismatch", "phase-mismatch"])
-        p["topology"] = resolve_phases(p["topology"], "live")
+        p["topology"] = resolve_phases_neutral(p["topology"], "live")
         self.assertEqual(resolve(p).warnings, [])
-        p["crossover"] = dict(p["crossover"], fcHz=250)
+        p["crossover"] = dict(p["crossover"], fcHz=150)                     # a legacy fc that differs from the topology's
         self.assertTrue(any(w.startswith("legacy-xo-ignored") for w in resolve(p).warnings))
-        self.assertEqual(resolve(p).edges["xo-200"]["fcHz"], 200)          # topology fc is authoritative
+        self.assertEqual(resolve(p).edges["xo-1"]["fcHz"], 120)            # topology fc is authoritative
 
     def test_driver_id_matching(self):
         c.require(c.NEW_NPZ, c.OLD_NPZ, c.CAL)
@@ -356,7 +390,7 @@ class HfAlignment(unittest.TestCase):
              "edges": [{"id": "x", "kind": "crossover", "fcHz": 2500, "type": "lr", "order": 4, "phase": "zero"}],
              "routes": [{"input": "A", "driver": "lo", "gainDb": 0}, {"input": "A", "driver": "hi", "gainDb": 0}],
              "timingRefDriver": "lo"}
-        p = c.reference_preset("dj-lowlatency"); p["allowUncalibrated"] = True; p["topology"] = t
+        p = c.neutral_preset("dj-lowlatency"); p["allowUncalibrated"] = True; p["topology"] = t
         p["phaseCorrection"]["modelSource"] = "self"
         for which in ("correction", "level"):
             p[which]["bandsHz"] = dict(p[which]["bandsHz"], lo=[150, 3000], hi=[2000, 12000])

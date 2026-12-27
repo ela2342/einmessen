@@ -33,13 +33,14 @@ class NoRigInPresets(unittest.TestCase):
             self.assertNotIn(rig, raw)
 
     def test_src_never_references_the_rig_fixture(self):
-        """The rig values of the A8 / REW regression live only in tests/py/unit/rew_reference_params.json (team-lead
-        ruling 2026-12-24): nothing under src/ may name (and so load) the fixture; the presets must not contain its
-        rig values (test_presets_have_no_rig_values)."""
-        fixture = os.path.join(c.HERE, "rew_reference_params.json")
-        with open(fixture, encoding="utf-8") as fh:
-            ref = json.load(fh)
-        self.assertEqual((ref["crossover"]["fcHz"], ref["subHighpass"]["fcHz"]), (200, 22))   # A8 needs exactly these
+        """The rig values of the A8 / REW regression live only in the private tests/fixtures/private/rew_reference_params.json
+        (team-lead rulings 2026-12-24 and 2026-12-27): nothing under src/ may name (and so load) the fixture; the presets
+        must not contain its rig values (test_presets_have_no_rig_values). The src scan runs everywhere; the fixture's
+        own values are checked only where the private copy exists."""
+        if os.path.exists(c.REFERENCE_PARAMS):
+            with open(c.REFERENCE_PARAMS, encoding="utf-8") as fh:
+                ref = json.load(fh)
+            self.assertEqual((ref["crossover"]["fcHz"], ref["subHighpass"]["fcHz"]), (200, 22))   # A8 needs exactly these
         hits = []
         for root, dirs, files in os.walk(os.path.join(c.REPO, "src")):
             dirs[:] = [d for d in dirs if d != "__pycache__"]
