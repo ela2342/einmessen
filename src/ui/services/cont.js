@@ -54,7 +54,7 @@ export function createContService({ store, audio, getEngine, getLadder, getLive,
     const outs = outsOf();
     const why = blockReason(outs);
     if (why) return { ok: false, reason: why };
-    if (sess) return { ok: false, reason: 'A continuous take is already running.' };
+    if (sess) return { ok: false, reason: '✕ Not started: a continuous take is already running. Finish it, or press STOP to end it.' };
     const gen = audio.stopGeneration;   // a STOP while the start is being prepared cancels it (the existing rule, as the live TF)
     const pend = get().measure?.phase === 'review' ? get().measure.pendingResult : null;
     if (pend && measure && measure.keep) await measure.keep({ pendingHint: true });   // v1.192: a pending take never blocks
@@ -71,7 +71,7 @@ export function createContService({ store, audio, getEngine, getLadder, getLive,
     if (gen !== undefined && gen !== audio.stopGeneration) return { ok: false, reason: 'Stopped before it started.' };
     const again = blockReason(outs);   // the same start rules, re-checked after the asynchronous preparation
     if (again) return { ok: false, reason: again };
-    if (sess) return { ok: false, reason: 'A continuous take is already running.' };
+    if (sess) return { ok: false, reason: '✕ Not started: a continuous take is already running. Finish it, or press STOP to end it.' };
     try { sess = eng.startContinuous({ adapter: audio.adapter.raw, ladder: getLadder().handle, plan, durationS: CONT_FIRST_CHUNK_S, record }); }
     catch (e) { sess = null; return { ok: false, reason: safetyCodeText(e.code, e) || e.message, code: e.code }; }
     const my = sess, names = new Map(get().session.setup.channels.map((c) => [c.out, c.name]));
