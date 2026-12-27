@@ -64,6 +64,11 @@ async function take(materialiseLayouts, firstS) {
     });
     const until = chunkEnd + 2 * fs;
     await new Promise((r) => { const t = () => (a.nowFrame() >= until && caps.every((c) => c.done()) ? r() : setTimeout(t, 10)); t(); });
+    // the live stream renders behind the clock on a slow runner (CI 52173614197: 3329 frames had arrived): wait until it
+    // has delivered the whole compared span (bounded; the comparison below then asserts the coverage)
+    const liveEnd = () => { let e = 0; for (const [f, d] of live) e = Math.max(e, f + d.length); return e; };
+    const t0 = Date.now();
+    await new Promise((r) => { const t = () => (liveEnd() >= until || Date.now() - t0 > 60000 ? r() : setTimeout(t, 20)); t(); });
     const samples = [];
     for (const f of [s0 + 100, s0 + LAZY_FILL_FRAMES + 3, chunkEnd - 1, chunkEnd, chunkEnd + 1, chunkEnd + 777]) for (const o of [0, 1, 2]) samples.push(a.outputSample(o, f));
     s.stop();
