@@ -287,7 +287,18 @@ export function createLadderService({ store, audio, getEngine, planFor }) {
     // result's store sets + render, the layout) and the gate's main-thread heartbeat missed. Yield once, so a due heartbeat
     // runs before the result is handled. The output has already ended (handle.end above); until the result is stored, `cur`
     // is null, so a start in that moment is refused ("run the level ladder first"), never allowed.
+    // AD: what can change during the hop is re-checked afterwards; a changed audio session, store session or a new run
+    // never gets this result stored as valid (the old synchronous code could not reach these states)
+    const token0 = audio.adapter.raw ? audio.adapter.raw.sessionToken : undefined, sid0 = get().session?.id ?? null;
     await new Promise((r) => setTimeout(r, 0));
+    if (ctl !== null && ctl !== myCtl) return { ok: false, reason: 'A new level ladder started.', code: 'superseded' };   // the new run owns the state
+    const raw1 = audio.adapter.raw;
+    const changedBy = get().audio?.status !== 'open' || !raw1 || raw1.sessionToken !== token0 ? 'audio closed' : (get().session?.id ?? null) !== sid0 ? 'session changed' : null;
+    if (changedBy === 'session changed') {   // another session is open now: nothing of this ladder is written into it
+      cur = null;
+      setL(() => ({ phase: 'idle' }));
+      return { ok: false, reason: 'The session changed before the ladder result was stored.', code: 'session-changed' };
+    }
     // E-70c: per-channel verdicts, non-stopping warnings and reset comparisons, for the result display (plain data)
     // v1.52: the confirmed level per channel (the level the ladder stopped at) comes from the plain summary
     const confirmedOf = (o) => { const c = res.summary && res.summary.channels ? res.summary.channels[o] : null; return c && Number.isFinite(c.confirmedDbfs) ? c.confirmedDbfs : null; };
@@ -296,12 +307,16 @@ export function createLadderService({ store, audio, getEngine, planFor }) {
       micCheck: res.micCheck && typeof res.micCheck === 'object' ? { ...res.micCheck } : null };   // GOAL (2)
     if (res.ok) {
       const raw = audio.adapter.raw;
-      cur = { handle: res.handle, token: raw.sessionToken, policy: raw.governor && raw.governor.policy, summary: res.summary, atMs: Date.now() };
-      // the summary is the reference for the next session (AE); never accepted back as a handle
-      store.set((st) => (st.session ? { ...st, session: { ...st.session, setup: { ...st.session.setup, levelLadder: { ...res.summary, at: new Date(cur.atMs).toISOString() } } } } : st));
-      // AE Q1 / ux-spec v1.64–v1.65 §5.6: when a channel would play above what the ladder confirmed (E-90 early stop),
-      // set each channel's confirmed level automatically (lower only; a lower level the user set stays)
-      const levels = applyConfirmed(outs);
+      cur = { handle: res.handle, token: token0, policy: raw && raw.governor && raw.governor.policy, summary: res.summary, atMs: Date.now() };
+      let levels = null;
+      if (changedBy) invalidate(changedBy);   // audio closed meanwhile: shown, but stale, as if it had closed right after
+      else {
+        // the summary is the reference for the next session (AE); never accepted back as a handle
+        store.set((st) => (st.session ? { ...st, session: { ...st.session, setup: { ...st.session.setup, levelLadder: { ...res.summary, at: new Date(cur.atMs).toISOString() } } } } : st));
+        // AE Q1 / ux-spec v1.64–v1.65 §5.6: when a channel would play above what the ladder confirmed (E-90 early stop),
+        // set each channel's confirmed level automatically (lower only; a lower level the user set stays)
+        levels = applyConfirmed(outs);
+      }
       setL((l) => ({ ...l, phase: 'done', result, levels, rows: Object.fromEntries(Object.entries(l.rows).map(([o, r]) => [o, { ...r, status: 'ok' }])), current: null, ramp: null,
         joint: l.joint ? { ...l.joint, status: 'ok' } : (outs.length > 1 ? { status: 'ok' } : null) }));
       return { ok: true };

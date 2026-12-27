@@ -141,6 +141,7 @@ export function shortWhat(w) {
 export function ladderValidity(cur, raw, plan) {
   if (!cur || !cur.handle) return { state: 'none' };
   if (cur.invalidatedBy === 'watchdog') return { state: 'stale', what: 'acoustic watchdog tripped' };
+  if (cur.invalidatedBy === 'audio closed') return { state: 'stale', what: 'audio was reopened' };   // the ladder service's own close mark
   if (raw && raw.sessionToken !== undefined && raw.sessionToken !== cur.token) return { state: 'stale', what: 'audio was reopened' };
   const sum = cur.summary || {};
   if (raw && typeof raw.deviceKey === 'function' && sum.deviceKey && raw.deviceKey() !== sum.deviceKey) return { state: 'stale', what: 'audio device changed' };
