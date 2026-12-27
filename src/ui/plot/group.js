@@ -373,7 +373,9 @@ export class PlotGroup {
       p.initPending = true;
       p.u = new uPlot(opts, p.data, (u, init) => {
         p.el.appendChild(u.root);
-        raf(() => finishDeferredInit(p, u, init, (q) => this._syncSeries(q)));   // replays series, visibility and data (AD)
+        // replays series, visibility and data (AD). After the frame, as a task of its own (setTimeout 0): a due main-thread
+        // heartbeat runs between the previous task (layout) and this draw (worker-live ×4 on b0ba3d7: 47 + 55 ms back to back)
+        raf(() => setTimeout(() => finishDeferredInit(p, u, init, (q) => this._syncSeries(q)), 0));
       });
     } else p.u = new uPlot(opts, p.data, p.el);
     p.u.over.addEventListener('wheel', (e) => this._wheel(p, e), { passive: false });

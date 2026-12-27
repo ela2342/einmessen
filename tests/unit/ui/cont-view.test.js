@@ -143,6 +143,6 @@ test('BUG-141 (AD): the deferred first draw replays what changed while it waited
   assert.equal(finishDeferredInit(p2, {}, () => { throw new Error('must not run'); }, () => { throw new Error('must not run'); }), false);
   const fs = await import('node:fs');
   const g = fs.readFileSync(new URL('../../../src/ui/plot/group.js', import.meta.url), 'utf8');
-  assert.match(g, /raf\(\(\) => finishDeferredInit\(p, u, init, \(q\) => this\._syncSeries\(q\)\)\)/, 'group.js replays through _syncSeries');
+  assert.match(g, /raf\(\(\) => setTimeout\(\(\) => finishDeferredInit\(p, u, init, \(q\) => this\._syncSeries\(q\)\), 0\)\)/, 'group.js replays through _syncSeries, in its own task after the frame (heartbeat slot)');
   assert.match(g, /_syncSeries\(p\) \{\n\s+if \(p\.initPending\) return;/, 'skipped while pending, so the replay is the one place');
 });
