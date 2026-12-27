@@ -80,7 +80,8 @@ for (const firstS of [CONT_FIRST_CHUNK_MIN_S, CONT_FIRST_CHUNK_MIN_S + 2.5]) {
     assert.deepEqual(neu.samples, old.samples, 'output samples around the fill blocks and the chunk end: identical');
     assert.ok(neu.samples.some((v) => v !== 0), 'the samples carry signal');
     // the live stream starts at a wall-clock-dependent frame and adds its own noise: compared where both delivered, to a
-    // tolerance far below the signal (a frame read before it was filled would be ≈ the whole signal off)
+    // tolerance far below the signal (the 'ideal' room's −100 dBFS noise, two independent draws: |Δ| ≲ 3.5e-5) and far
+    // above the noise; a frame read before it was filled would be ≈ the whole signal off
     const rel = (m, f, i) => m.get(f)?.[i];
     let worst = 0, peak = 0, n = 0;
     for (const [f, d] of neu.live) for (let i = 0; i < d.length; i++) {
@@ -90,6 +91,6 @@ for (const firstS of [CONT_FIRST_CHUNK_MIN_S, CONT_FIRST_CHUNK_MIN_S + 2.5]) {
       const v = rel(old.live, fo, k - fo); worst = Math.max(worst, Math.abs(d[i] - v)); peak = Math.max(peak, Math.abs(v)); n++;
     }
     assert.ok(n > fs, `live frames compared: ${n}`);
-    assert.ok(peak > 0 && worst <= 1e-3 * peak, `live: max |Δ| ${worst.toExponential(2)} re peak ${peak.toExponential(2)}`);
+    assert.ok(peak > 0 && worst <= 5e-3 * peak, `live: max |Δ| ${worst.toExponential(2)} re peak ${peak.toExponential(2)}`);
   });
 }
