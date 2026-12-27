@@ -122,7 +122,53 @@ test('BUG-141 (×4: 135 ms plot build in the start click): the continuous plot b
   const fs = await import('node:fs');
   const g = fs.readFileSync(new URL('../../../src/ui/plot/group.js', import.meta.url), 'utf8');
   assert.match(g, /if \(!p\.u && this\.opts\.staggerBuild\) \{ this\._queueBuild\(p\); continue; \}/, 'first builds are queued');
-  assert.match(g, /if \(p2\) \{ this\._rebuild\(p2\); \}\n\s+if \(this\._buildQ\.length\) \{ this\._buildPending = true; raf\(step\); \}/, 'one build per animation frame');
+  assert.match(g, /if \(p2\) \{ this\._rebuild\(p2, \{ deferDraw: true \}\); \}\n\s+if \(this\._buildQ\.length\) \{ this\._buildPending = true; raf\(step\); \}/, 'one build per animation frame, its first draw in the next');
+  assert.match(g, /raf\(\(\) => raf\(step\)\)/, 'the first build waits one frame for the new view\'s layout');
+  assert.match(g, /new uPlot\(opts, p\.data, \(u, init\) => \{/, 'deferred first draw (uPlot init in the next frame)');
   const v = fs.readFileSync(new URL('../../../src/ui/components/cont-view.js', import.meta.url), 'utf8');
   assert.match(v, /staggerBuild=\$\{true\}/);
+});
+
+test('BUG-141 (AD): the deferred first draw replays what changed while it waited (series, legend visibility, data)', async () => {
+  const { finishDeferredInit } = await import('../../../src/ui/plot/deferred-init.js');
+  const order = [];
+  const u = {}, p = { u, initPending: true, hidden: new Set() };
+  // a legend toggle arrives between the build and the init frame: the group only records it (setSeries is skipped)
+  p.hidden.add('cont:1');
+  const ran = finishDeferredInit(p, u, () => order.push('init'), (q) => order.push(['sync', [...q.hidden]]));
+  assert.equal(ran, true); assert.equal(p.initPending, false);
+  assert.deepEqual(order, ['init', ['sync', ['cont:1']]], 'init first, then the sync that applies series, visibility and data');
+  // rebuilt or destroyed meanwhile: the stale init does nothing
+  const p2 = { u: {}, initPending: true };
+  assert.equal(finishDeferredInit(p2, {}, () => { throw new Error('must not run'); }, () => { throw new Error('must not run'); }), false);
+  const fs = await import('node:fs');
+  const g = fs.readFileSync(new URL('../../../src/ui/plot/group.js', import.meta.url), 'utf8');
+  assert.match(g, /raf\(\(\) => setTimeout\(\(\) => finishDeferredInit\(p, u, init, \(q\) => this\._syncSeries\(q\)\), 0\)\)/, 'group.js replays through _syncSeries, in its own task after the frame (heartbeat slot)');
+  assert.match(g, /_syncSeries\(p\) \{\n\s+if \(p\.initPending\) return;/, 'skipped while pending, so the replay is the one place');
+});
+
+test('BUG-141 (worker-live ×4 on 77a4a7f): no DOM churn per feed event; the header keeps its layout at the take\'s end', async () => {
+  const { readFileSync } = await import('node:fs');
+  const g = readFileSync(new URL('../../../src/ui/plot/group.js', import.meta.url), 'utf8');
+  // the panels are re-appended only when the panel list changes, the legend only when a chip would change
+  assert.match(g, /if \(orderKey !== this\._orderKey\) \{ this\._orderKey = orderKey; panels\.forEach\(\(cfg\) => this\.panelsEl\.appendChild/);
+  assert.doesNotMatch(g.slice(g.indexOf('setPanels(panels) {'), g.indexOf('this._layout();', g.indexOf('setPanels(panels) {'))).replace(/if \(orderKey[^\n]*/, ''), /appendChild\(p\.el\)/);
+  assert.match(g, /if \(legendKey === this\._legendKey\) return;\n\s+this\._legendKey = legendKey;\n\s+this\.legendEl\.replaceChildren\(\);/);
+  assert.match(g, /legendKey = [^\n]*!this\.hidden\.has\(g\.k\)/, 'a toggle (pressed state) still re-renders the chips');
+  // ■ Finish take stays in the layout (hidden while preparing / analysing), so the header can't re-wrap
+  const v = readFileSync(new URL('../../../src/ui/components/cont-view.js', import.meta.url), 'utf8');
+  assert.match(v, /<span class=\$\{running \? 'cont-finish-slot' : 'cont-finish-slot off'\}[^\n]*\n\s+disabled=\$\{running \? false : /);
+  assert.doesNotMatch(v, /\$\{running \? html`<\$\{Button\}[^`]*cont-finish/);
+  const css = readFileSync(new URL('../../../src/styles/views.css', import.meta.url), 'utf8');
+  assert.match(css, /\.cont-live \.cont-finish-slot\.off \{ visibility: hidden; \}/);
+});
+
+test('BUG-141 (×4 on 3231793, a viewport change while the take runs): the re-lay is split over frames and tasks', async () => {
+  const { readFileSync } = await import('node:fs');
+  const g = readFileSync(new URL('../../../src/ui/plot/group.js', import.meta.url), 'utf8');
+  assert.match(g, /this\._ro = new ResizeObserver\(\(\) => \{\n\s+if \(this\._roPending\) return;\n\s+this\._roPending = true;[\s\S]{0,200}raf\(\(\) => \{ this\._roPending = false; if \(this\.panels\.size\) this\._resize\(\); \}\);/, 'one _resize per frame, in the next frame');
+  const v = readFileSync(new URL('../../../src/ui/components/cont-view.js', import.meta.url), 'utf8');
+  assert.match(v, /const later = \(\) => \{ if \(pend \|\| tmo\) return; pend = requestAnimationFrame\(\(\) => \{ pend = 0; tmo = setTimeout\(\(\) => \{ tmo = 0; measure\(\); \}, 0\); \}\); \};/);
+  assert.match(v, /window\.addEventListener\('resize', later\);/);
+  assert.match(v, /new ResizeObserver\(later\)/);
 });
