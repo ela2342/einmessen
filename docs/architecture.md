@@ -1110,7 +1110,7 @@ fixes the model and the boundaries.
 | XO 200 Hz L-R4, sub HP L-R8 22 Hz, roll-off model 38/27/40 dB/oct/−60, alignment band 90–400 Hz, level/correction bands (250–10k / 32–180; 150–12k / 30–250) | presets.json (dj / dj-lowlatency / live), design-spec §3–§4 | the owner's speakers and amp subsonic | → **example values**; bands must follow the user's XO/HP (AE) |
 | Export layout `tops-sub` (`FIR_<v>_Tops.wav` 2 ch + `FIR_<v>_Sub.wav`) | §6, US-005 AC | 2.1 | → generic channel groups; `tops-sub` = one predefined grouping |
 | Playback profile `reaper-stereo-to-mono-sub` (+6 dB sub) | §6 gains statement, METHOD §10 | REAPER stereo→mono | → one optional example profile; gains statement generic |
-| Mic: the owner's USB measurement mic (2-ch device, use ch 0) and its cal file | engine-spec E-16/E-40, fixtures | UMIK-1 | already generic (any REW/miniDSP cal, input channel selectable); fixture stays a fixture |
+| Mic: the owner's USB measurement mic (2-ch device, use ch 0) and its cal file | engine-spec E-16/E-40, fixtures | her mic model | already generic (any REW/miniDSP cal, input channel selectable); fixture stays a fixture |
 | 48 kHz only | E-02, all formats | owner's chain at 48 kHz | → device rate 44.1/48/96 (D-035, §11.2) |
 | Guidance/wording mentioning the owner's DAW / virtual device | ux-spec (checklist, examples) | owner | → UX: generic wording, owner setup only in the test profile |
 
