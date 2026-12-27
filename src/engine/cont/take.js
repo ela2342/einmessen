@@ -183,28 +183,43 @@ export function analyseCont(recording, mplan, opts = {}) {
   // E-104 (the AE): a period that overlaps a repaired slip is not used — conservatively every [s, s + L) touching
   // [tc − L/2 − 2·hop, tc + L/2] (the slip lies there; no sample-exact location needed; at most 1–2 periods per slip)
   const trackHop = Math.max(plan.hop, CONT_TAKE_TRACK_HOP);
-  const slipZones = e1.slips.map((tc) => [tc - L / 2 - 2 * trackHop, tc + L / 2]);
-  const starts = []; let candidates = 0;
-  for (let s = first; s + L <= last; s += L) { candidates++; if (!slipZones.some(([a, b]) => s < b && s + L > a)) starts.push(s); }
   const est = new ContEstimator({ plan, startFrame: P0, averaging: 'inf' });
   est.dShift = e1.dShift; est.arrivals = e1.arrivals;
   // E-104 (the AE): the lag model with its repaired slips — one ε over the whole take; the step at each slip measured from
-  // the data (below); none: exactly as before
-  const lm = takeLagModel(e1, { L, hop: trackHop });
-  let slipSteps = null, slipStepUnmeasured = false;
-  if (lm.bounds.length && !opts.testHooks?.disableDriftCorrection) {
-    const so = slipOffsets(resampleDrift(recording, lm.b, P0, kernel), starts, lm.bounds, est, L);
-    lm.offsets = so.offsets; slipSteps = so.steps; slipStepUnmeasured = so.unmeasured;   // recorded in cont (the AD); never a block
-  }
-  let eps = lm.b, epsRes = 0, iterations = 0, y = recording;
+  // the data (slipOffsets); none: exactly as before
+  let bounds = [...e1.slips], starts = [], candidates = 0, offsets = [0], slipSteps = null, slipStepUnmeasured = false;
+  let eps = takeLagModel(e1, { L, hop: trackHop }).b;
+  const plan2 = () => {                                                 // the periods and the steps for the current slips
+    const zones = bounds.map((tc) => [tc - L / 2 - 2 * trackHop, tc + L / 2]);
+    starts = []; candidates = 0;
+    for (let s = first; s + L <= last; s += L) { candidates++; if (!zones.some(([za, zb]) => s < zb && s + L > za)) starts.push(s); }
+    offsets = [0]; slipSteps = null; slipStepUnmeasured = false;
+    if (bounds.length && !opts.testHooks?.disableDriftCorrection) {
+      const so = slipOffsets(resampleDrift(recording, eps, P0, kernel), starts, bounds, est, L);
+      offsets = so.offsets; slipSteps = so.steps; slipStepUnmeasured = so.unmeasured;   // recorded in cont (the AD); never a block
+    }
+  };
+  plan2();
+  let epsRes = 0, iterations = 0, slipRounds = 0, y = recording;
   if (!opts.testHooks?.disableDriftCorrection) for (;;) {
-    y = resampleStepped(recording, eps, P0, kernel, lm.bounds, lm.offsets);
-    const r = takeSlope(track(y, plan, P0));
-    epsRes = r.b;
+    y = resampleStepped(recording, eps, P0, kernel, bounds, offsets);
+    const tr = track(y, plan, P0);
+    // the AD (two slips about a period apart): after a repair the lag track needs 10 fresh lags before it can see another
+    // slip, so a second one close behind is missed in pass 1. In the take aligned at the known slips it has a clean run of
+    // lags before it: a slip found HERE joins the bounds (not within L of a known one), and ε and the steps are re-measured
+    const fresh = tr.slips.filter((tc) => !bounds.some((b0) => Math.abs(b0 - tc) < L));
+    if (fresh.length && slipRounds < 2) {
+      bounds = [...bounds, ...fresh].sort((p, q) => p - q); slipRounds++;
+      e1.slips.splice(0, e1.slips.length, ...bounds);                   // the take's record of its slips
+      eps = takeLagModel(e1, { L, hop: trackHop }).b;
+      plan2(); check(); continue;
+    }
+    epsRes = takeSlope(tr).b;
     if (Math.abs(epsRes) <= 0.001e-6 || iterations >= 2) break;
     eps += epsRes; iterations++;
     check();
   }
+  if (bounds.length && !warnings.includes('clock-slip-repaired')) warnings.push('clock-slip-repaired');   // a slip found in pass 2 too
   if (Math.abs(epsRes) > 0.02e-6) warnings.push('drift-residual-high');
   check(); progress({ phase: 'analysing', pass: 3 });
   const per = starts.map((s) => est.slots(...Object.values(est.combinedOf(Float64Array.from(y.subarray(s, s + L)), s))));
@@ -273,6 +288,6 @@ export function analyseCont(recording, mplan, opts = {}) {
     stimulus: channels.map((c) => c.stimulus), spareRows: [], kLo: est.kLo, kHi: est.kHi, L, fs, channels,
     cont: { periods: P, slotSamples: D, hopSamples: plan.hop, tailDbByOut: Object.fromEntries(channels.map((c) => [c.out, c.tailDb])),
             lagReliableFraction, slipsRepaired: e1.slips.length,
-            ...(e1.slips.length ? { slipStepsSamples: slipSteps ?? lm.bounds.map(() => null), slipPeriodsDropped: candidates - starts.length, slipStepUnmeasured } : {}) },
+            ...(e1.slips.length ? { slipStepsSamples: slipSteps ?? bounds.map(() => null), slipPeriodsDropped: candidates - starts.length, slipStepUnmeasured } : {}) },
   };
 }
