@@ -430,9 +430,9 @@ export function createSimAdapter(opts = {}) {
     get openInfo() { return open?.info ?? null; },
     /** true while any chunk is scheduled or sounding (Setup's room-noise capture refuses then). */
     get isPlaying() { return !!playback && !playback.chain.finished; },
-    /** US-023 (display only): { [out]: dBFS } played now (declared level + the governor's envelope), or null. */
     /** Tests only: the sim's gain functions (steadyGain's invariant against the per-sample gain). */
     _gainHooks() { return { steadyGain, pbGainAt, pathGainAt }; },
+    /** US-023 (display only): { [out]: dBFS } played now (declared level + the governor's envelope), or null. */
     outputLevelNow() { return playback && !playback.chain.finished && !playback.chain.stopped ? levelNowOf(playback.program, playback.startFrame, nowFrame()) : null; },
     /**
      * Sim-only test hook H-1 (QE S2, E-94 multi-position): move the mic to another position inside ONE audio session.
