@@ -2305,3 +2305,18 @@ Critical and high defects block DoD.
 **Fix direction:** avoid the full uPlot rebuild during a take (update the data, not the axes and grid, or split the draw over frames), and keep layout work small; the safety layers stay unchanged.
 
 **Tests:** the 4x CPU gate stores a take in S1 and S2 on the fixed hash, with no gap of 200 ms or more; a profile of the frame task against main.
+
+## BUG-142: Flaky CI: unit shard 4 went silent for 28 minutes in the E-37a tests and was killed by the job timeout (2026-12-27)
+
+**Severity:** low (flaky CI; the re-run passed)
+**Status:** open (worker-engine, low priority)
+**Found in:** CI run 52053073766 on `8abff49`, attempt 1, job `unit (4)`: the job went silent at 03:53:22, about 1.5 minutes in. Its last line was the E-37a v1.129 test "a deliberate 3-sample jump in one block of a clean signal is still timed and reported". No per-test timeout (300 s) was reported. The 30-minute job timeout killed it at 04:21:54, and the runner then killed 2 orphan node processes. The same shard normally takes about 4 minutes, and it passed on the re-run (attempt 2, 04:28)
+**Affects:** BUG-109 (CI timing tests); the CI gate and the lane reports
+**Found by:** the CM, at team-lead's request
+**Owner:** worker-engine
+
+**Description:** a test file in shard 4 never finished, probably near the E-37a tests. worker-ui checked that the `8abff49` UI tests exit cleanly. The per-test timeout did not fire, so the hang is outside a test body or in a test that does not use the timeout.
+
+**Fix direction:** find the file that never finishes (run shard 4 repeatedly in CI with per-file logging), and make it finish or time out; consider a per-file timeout shorter than the 30-minute job timeout.
+
+**Tests:** shard 4 passes repeatedly in CI (for example 10 runs in a row); a hung file ends with a named timeout and not a silent job.
