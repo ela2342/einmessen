@@ -1,0 +1,129 @@
+{
+  "_source": "QE 2026-12-27: a neutral topology WITH PROTECTION DATA (generic names; frequencies and group names from the checked-neutral src/contracts/golden/topology-example.json, tops protection HP 60 Hz made up; checked against the private rig deny-list; no described marker: the harness confirms each driver through the page) so CI can run a pass whose ladder confirms above the -35 dBFS attestation level",
+  "topology": {
+    "inputs": [
+      {
+        "id": "in-l",
+        "name": "Input L",
+        "refDriver": "drv-left"
+      },
+      {
+        "id": "in-r",
+        "name": "Input R",
+        "refDriver": "drv-right"
+      }
+    ],
+    "speakers": [
+      {
+        "id": "spk-left",
+        "name": "Left top",
+        "kind": "full",
+        "drivers": [
+          "drv-left"
+        ]
+      },
+      {
+        "id": "spk-right",
+        "name": "Right top",
+        "kind": "full",
+        "drivers": [
+          "drv-right"
+        ]
+      },
+      {
+        "id": "spk-sub",
+        "name": "Subwoofer",
+        "kind": "sub",
+        "drivers": [
+          "drv-sub"
+        ]
+      }
+    ],
+    "drivers": [
+      {
+        "id": "drv-left",
+        "name": "Left top",
+        "out": 0,
+        "way": "full",
+        "protectionHpHz": 60,
+        "band": {
+          "low": "xo-1",
+          "high": null
+        },
+        "trimDb": 0,
+        "group": "Mains"
+      },
+      {
+        "id": "drv-right",
+        "name": "Right top",
+        "out": 1,
+        "way": "full",
+        "protectionHpHz": 60,
+        "band": {
+          "low": "xo-1",
+          "high": null
+        },
+        "trimDb": 0,
+        "group": "Mains"
+      },
+      {
+        "id": "drv-sub",
+        "name": "Subwoofer",
+        "out": 2,
+        "way": "sub",
+        "protectionHpHz": 30,
+        "band": {
+          "low": "hp-1",
+          "high": "xo-1"
+        },
+        "trimDb": 0,
+        "group": "Sub"
+      }
+    ],
+    "edges": [
+      {
+        "id": "xo-1",
+        "kind": "crossover",
+        "fcHz": 120,
+        "type": "lr",
+        "order": 4,
+        "phase": "zero"
+      },
+      {
+        "id": "hp-1",
+        "kind": "protect-hp",
+        "fcHz": 30,
+        "type": "lr",
+        "order": 8,
+        "phase": "minimum"
+      }
+    ],
+    "routes": [
+      {
+        "input": "in-l",
+        "driver": "drv-left",
+        "gainDb": 0
+      },
+      {
+        "input": "in-r",
+        "driver": "drv-right",
+        "gainDb": 0
+      },
+      {
+        "input": "in-l",
+        "driver": "drv-sub",
+        "gainDb": -6
+      },
+      {
+        "input": "in-r",
+        "driver": "drv-sub",
+        "gainDb": -6
+      }
+    ],
+    "timingRefDriver": "drv-left",
+    "outProtection": {
+      "0": 60,
+      "1": 60
+    }
+  }
+}
