@@ -107,3 +107,13 @@ test('UX v1.206 review: strips stay visible — magnitude gives way to 180 px, t
   const { groupKey } = await import('../../../src/ui/plot/styles.js');
   assert.equal(groupKey(p[0].series[0]), groupKey(p[0].series[1]), 'one toggle for both lines');
 });
+
+test('BUG-141: the plot exists before the first event — a placeholder feed with the same panels and series', async () => {
+  const { placeholderFeed, contPanels } = await import('../../../src/ui/state/cont.js');
+  const outs = [{ out: 0, name: 'Main L', role: 'L' }, { out: 2, name: 'Sub', role: 'Sub' }];
+  const ph = contPanels(placeholderFeed(outs), outs);
+  const real = contPanels({ status: 'running', fHz: f, outputs: [out(0), out(2)] }, outs);
+  assert.deepEqual(ph.map((p) => p.id), real.map((p) => p.id), 'the same panels');
+  assert.deepEqual(ph.map((p) => p.series.map((s) => s.id)), real.map((p) => p.series.map((s) => s.id)), 'the same series: the first event only changes data');
+  assert.ok(Array.from(ph[0].series[1].y).every(Number.isNaN), 'empty');
+});

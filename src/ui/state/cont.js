@@ -146,3 +146,14 @@ export function contPlotFit(avail, nStrips, { chrome = 56, phase = false } = {})
   const heightPx = Number.isFinite(avail) ? Math.max(lo, Math.min(hi, Math.floor(avail))) : hi;
   return { heightPx, stripPx };
 }
+
+/**
+ * BUG-141 (worker-live ×4: a 131 ms uPlot build 5 s into the take, when the first event created the plot): a placeholder
+ * feed with the same outputs and series, all NaN, so the plot is built while the take is still being prepared (no sound
+ * yet) and the first real event only changes its data.
+ */
+export function placeholderFeed(outs, n = 256) {
+  const fHz = Float32Array.from({ length: n }, (_, i) => 20 * Math.pow(1000, i / (n - 1)));
+  const nan = () => new Float32Array(n).fill(NaN);
+  return { status: 'waiting', placeholder: true, fHz, outputs: outs.map((o) => ({ out: o.out, magDb: nan(), latestDb: nan(), phaseDeg: nan(), coherence: null, delayMs: null, tailDb: null, polarity: null })) };
+}
