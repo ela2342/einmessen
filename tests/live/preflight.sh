@@ -31,14 +31,8 @@ if pgrep -fl -i mixxx >/dev/null; then note "Mixxx RUNNING — needs the owner's
 if pgrep -f "TIDAL.app/Contents/MacOS/TIDAL" >/dev/null; then note "TIDAL process running — the owner must have it stopped"; else ok "TIDAL not running"; fi
 # server and build
 v=$(curl -s --max-time 3 http://localhost:8765/version.json) && ok ":8765 /version.json $v" || bad ":8765 not answering"
-# REAPER: one light read (GetPlayState) — full reads only when stopped (memory: reaper-full-read-only-when-stopped)
-ps=$(python3 -I -B -c "
-import importlib.util
-sp=importlib.util.spec_from_file_location('cs','tests/live/chain_snapshot.py'); cs=importlib.util.module_from_spec(sp); sp.loader.exec_module(cs)
-r=cs.ReadOnlyReaper()
-try: print(r.call('GetPlayState'))
-finally: r.close()" 2>&1 | tail -1)
-case "$ps" in 0) ok "REAPER transport stopped (GetPlayState 0)";; *) bad "REAPER GetPlayState = $ps (must be 0)";; esac
+# REAPER: no read any more (§19.4 / D-068: the chain tool and its ReadOnlyReaper are deleted with the GO file; nothing
+# reads her REAPER, so there is no play state to guard)
 # D-059 telemetry: the newest log and its age (records must arrive after the page reload)
 t=$(ls -t tests/live/out/telemetry-*.jsonl 2>/dev/null | head -1)
 if [ -n "$t" ]; then age=$(( $(date +%s) - $(stat -f %m "$t") )); note "newest telemetry log $(basename "$t"), last write ${age}s ago, $(wc -l < "$t" | tr -d ' ') records"
