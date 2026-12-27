@@ -36,13 +36,6 @@ export function createLiveTfService({ store, audio, getEngine, getLadder, getLiv
     if (!eng || !eng.startLiveTf) return { ok: false, reason: "The live TF engine didn't load. Reload the page (Shift+Reload); if it stays, the banner above says why." };
     const s = get().session, ch = s.setup.channels.find((c) => c.out === out);
     const level = s.setup.levelDbfsRms + (ch?.trimDb || 0);
-    if (audio.needsAttestation && audio.needsAttestation(level)) {   // D-056 (b): a sync start above −35 pulls the GO right before
-      const gen = audio.stopGeneration;
-      await audio.prepareAttestation(level);
-      if (gen !== audio.stopGeneration) return { ok: false, reason: 'Stopped before it started.' };
-      const again = blockReason(out);
-      if (again) return { ok: false, reason: again };
-    }
     try {
       sess = eng.startLiveTf({ adapter: audio.adapter.raw, ladder: getLadder().handle, out, levelDbfsRms: level,
         stimulusHpHz: ch && ch.stimulusHpHz != null ? ch.stimulusHpHz : null, durationS: LIVE_TF_DEFAULT_S });

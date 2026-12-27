@@ -57,5 +57,6 @@ test('rig: the table puts REW in the row it measures (both Z rows for its Z), na
   assert.match(row('LAS'), /<td>40\.0<\/td><td>40\.5<\/td><td><span class="dim">REW is set to Z Slow<\/span><\/td>/);
   assert.match(row('LZweq (Z wide), last 30 s'), /<td>50\.0<\/td><td><\/td><td>50\.0<\/td>/);
   assert.match(row('LAeq, last 30 s'), /REW's Leq is Z-weighted/);
+  assert.match(html, /<td colspan="4" class="dim leq-caption" style="text-align: left">Leq over the last 30 s/);   // reads left-aligned
   assert.match(rowsHtml({ lastLv, lastRew: null, leqEm, leqRew }), /not readable/);
 });

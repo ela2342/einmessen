@@ -7,6 +7,7 @@ import { contPrepareWork } from './cont/prepare.js';
 // §3.3a: the plan's method picks the analysis (absent ⇒ 'hadamard'); both return the same internal result shape
 const analyse = (rec, plan, opts) => (plan?.method === 'cont' ? analyseCont(rec, plan, opts) : analyseHadamard(rec, plan, opts));
 import { toMeasurement } from './result.js';
+import { summaryParts } from './measurement-summary.js';
 import { CaptureAssembler } from './io/capture-assembler.js';
 import { InterimAnalyser, stimulusSpectrum, programSpectrum } from './interim.js';
 import { pinkProgram } from './io/adapter.js';
@@ -68,7 +69,11 @@ export function createEngineCore() {
         let res = null, err = null;
         try { res = analyse(recording, plan, { signal, testHooks, onProgress: progress }); }
         catch (e) { if (e instanceof AnalysisError && e.code !== 'aborted') err = e; else throw e; }
-        return toMeasurement({ result: res, error: err, plan, recording, meta });
+        const m = toMeasurement({ result: res, error: err, plan, recording, meta });
+        // worker-live (×4): the summary's IR-derived parts are computed here, off the main thread, and sent just before the
+        // result (telemetry only: a failure here never touches the Measurement)
+        try { progress?.({ type: 'measurement-summary-parts', parts: summaryParts(m) }); } catch { /* telemetry only */ }
+        return m;
       } finally { cancels.delete(id); }
     },
 

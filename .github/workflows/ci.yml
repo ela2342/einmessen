@@ -78,7 +78,7 @@ jobs:
         with:
           node-version: 24
       - name: unit shard ${{ matrix.shard }}/4
-        run: node --test --test-shard=${{ matrix.shard }}/4 --test-concurrency=2 --test-timeout=300000 --test-force-exit --test-reporter=spec 'tests/unit/**/*.test.js'
+        run: node tests/ci-shard.mjs --shard=${{ matrix.shard }}/4 --concurrency=2 --file-timeout-s=600 --test-timeout-ms=300000 'tests/unit/**/*.test.js'
 
   sim:
     if: ${{ inputs.files == '' }}
@@ -94,7 +94,7 @@ jobs:
         with:
           node-version: 24
       - name: sim shard ${{ matrix.shard }}/4
-        run: node --test --test-shard=${{ matrix.shard }}/4 --test-concurrency=2 --test-timeout=300000 --test-force-exit --test-reporter=spec 'tests/sim/**/*.test.js'
+        run: node tests/ci-shard.mjs --shard=${{ matrix.shard }}/4 --concurrency=2 --file-timeout-s=600 --test-timeout-ms=300000 'tests/sim/**/*.test.js'
 
   py:                                # BUG-145: the filter-design and serve.py tests (tests/py), as `node tests/run.js py`
     if: ${{ inputs.files == '' }}

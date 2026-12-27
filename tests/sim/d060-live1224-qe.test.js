@@ -9,7 +9,7 @@ import { runLevelLadder } from '../../src/engine/ladder.js';
 import { createEngineClient } from '../../src/engine/client.js';
 import { buildPlan } from '../../src/engine/index.js';
 import { armQe } from '../lib/topology.js';
-import { attestedGovernor } from '../lib/attest.js';
+import { attestedGovernor } from './_attest-qe.js';
 
 // Live numbers (Main L, UMIK-1 at ≈ 3 m, amp about half):
 //   coherent in-band ≈ −81 at −35 output (coherentGainDb −46.0); ≈ −92 … −96 at −50 (below the noise);
@@ -137,7 +137,6 @@ async function ladderThenMeasure(room, { measureS = 20, beforeMeasure = null } =
     assert.equal(lad.ok, true, `ladder confirmed first (${lad.code})`);
     const level = lad.channels?.[0]?.confirmedDbfs ?? -20;
     beforeMeasure?.(room, lad);                                   // e.g. arm a chain step / burst only for the measurement program
-    await a.governor.pullChainAttestation?.();
     const pb = a.play(pinkProgram({ out: 0, levelDbfsRms: level, durationS: measureS, sampleRate: 48000, stimulusHpHz: 100 }), { ladder: lad.handle });
     const end = await pb.done;
     return { end, errs, level };
