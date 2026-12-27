@@ -139,9 +139,10 @@ export function TopBar() {
       setLevel(pick);
     };
     // team-lead (ladder-end chain, worker-live ×4 on 0822573: widths() forced a 22–36 ms layout in its timer task): every
-    // look runs in a ResizeObserver callback, i.e. after the browser's own layout, so the reads are cheap. A structural
-    // change re-arms the observer on the group (a re-observed element is reported once after the next layout), so text that
-    // grows inside a box that doesn't change size is still looked at. A new level is applied in the next frame, outside the
+    // look runs in a ResizeObserver callback, i.e. after the browser's own layout, so widths() reads without forcing one (the
+    // yield search itself, when the widths did change, still forces its layouts there; AD). A structural change re-arms the
+    // observer (re-observed elements are reported once after the next layout), so text that grows inside a box that doesn't
+    // change size is still looked at. A new level is applied in the next frame, outside the
     // observer's loop (applying it inside resized the observed group again: "ResizeObserver loop completed with undelivered
     // notifications"); the full search runs only when the deciding widths changed.
     let sig = null, pend = 0;
@@ -165,9 +166,9 @@ export function TopBar() {
       const header = el.parentElement, band = header && header.querySelector('[data-testid=output-band]'), nav = el.querySelector('.stepnav');
       return `${el.clientWidth}|${el.scrollWidth}|${nav ? nav.scrollWidth : 0}|${band ? `${band.clientWidth}/${band.scrollWidth}` : 0}|${header ? header.clientWidth : 0}`;
     };
-    const mo = new MutationObserver((recs) => {
-      if (recs.some((r) => r.type === 'childList')) observeAll();
-      ro.unobserve(el); ro.observe(el);   // re-arm: one report after the next layout, and the look then reads it clean
+    const mo = new MutationObserver(() => {
+      // re-arm: everything is observed afresh (removed nodes drop out; AD), one report after the next layout, read clean
+      ro.disconnect(); observeAll();
     });   // band content changes (state, label) can change its width
     mo.observe(el.parentElement, { subtree: true, childList: true });   // team-lead: no characterData (the clock/ramp text ticks); width changes reach the ResizeObserver on the band and the steps
     check(); sig = widths();

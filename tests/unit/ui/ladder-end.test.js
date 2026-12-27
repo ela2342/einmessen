@@ -102,7 +102,7 @@ test('team-lead (ladder-end chain): the top bar looks only in ResizeObserver cal
   const tb = readFileSync(new URL('../../../src/ui/components/topbar.js', import.meta.url), 'utf8');
   assert.match(tb, /const ro = new ResizeObserver\(\(\) => look\(\)\);/);
   assert.match(tb, /const look = \(\) => \{ if \(!el\.isConnected\) return; const w = widths\(\); if \(w === sig\) return; check\(applyNextFrame\); sig = widths\(\); \};/);
-  assert.match(tb, /ro\.unobserve\(el\); ro\.observe\(el\);   \/\/ re-arm/);
+  assert.match(tb, /ro\.disconnect\(\); observeAll\(\);\n/, 're-arm: observed afresh, removed nodes drop out');
   assert.match(tb, /pend = requestAnimationFrame\(\(\) => \{ pend = 0; setYieldLevel\(pick\); \}\);/);
   assert.match(tb, /return \(\) => \{ ro\.disconnect\(\); mo\.disconnect\(\); if \(pend\) cancelAnimationFrame\(pend\); \};/);
   // text that grows inside a box that keeps its width: each direct part of the group and of the band is observed itself
