@@ -152,8 +152,11 @@ export class PlotGroup {
         this.panels.set(cfg.id, p);
       }
       p.cfg = cfg;
-      this.panelsEl.appendChild(p.el);   // keeps order (_layout moves a tabbed panel to the end)
     });
+    // keeps order (_layout moves a tabbed panel to the end); only when the panel list changed: re-appending every panel on
+    // every feed event re-laid the whole stack 47 times a second (worker-live ×4 on 77a4a7f, worker-ui probe)
+    const orderKey = panels.map((cfg) => cfg.id).join('\u0000');
+    if (orderKey !== this._orderKey) { this._orderKey = orderKey; panels.forEach((cfg) => this.panelsEl.appendChild(this.panels.get(cfg.id).el)); }
     this._layout();
     for (const p of this.panels.values()) {
       if (!p.u && this.opts.staggerBuild) { this._queueBuild(p); continue; }
@@ -605,6 +608,10 @@ export class PlotGroup {
       if (s.legendHidden) continue;   // drawn and toggled with its group, but never its own chip
       if (!groups.has(k)) groups.set(k, { k, s, label: s.role === 'position' || s.role === 'mlp' ? `${channelName(s.channelRole)} positions` : traceLabel(s) });
     }
+    // only when a chip would change (set, label, colour, pressed): a rebuild per feed event churned the DOM (see setPanels)
+    const legendKey = [...groups.values()].map((g) => `${g.k}\u0001${g.label}\u0001${swatchCss(styleFor(this.theme, g.s))}\u0001${!this.hidden.has(g.k)}`).join('\u0000');
+    if (legendKey === this._legendKey) return;
+    this._legendKey = legendKey;
     this.legendEl.replaceChildren();
     for (const g of groups.values()) {
       const st = styleFor(this.theme, g.s);
