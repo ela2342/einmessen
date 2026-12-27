@@ -1696,6 +1696,8 @@ Critical and high defects block DoD.
 
 **Sweep (2026-12-27):** still true (QE, worker-engine, worker-ui): `src/ui/services/telemetry.js` and `src/engine/telemetry.js` post none of `capture.inputSettings`, `rawInputOk`, `splStatus` / `splWarnings` or `micChannel`; it joined worker-ui's telemetry set with BUG-133, with the field list sent to worker-ui.
 
+**UI part (worker-ui, 2026-12-27): `6b6b0bc` on `wui/set3`, not on main yet.** The page posts a flat, stable record `{ v: 1, t, ui: { input: { open, label, micChannel, rawInputOk, echoCancellation, noiseSuppression, autoGainControl, channelCount, inputSampleRate, splStatus, splWarnings } } }`. Every field is always present (null or an empty list when unknown). It is posted at the start and again on every change (input reopened or changed, SPL status or warnings changed), without repeats. The tests use a neutral fixture with no device values. The engine's own 4-per-second record is unchanged; if the QE or worker-engine want these fields there too, that is their file. The entry stays open until the set lands on main.
+
 ## BUG-100: The SPL meter's weighting cannot be switched to Z or C: the control is not visible (2026-12-25)
 
 **Severity:** medium
