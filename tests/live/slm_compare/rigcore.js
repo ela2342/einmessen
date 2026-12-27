@@ -86,7 +86,9 @@ export function rowsHtml({ lastLv, lastRew, leqEm, leqRew }) {
   const rewCell = (s) => {
     if (!lastRew) return '<span class="dim">not readable</span>';
     const same = s === rewMode || (s.startsWith('Zw') && rewMode === `Z${s[2]}`);
-    return same ? f(lastRew.spl) : `<span class="dim">REW is set to ${MODE(lastRew)}</span>`;
+    if (!same) return `<span class="dim">REW is set to ${MODE(lastRew)}</span>`;
+    // REW's Z is the wide one (E-61d): next to IEC Z it differs by definition, not by error
+    return s[0] === 'Z' && !s.startsWith('Zw') ? `${f(lastRew.spl)} <span class="dim">(REW's Z = Z wide)</span>` : f(lastRew.spl);
   };
   const name = (s) => (s.startsWith('Zw') ? `LZw${s[2]} (Z wide)` : `L${s}`);
   const order = ['AS', 'AF', 'CS', 'CF', 'ZS', 'ZwS', 'ZF', 'ZwF'];
@@ -94,9 +96,10 @@ export function rowsHtml({ lastLv, lastRew, leqEm, leqRew }) {
   const rewLeqW = lastRew?.leqWeighting ?? null;
   const leq = ['AS', 'CS', 'ZS', 'ZwS'].map((s) => {
     const w = s.startsWith('Zw') ? 'Z' : s[0], lbl = s.startsWith('Zw') ? 'LZweq (Z wide)' : `L${s[0]}eq`;
-    const r = !lastRew ? '<span class="dim">not readable</span>' : rewLeqW === w ? f(leqRew.value())
+    const zHint = s === 'ZS' ? ' <span class="dim">(REW\'s Z = Z wide)</span>' : '';
+    const r = !lastRew ? '<span class="dim">not readable</span>' : rewLeqW === w ? f(leqRew.value()) + zHint
       : `<span class="dim">REW's Leq is ${rewLeqW}-weighted</span>`;
     return `<tr><th>${lbl}, last ${LEQ_WINDOW_S} s</th><td>${f(leqEm[s].value())}</td><td></td><td>${r}</td></tr>`;
   });
-  return [...spl, `<tr><td colspan="4" class="dim">Leq over the last ${LEQ_WINDOW_S} s (the figure the two meters agree on best; the moment-to-moment values differ by about ±0.5 dB because REW is read only every 0.2 s)</td></tr>`, ...leq].join('');
+  return [...spl, `<tr><td colspan="4" class="dim">Leq over the last ${LEQ_WINDOW_S} s (the figure the two meters agree on best; the moment-to-moment values typically differ by up to 0.5 dB, at times up to about 2 dB, because REW is read only every 0.2 s and the two meters' time weightings run out of phase)</td></tr>`, ...leq].join('');
 }

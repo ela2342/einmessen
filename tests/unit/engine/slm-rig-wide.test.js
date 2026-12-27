@@ -51,7 +51,8 @@ test('rig: the table puts REW in the row it measures (both Z rows for its Z), na
   const lastLv = { ASon: 40.04, ASoff: 40.5, ZSon: 45, ZwSon: 50.2 };
   const html = rowsHtml({ lastLv, lastRew: { splWeighting: 'Z', filter: 'Slow', spl: 50.3, leqWeighting: 'Z' }, leqEm, leqRew });
   const row = (label) => html.split('</tr>').find((r) => r.includes(`<th>${label}`));
-  assert.match(row('LZS'), /<td>50\.3<\/td><\/tr>?$|<td>50\.3<\/td>/);
+  assert.match(row('LZS'), /<td>50\.3 <span class="dim">\(REW's Z = Z wide\)<\/span><\/td>/);
+  assert.match(row('LZeq, last 30 s'), /REW's Z = Z wide/);
   assert.match(row('LZwS (Z wide)'), /<td>50\.2<\/td><td><\/td><td>50\.3<\/td>/);
   assert.match(row('LAS'), /<td>40\.0<\/td><td>40\.5<\/td><td><span class="dim">REW is set to Z Slow<\/span><\/td>/);
   assert.match(row('LZweq (Z wide), last 30 s'), /<td>50\.0<\/td><td><\/td><td>50\.0<\/td>/);
