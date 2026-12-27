@@ -32,14 +32,20 @@ test('the windowed recorder is bit-identical to the old full path — windows at
   }
 });
 
-test('each window costs about the same early and late in a long program (linear, not quadratic)', () => {
+test('each window convolves only its own span (linear, not quadratic) — asserted on the work, not wall time (team-lead: CI\'s 2-core runner)', () => {
   const room = new SimRoom({ channels: { 0: ROOMS.default.channels[0] }, driftPpm: 8 });
-  const N = 100 * fs, buffers = new Map([[0, noise(N, 3)]]), g = fadesOf(N);
-  const part = (r0) => ({ buffers, r0, ...g });
-  const cost = (startS) => { const t0 = performance.now(); new MicStream(room, [part(startS * fs)], 2 * fs).produce(2 * fs); return performance.now() - t0; };
-  cost(5);                                                              // warm
-  const early = Math.min(cost(5), cost(6)), late = Math.min(cost(90), cost(91));
-  assert.ok(late < 5 * early + 60, `a window at 90 s costs ${late.toFixed(1)} ms against ${early.toFixed(1)} ms at 5 s (the old path: ≈ 9×)`);   // loose: wall time on loaded runners (the AD)
+  const N = 100 * fs, buffers = new Map([[0, noise(N, 3)]]), g = fadesOf(N), n = 2 * fs;
+  for (const startS of [5, 50, 90]) {
+    const st = new MicStream(room, [{ buffers, r0: startS * fs, ...g }], n);
+    st.produce(n);
+    const c = st.parts[0].convs[0], work = c.done - c.base;
+    assert.ok(c.base >= startS * fs - c.N - c.blk, `window at ${startS} s: the convolution starts at ${c.base}, near the window (not at 0)`);
+    assert.ok(work <= n + 2 * c.N, `window at ${startS} s: ${work} samples convolved for a ${n}-sample window`);
+    assert.ok(st.parts[0].acc.length <= n + 2 * c.N, `window at ${startS} s: only its span is stored (${st.parts[0].acc.length})`);
+  }
+  // the old path, for contrast: a window at 90 s convolved everything from 0
+  const old = new MicStream(room, [{ buffers, r0: 90 * fs, ...g }], n, undefined, { legacy: true }); old.produce(n);
+  assert.equal(old.parts[0].convs[0].base, 0); assert.ok(old.parts[0].convs[0].done >= 90 * fs);
 });
 
 test('a 75 s sim Continuous take with a recorder: every 2 s window arrives within one window of real time, and finish() stores the take', { timeout: 300000 }, async () => {
