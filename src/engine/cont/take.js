@@ -133,6 +133,13 @@ function slipScan(y1, est, first, last, L) {
     else if (pure) plateaus.push({ from: d[i - 1].s, to: d[i].s, sum: d[i - 1].v + d[i].v, n: 2 });
   }
   for (const p of plateaus) p.level = p.sum / p.n;
+  // a window holding part of a slip measures a delay that isn't linear in the shifted fraction (it flattens mid-ramp), so
+  // two such windows can look pure: a real plateau is at a whole-sample level against the reference (whole-sample slips),
+  // or long (≥ 3 windows: a non-integer step, e.g. a mic move, still holds still for longer than a ramp's middle)
+  for (let k = plateaus.length - 1; k >= 0; k--) {
+    const p = plateaus[k];
+    if (!(Math.abs(p.level - Math.round(p.level)) <= CONT_SLIP_INTEGER_TOL || p.n >= 3)) plateaus.splice(k, 1);
+  }
   const bounds = [], zones = [], offsets = [0], steps = [];
   for (let k = 1; k < plateaus.length; k++) {
     const A = plateaus[k - 1], B = plateaus[k];
