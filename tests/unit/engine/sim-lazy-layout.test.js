@@ -127,7 +127,7 @@ test('the recorder (MicStream) and SimRoom.render fill a lazy buffer themselves:
     const fresh = new Map([[0, lazyLayoutBuffer(lay(0))], [1, lazyLayoutBuffer(lay(1000))]]), full = new Map([[0, renderLayout(lay(0))], [1, renderLayout(lay(1000))]]);
     const a = new MicStream(room, [{ buffers: fresh, r0, gainAt }], n).produce(n), b = new MicStream(room, [{ buffers: full, r0, gainAt }], n).produce(n);
     assert.ok(bytes(a).equals(bytes(b)), `window at ${startS} s: bit-identical`);
-    assert.ok(Math.max(...[...fresh.values()].map(filledFrames)) < N, 'a window fills only up to what it reads');
+    if (startS < 9) assert.ok(Math.max(...[...fresh.values()].map(filledFrames)) < N, 'a window fills only up to what it reads (the late one reaches the end)');
   }
   const short = 3 * fs, l3 = freezeLayout({ period: per, phase: 5, frames: short, segments: [{ start: 0, end: short, gain: 1 }] });
   const ra = room.render(new Map([[0, lazyLayoutBuffer(l3)]]), 0, fs), rb = room.render(new Map([[0, renderLayout(l3)]]), 0, fs);
