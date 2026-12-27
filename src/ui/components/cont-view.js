@@ -9,7 +9,7 @@ import { Button } from './ui.js';
 import { MicMeter } from './meter.js';
 import { PlotStack } from '../plot/stack.js';
 import { FREQ_PRESETS } from '../plot/data.js';
-import { contPlotFit, contPanels, contRows, contStatusText, settleText, CONT_AVERAGING_CHOICES, CONT_DEFAULT_AVERAGING, averagingLabel, cohCollecting } from '../state/cont.js';
+import { placeholderFeed, contPlotFit, contPanels, contRows, contStatusText, settleText, CONT_AVERAGING_CHOICES, CONT_DEFAULT_AVERAGING, averagingLabel, cohCollecting } from '../state/cont.js';
 
 /** The latest feed event (outside the store; drawn at the frame rate, older events dropped by the service). */
 export function useContFeed() {
@@ -44,7 +44,8 @@ export function ContLive() {
     return () => { window.removeEventListener('resize', measure); if (ro) ro.disconnect(); };
   }, [c.phase]);
   const fit = contPlotFit(avail, outs.length, { phase });
-  const panels = useMemo(() => contPanels(feed, outs, { phase, stripPx: fit.stripPx }), [feed, phase, chans, fit.stripPx]);
+  const placeholder = useMemo(() => placeholderFeed(outs), [chans]);
+  const panels = useMemo(() => contPanels(feed || placeholder, outs, { phase, stripPx: fit.stripPx }), [feed, placeholder, phase, chans, fit.stripPx]);
   const rows = contRows(feed, name);
   const avg = c.averaging ?? CONT_DEFAULT_AVERAGING;
   const loops = feed && Number.isFinite(feed.loops) ? feed.loops : feed && Number.isFinite(feed.nEff) ? Math.floor(feed.nEff) : 0;

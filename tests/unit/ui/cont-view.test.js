@@ -37,7 +37,9 @@ test('panels: one magnitude plot (average faded by coherence, newest loop thin b
   assert.equal(p[0].series[0].role, 'interim'); assert.ok(p[0].series[0].alpha < 1);
   assert.deepEqual(p.slice(1).map((x) => x.unit), ['Main L', 'Sub']);
   assert.deepEqual(contPanels({ status: 'running', fHz: f, outputs: [out(0)] }, outs, { phase: true }).map((x) => x.kind), ['mag', 'phase', 'coh']);
-  assert.deepEqual(contPanels({ status: 'collecting', fHz: f, outputs: [out(0, { coherence: null })] }, outs).map((x) => x.kind), ['mag'], 'no strip curve before 2 loops');
+  const col = contPanels({ status: 'collecting', fHz: f, outputs: [out(0, { coherence: null })] }, outs);
+  assert.deepEqual(col.map((x) => x.kind), ['mag', 'coh'], 'BUG-095: the strip exists from the start (the panel set never changes mid-take)');
+  assert.ok(Array.from(col[1].series[0].y).every((v) => Number.isNaN(v)), 'empty while collecting');
   assert.deepEqual(contPanels(null, outs), []);
 });
 
@@ -104,4 +106,14 @@ test('UX v1.206 review: strips stay visible — magnitude gives way to 180 px, t
   assert.deepEqual([p[1].series[0].legendGroup, p[1].series[0].legendHidden], ['cont:0', true], 'the strip toggles with its output');
   const { groupKey } = await import('../../../src/ui/plot/styles.js');
   assert.equal(groupKey(p[0].series[0]), groupKey(p[0].series[1]), 'one toggle for both lines');
+});
+
+test('BUG-141: the plot exists before the first event — a placeholder feed with the same panels and series', async () => {
+  const { placeholderFeed, contPanels } = await import('../../../src/ui/state/cont.js');
+  const outs = [{ out: 0, name: 'Main L', role: 'L' }, { out: 2, name: 'Sub', role: 'Sub' }];
+  const ph = contPanels(placeholderFeed(outs), outs);
+  const real = contPanels({ status: 'running', fHz: f, outputs: [out(0), out(2)] }, outs);
+  assert.deepEqual(ph.map((p) => p.id), real.map((p) => p.id), 'the same panels');
+  assert.deepEqual(ph.map((p) => p.series.map((s) => s.id)), real.map((p) => p.series.map((s) => s.id)), 'the same series: the first event only changes data');
+  assert.ok(Array.from(ph[0].series[1].y).every(Number.isNaN), 'empty');
 });

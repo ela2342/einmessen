@@ -127,3 +127,32 @@ test('BUG-095: the plan is prepared in the engine worker when the engine offers 
   assert.deepEqual(await p2, { ok: false, reason: 'Stopped before it started.' });
   assert.ok(!calls.includes('start'), 'no output after a STOP during the preparation');
 });
+
+test('BUG-141: the live view is shown (phase preparing) before the take starts; a failed start goes back to idle', async () => {
+  const r = rig();
+  const phases = []; r.store.subscribe((s) => { const p = s.cont && s.cont.phase; if (p && phases[phases.length - 1] !== p) phases.push(p); });
+  await r.svc.start('P1');
+  assert.deepEqual(phases.slice(0, 2), ['preparing', 'running']);
+  const n = rig(); n.calls.length = 0;
+  const bad = rig();
+  bad.store.set((s) => s);
+  const svcFail = bad.svc;
+  // an engine without the continuous API: the start fails after 'preparing' and returns to idle
+  const { createContService } = await import('../../../src/ui/services/cont.js');
+  const s2 = createContService({ store: bad.store, audio: { blockReason: () => null, adapter: { raw: { openInfo: { sampleRate: 48000 } } } }, getEngine: async () => ({}), getLadder: () => ({ handle: {} }), getLive: () => ({}), getClient: async () => 'c' });
+  const res = await s2.start('P1');
+  assert.equal(res.ok, false); assert.equal(bad.store.get().cont.phase, 'idle');
+  void svcFail; void n;
+});
+
+test('gate 52051864738: when the live view appears (preparing), the previous take\'s feed is already gone', async () => {
+  const r = rig(); await r.svc.start('P1');
+  r.session0.feed({ n: 1, loops: 3 }); r.frames.shift()();
+  assert.equal(r.svc.latest().loops, 3);
+  await r.svc.finish();
+  let atPreparing = 'unset';
+  const off = r.store.subscribe((s) => { if (s.cont && s.cont.phase === 'preparing' && atPreparing === 'unset') atPreparing = r.svc.latest(); });
+  await r.svc.start('P2');
+  off && off();
+  assert.equal(atPreparing, null, 'the feed is cleared before the phase turns preparing (the view mounts then)');
+});

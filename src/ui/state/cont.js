@@ -77,7 +77,8 @@ export function contPanels(feed, outs, { phase = false, stripPx = 40 } = {}) {
     if (o.latestDb) mag.push({ ...base, id: `cont-l-${o.out}`, role: 'interim', alpha: 0.35, y: o.latestDb, label: `${m.name} · newest loop`, legendGroup: lg, legendHidden: true });
     if (o.magDb) mag.push({ ...base, id: `cont-m-${o.out}`, role: 'average', y: o.magDb, coherence: o.coherence || undefined, label: m.name, legendGroup: lg });
     if (phase && o.phaseDeg) ph.push({ ...base, id: `cont-p-${o.out}`, role: 'average', y: o.phaseDeg, coherence: o.coherence || undefined, label: `${m.name} phase` });
-    if (o.coherence) coh.push({ id: `cont-c-${o.out}`, kind: 'coh', height: 1, minPx: stripPx, unit: m.name, label: m.name, series: [{ ...base, id: `cont-cs-${o.out}`, role: 'average', y: o.coherence, label: `${m.name} coherence`, legendGroup: lg, legendHidden: true }] });
+    const cy = o.coherence || new Float32Array(x.length).fill(NaN);   // 'collecting': the strip is there, empty
+    coh.push({ id: `cont-c-${o.out}`, kind: 'coh', height: 1, minPx: stripPx, unit: m.name, label: m.name, series: [{ ...base, id: `cont-cs-${o.out}`, role: 'average', y: cy, label: `${m.name} coherence`, legendGroup: lg, legendHidden: true }] });
   }
   const panels = [];
   if (mag.length) panels.push({ id: 'cont-mag', kind: 'mag', height: 5, minPx: 180, window: 50, series: mag });
@@ -144,4 +145,15 @@ export function contPlotFit(avail, nStrips, { chrome = 56, phase = false } = {})
   const lo = need(stripPx, CONT_MAG_MIN_PX), hi = need(stripPx, CONT_MAG_IDEAL_PX);
   const heightPx = Number.isFinite(avail) ? Math.max(lo, Math.min(hi, Math.floor(avail))) : hi;
   return { heightPx, stripPx };
+}
+
+/**
+ * BUG-141 (worker-live ×4: a 131 ms uPlot build 5 s into the take, when the first event created the plot): a placeholder
+ * feed with the same outputs and series, all NaN, so the plot is built while the take is still being prepared (no sound
+ * yet) and the first real event only changes its data.
+ */
+export function placeholderFeed(outs, n = 256) {
+  const fHz = Float32Array.from({ length: n }, (_, i) => 20 * Math.pow(1000, i / (n - 1)));
+  const nan = () => new Float32Array(n).fill(NaN);
+  return { status: 'waiting', placeholder: true, fHz, outputs: outs.map((o) => ({ out: o.out, magDb: nan(), latestDb: nan(), phaseDeg: nan(), coherence: null, delayMs: null, tailDb: null, polarity: null })) };
 }
