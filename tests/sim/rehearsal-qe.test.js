@@ -49,7 +49,7 @@ function roomOf(sc) {
 async function rehearse(sc) {
   let a = null;
   const T0 = Date.parse('2026-12-24T19:00:00Z');
-  const governor = new SafetyGovernor({ policy: STRICT_POLICY, attestationFetch: async () => null,
+  const governor = new SafetyGovernor({ policy: STRICT_POLICY,
                                         clock: () => T0 + (a ? a.nowFrame() / FS * 1000 : 0) });
   const { low, bursts, cfg } = roomOf(sc);
   a = createSimAdapter({ room: cfg, speed: 10, governor, inputLabel: INPUT_LABEL });
@@ -157,7 +157,7 @@ for (const [name, { sc }] of Object.entries(FAULTS)) {
 test('rehearsal finding: a single main with stimulus HP 100 Hz measures ok in a clean room', async () => {
   const { SIM_ROOMS } = await import('../../src/engine/index.js');
   const { quietRoom } = await import('../unit/engine/_ladder.js');
-  const governor = new SafetyGovernor({ policy: STRICT_POLICY, attestationFetch: async () => null });
+  const governor = new SafetyGovernor({ policy: STRICT_POLICY });
   const a = createSimAdapter({ room: quietRoom(SIM_ROOMS.default), speed: 50, governor });
   try {
     await a.open(); armQe(governor, a.deviceKey());

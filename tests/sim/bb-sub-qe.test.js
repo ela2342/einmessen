@@ -17,7 +17,7 @@ const subCh = (couplingDb) => ({ delayMs: 11.0, gain: 10 ** (couplingDb / 20), f
 const M_OFFSET = 70, coupling = (m, L) => m - L - M_OFFSET;   // e70e-sub-qe calibration: m(L) ≈ L + coupling + 70
 
 async function bbLadder(noise, subCouplingDb, { outs = [0, 2] } = {}) {
-  const governor = new SafetyGovernor({ policy: STRICT_POLICY, attestationFetch: async () => null });
+  const governor = new SafetyGovernor({ policy: STRICT_POLICY });
   const a = createSimAdapter({ room: { driftPpm: 8, noise, channels: { 0: MAIN, 2: subCh(subCouplingDb) } }, speed: 10, governor });
   await a.open();
   governor.arm(a.deviceKey(), { topology: blackBoxTopology([{ out: 0 }, { out: 2, kind: 'sub' }]) });

@@ -21,7 +21,7 @@ after(async () => { for (const a of opened) { try { a.stopAll(); await a.close()
 const MIN = 60 * 1000;
 
 async function session({ speed = 50, clock = null } = {}) {
-  const governor = new SafetyGovernor({ policy: STRICT_POLICY, attestationFetch: async () => null, ...(clock ? { clock } : {}) });
+  const governor = new SafetyGovernor({ policy: STRICT_POLICY, ...(clock ? { clock } : {}) });
   const a = createSimAdapter({ room: RAMP_ROOM, speed, liveStream: 'audio', userActivation: () => true, governor });
   opened.push(a);
   await a.open(); armQe(governor, a.deviceKey());

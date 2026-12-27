@@ -88,7 +88,7 @@ test('S2 M4 handoff: 3 positions × (L, R, Sub) real takes in ONE session (mic m
   const ch = setupPatchFor(topology, null).channels.map(({ stimulusHpHz, ...c }) => (STOPGAP_HP && stimulusHpHz != null ? { ...c, stimulusHpHz } : c));
   assert.ok(!STOPGAP_HP || ch.filter((c) => c.kind === 'main').every((c) => c.stimulusHpHz === 100), `the tops carry the protection HP: ${JSON.stringify(ch.map((c) => [c.out, c.stimulusHpHz]))}`);
   let a = null; const T0 = Date.parse('2026-12-25T08:00:00Z');
-  const governor = new SafetyGovernor({ policy: STRICT_POLICY, attestationFetch: async () => null, clock: () => T0 + (a ? a.nowFrame() / 48 : 0) });
+  const governor = new SafetyGovernor({ policy: STRICT_POLICY, clock: () => T0 + (a ? a.nowFrame() / 48 : 0) });
   const cfg = { driftPpm: 8, noise: { rmsDbfs: -84, color: 'pink', seed: 31 }, channels: POSITIONS.P1 };
   a = createSimAdapter({ room: cfg, speed: 20, governor });
   try {
