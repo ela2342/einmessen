@@ -32,6 +32,15 @@ test('attestation: a program above the level needs one; below it needs none', { 
   assert.equal(code(() => g.check(prog(-50), CTX)), 'ok', 'at/below −45 no attestation');
 });
 
+test('attestation: an operator GO is single use — the first start above the level consumes it, a second start needs a new one', { todo: TODO }, async () => {
+  // the QE (GO-removal review): the deleted GO-file case also pinned SINGLE USE; that's a property of the contract, so it
+  // stays pinned here for the operator GO (rule 2)
+  const { g } = gov();
+  g.attestChain({ source: 'operator', verdict: 'GO' });   // qe-allow-operator-attest: single use (the QE's independent pin of the contract)
+  assert.equal(code(() => g.check(prog(-40), CTX)), 'ok', 'the first start above the level is attested');
+  assert.equal(code(() => g.check(prog(-40), CTX)), 'chain-attestation-required', 'consumed: a second start needs a new one');
+});
+
 test('attestation: an operator GO older than 60 s by the ENGINE clock at the start is refused (the engine clock decides)', { todo: TODO }, async () => {
   const { g, tick } = gov();
   g.attestChain({ source: 'operator', verdict: 'GO' });   // qe-allow-operator-attest: the 60 s rule (moved from the GO file, rule 2)
