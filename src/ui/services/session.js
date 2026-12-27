@@ -13,15 +13,20 @@ export { APP_VERSION };
 
 /**
  * AD §54 IC-1: confirmations are a person's statement about this rig on this machine, so an imported session carries none.
- * Every protection / power confirmation and the last ladder's acoustic reference are cleared (the values stay as
- * proposals; the outProtection floor stays: it can only make things safer).
+ * Cleared: every protection / power confirmation, the speaker-description marker (topology.described: an owner statement
+ * that lifts the black-box −35 dBFS cap, BB-3) and the last ladder's acoustic reference. Kept: the values as proposals;
+ * the outProtection floor (it can only make things safer); outChainGainDb (it only lowers a power limit, and a power limit
+ * needs a confirmation, which is cleared).
  */
 export function stripConfirmations(data) {
   const setup0 = data?.session?.setup;
   if (!setup0) return data;
   // the per-output acoustic reference of the last ladder (how loud each speaker was at the mic HERE) belongs to that rig too
   const { levelLadder, ...setupNoRef } = setup0; void levelLadder;
-  const t = setup0.topology;
+  const t0 = setup0.topology;
+  // worker-live / AD on 49ad795: a file's `described` marker lifted the black-box cap; every output starts undescribed
+  const t = t0 && typeof t0 === 'object' ? (() => { const { described, ...rest } = t0; void described; return rest; })() : t0;
+  if (t !== t0) setupNoRef.topology = t;
   if (!t || !Array.isArray(t.drivers)) return { ...data, session: { ...data.session, setup: setupNoRef } };
   const stripped = t.drivers.filter((d) => d.protectionConfirmed || d.peMaxConfirmed).map((d) => d.id);
   const drivers = t.drivers.map((d) => {
