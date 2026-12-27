@@ -2497,3 +2497,5 @@ Critical and high defects block DoD.
 **Fix direction (worker-engine; the governor check stays complete, only where and when it runs changes):** move or slice the governor's check at the ramp start, as the other BUG-095 steps did.
 
 **Tests:** the 4x CPU gate stores S1's take in 3 of 3 runs on the fixed hash, with no gap of 200 ms or more in the ladder's ramp starts; the paired profile against main.
+
+**Queue (team lead, 2026-12-27):** worker-engine takes it after the D-064 lane, together with the other BUG-095-family items (BUG-095, BUG-135), as one set.
