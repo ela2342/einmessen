@@ -29,6 +29,9 @@ SIMSPEED = os.environ.get("E2E_SIMSPEED") or ("1" if os.environ.get("E2E_METHOD"
 # (default cont, what she'll use); a continuous take runs until "Finish take", pressed after E2E_CONT_LOOPS loops (default 3).
 METHOD = os.environ.get("E2E_METHOD", "cont")
 CONT_LOOPS = int(os.environ.get("E2E_CONT_LOOPS", "3"))
+# E2E_CPU_THROTTLE (profile_wrap.py / gate.yml: CDP CPU throttling, e.g. 4): the page runs that many times slower, so the
+# harness's fixed waits scale with it (team lead: ×4 profiles timed out at 30 s with no gate trip). Default 1 = unchanged.
+TSCALE = max(1.0, float(os.environ.get("E2E_CPU_THROTTLE") or 1))
 URL = (f"{BASE}/index.html?audio=loopback&room={ROOM}&agent=1" if AUDIO == "loopback" else f"{BASE}/index.html?audio=sim&simspeed={SIMSPEED}&room={ROOM}")
 FIX = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "fixtures", "private", "owner-session-topology.json")
 # CI / public runs (worker-live's CI gate): E2E_TOPOLOGY=<path> to a neutral fixture, e.g. tests/fixtures/rew-reference-topology.json
@@ -329,11 +332,11 @@ def ended_by_alert(al):
 
 def finish_continuous(page, pos_index):
     """A continuous take runs until Finish take: wait until the status shows CONT_LOOPS loops, then press Finish take."""
-    t0 = time.time(); loops = 0; limit = 600.0                             # outer cap; tightened once the loop length is known
+    t0 = time.time(); loops = 0; limit = 600.0 * TSCALE                    # outer cap; tightened once the loop length is known
     # the take must start counting from 0: the status may still show the previous take for a moment (seen on 2e1ecee: P2
     # read "3 loops" at 0 s and finished an empty take). Wait until this take's own count is below N first.
     first_txt, fresh = None, False
-    while time.time() - t0 < 30:
+    while time.time() - t0 < 30 * TSCALE:
         st = page.locator("[data-testid=cont-status]")
         txt = st.first.inner_text() if st.count() else ""
         first_txt = first_txt or txt
@@ -353,7 +356,7 @@ def finish_continuous(page, pos_index):
         loops = int(m.group(1)) if m else 0
         ls = re.search(r"changes show within\s+([\d.]+)\s*s", txt)          # the loop length (AD: bound the wait by the take)
         if ls:
-            limit = min(600.0, CONT_LOOPS * float(ls.group(1)) * 3 + 60)
+            limit = min(600.0, CONT_LOOPS * float(ls.group(1)) * 3 + 60) * TSCALE
         if loops >= CONT_LOOPS:
             break
         al = " ".join(page.evaluate("() => [...document.querySelectorAll('[role=alert]')].map((e) => e.innerText)"))
@@ -383,7 +386,7 @@ def measure(page, pos_index=0, attest_before=0):
     has_method = meth.count() > 0
     if has_method and meth.first.get_attribute("aria-pressed") != "true":
         meth.first.click(); page.wait_for_timeout(300)
-    page.wait_for_function(f"() => ({ENABLED})('measure-start')", timeout=30000)
+    page.wait_for_function(f"() => ({ENABLED})('measure-start')", timeout=int(30000 * TSCALE))
     n0 = page.evaluate(f"async () => Object.keys({CTX}.store.get().measurements || {{}}).length")
     tid(page, "measure-start").click()
     if has_method and METHOD == "cont":
@@ -468,6 +471,7 @@ def main():
             ctx.add_init_script(CLOCK_INIT)
             ctx.add_init_script(HEARTBEAT_INIT)
         page = ctx.new_page()
+        page.set_default_timeout(int(30000 * TSCALE))                   # Playwright's own 30 s default scales too
         errors = []
         page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
         errors_all = []
