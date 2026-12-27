@@ -21,7 +21,7 @@ else
   MINE=1
 fi
 cd "$W" || exit 2
-for p in tests/fixtures/rew tests/fixtures/private vendor/pyodide tests/live/reference; do
+for p in tests/fixtures/rew tests/fixtures/private vendor/pyodide; do   # (tests/live/reference: unused since the GO harness's removal, §19.4)
   [ -e "$R/$p" ] && [ ! -e "$p" ] && ln -s "$R/$p" "$p"
 done
 mkdir -p tests/reports

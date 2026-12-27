@@ -5,7 +5,7 @@
 // file's own value, never the list. This file names no owner value on purpose: a committed list would itself be the leak.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, readdirSync, existsSync, statSync } from 'node:fs';
+import { readFileSync, readdirSync, existsSync, lstatSync } from 'node:fs';
 import { join, dirname, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -18,7 +18,10 @@ function* jsonFiles(dir) {
   for (const name of readdirSync(dir)) {
     const p = join(dir, name);
     if (SKIP_DIRS.has(p) || name === 'node_modules') continue;
-    const st = statSync(p);
+    const st = lstatSync(p);
+    // a symlink is never committed data: test_hash.sh and the gates link git-ignored local directories in from the main repo
+    // (worker-engine 2026-12-27: tests/live/reference, the deleted GO harness's snapshot, failed this check in a checkout)
+    if (st.isSymbolicLink()) continue;
     if (st.isDirectory()) yield* jsonFiles(p);
     else if (name.endsWith('.json')) yield p;
   }
