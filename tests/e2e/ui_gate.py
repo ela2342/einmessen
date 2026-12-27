@@ -14,6 +14,9 @@ SIZES = [(1440, 780), (1366, 768), (1440, 900)]   # screenshots: her real viewpo
 
 def screens_dir():
     h = os.environ.get("E2E_HASH") or "unknown"
+    # a Blocks run's shots always get their own folder, however it was started (E2E_PART or by hand), so one gate's set is never mixed
+    if os.environ.get("E2E_METHOD") == "blocks" and not h.endswith("-blocks"):
+        h += "-blocks"
     d = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "reports", "e2e", "screens", h)
     os.makedirs(d, exist_ok=True)
     return os.path.abspath(d)
