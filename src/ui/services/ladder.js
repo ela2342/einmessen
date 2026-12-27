@@ -547,20 +547,20 @@ export const LADDER_VERDICT_SHORT = {
   'ladder-loud': 'louder than expected', 'watchdog-tripped': 'stopped by watchdog',
 };
 
-/** "✓ confirmed · 18 dB above room noise" / "✓ confirmed · low confidence" / "— not reached" / "✕ {stop}" from r.channels[out] ({ verdict, marginDb, confirmed }); else null. */
+/** "✓ confirmed · 18 dB above room noise" / "✓ confirmed · low confidence" / "— not confirmed" / "✕ {stop}" from r.channels[out] ({ verdict, marginDb, confirmed }); else null. */
 export function ladderVerdictText(v, { stopCode = null } = {}) {
   if (!v || !v.verdict) return null;
   // ux-spec v1.145: a negative margin is normal (detected by correlation below the room noise)
   const mTxt = !Number.isFinite(v.marginDb) ? '' : Math.round(v.marginDb) >= 0 ? ` · ${r0(v.marginDb)} dB above room noise` : ` · detected ${r0(-v.marginDb)} dB below room noise`;
   if (v.confirmed && (v.lowConfidence === 'rise' || v.lowConfidence === 'detect')) return { ok: true, text: LOW_CONFIDENCE_CHIP };   // ux-spec v1.192
   if (v.verdict === 'ok' && v.confirmed) return { ok: true, text: `✓ confirmed${Number.isFinite(v.confirmedDbfs) ? ` at ${r0(v.confirmedDbfs)} dBFS` : ''}${mTxt}` };
-  // BUG-128 (ux-spec v1.209): its own verdict is fine but the ladder stopped before it got to it; the ladder's own stop on
-  // this driver (stopCode: lad.error.code when lad.error.channel is this out) stays a ✕ with that stop
-  if (v.verdict === 'ok' && !v.confirmed) return stopCode ? { ok: false, text: `✕ ${ladderStopShort(stopCode)}` } : { ok: false, notReached: true, text: NOT_REACHED_CHIP };
+  // BUG-128 (ux-spec v1.214): its own steps passed but it isn't confirmed. The ladder's own stop on this driver (stopCode:
+  // lad.error.code when lad.error.channel is this out) stays a ✕ with that stop; a stop that names no driver → not confirmed
+  if (v.verdict === 'ok' && !v.confirmed) return stopCode ? { ok: false, text: `✕ ${ladderStopShort(stopCode)}` } : { ok: false, notConfirmed: true, text: NOT_CONFIRMED_CHIP };
   return { ok: false, text: `✕ ${ladderStopShort(v.verdict)}` };
 }
-export const NOT_REACHED_CHIP = '— not reached';
-export const notReachedTip = (driver) => `The level ladder stopped before it got to ${driver}, so ${driver} isn't confirmed yet. The reason is in the ladder's stop line.`;
+export const NOT_CONFIRMED_CHIP = '— not confirmed';
+export const notConfirmedTip = (driver) => `${driver} passed its own steps, but the level ladder stopped later, so ${driver} isn't confirmed. The reason is in the ladder's stop line.`;
 
 
 /**
