@@ -4,7 +4,7 @@
 
 import { SafetyGovernor, programGainAt, envelopeGainAt, holdFor, holdExpectDelayS, continuationProgram, CONTINUED_KINDS, MAX_DURATION_S, LIVE_TF_MIN_S, levelNowOf, loopBuffer } from './adapter.js';
 import { interpAt, kernelForRate } from '../dsp/resample.js';
-import { fftConvolve, MicStream, LazyConv, burstGainAt } from './sim-room.js';
+import { fftConvolve, MicStream, LazyConv, burstGainAt, lazyLayoutBuffer, needFrames } from './sim-room.js';
 import { resolveLadderWatch, ladderConfirmation, ladderStepInfo } from '../ladder.js';
 import { micInputAllowed, programmeInputAllowed } from './safety-policy.js';
 import { Watchdog, watchSpec } from './watchdog.js';
@@ -98,6 +98,7 @@ export function createSimAdapter(opts = {}) {
       const deadline = (globalThis.performance?.now?.() ?? Date.now()) + 8;   // ≤ ~8 ms per task (main-thread budget); the rest next tick
       while ((q + 1) * Q <= upTo && (globalThis.performance?.now?.() ?? Date.now()) < deadline) {
         let ss = 0, pk = 0;
+        for (const pb of chain.pbs) { const e = chain.startFrame + (q + 1) * Q - pb.startFrame; if (e > 0) for (const b of pb.program.buffers.values()) needFrames(b, e); }   // lazy layout buffers: this quantum
         for (let k = q * Q; k < (q + 1) * Q; k++) {
           const f = chain.startFrame + k;
           let v = 0;
@@ -205,7 +206,14 @@ export function createSimAdapter(opts = {}) {
     // SP-9/SP-11: schedule only private copies of the governor's regenerated buffers
     // (BUG-095: a looped program — one period + its phase — is materialised here; the sim is a test adapter; a layout
     // program's buffers view renders its layouts with the player's own code, layout-player-core.js)
-    const program = { ...checked, buffers: new Map([...checked.buffers].map(([k, v]) => [k, checked.periodLoop ? loopBuffer(v, checked.periodLoop.phase, checked.playFrames) : Float32Array.from(v)])) };
+    // BUG-095/147 (team-lead: the sim's Continuous start, ≈ 100–125 ms materialising a 120 s chunk in the sim gates): a
+    // LAYOUT program's outputs are filled on demand from its layouts (sim-room.js lazyLayoutBuffer; every reader below calls
+    // needFrames first), never all at once here. opts.materialiseLayouts (tests only): the old whole render, for the check.
+    const lazy = checked.layouts && !checked.periodLoop && !opts.materialiseLayouts;
+    // AD (SP-9/SP-11, private copies): the layout's period is copied here — one period per output, not the chunk — so a
+    // later write into checked.layouts' periods never changes what the sim renders, captures or judges
+    const program = { ...checked, buffers: new Map(lazy ? [...checked.layouts].map(([k, lay]) => [k, lazyLayoutBuffer({ ...lay, period: lay.period.slice() })])
+      : [...checked.buffers].map(([k, v]) => [k, checked.periodLoop ? loopBuffer(v, checked.periodLoop.phase, checked.playFrames) : Float32Array.from(v)])) };
     let resolveDone;
     const pb = {
       seq: ++playSeq, startFrame: start, durationFrames: program.playFrames, program, checked, chain, stopFrame: null, finished: false,
@@ -296,7 +304,7 @@ export function createSimAdapter(opts = {}) {
         for (const [out, b] of pb.program.buffers) {
           const h = room.irs.get(out);
           if (!h) continue;
-          convs.push({ b, conv: new LazyConv((o, m) => { const x = new Float64Array(m), g = steadyGain(pb, o, m, false); if (g !== null) { for (let i = 0; i < m; i++) { const k = o + i; x[i] = k < b.length ? b[k] * g : 0; } } else for (let i = 0; i < m; i++) { const k = o + i; x[i] = k < b.length ? b[k] * pbGainAt(pb, k) : 0; } return x; }, b.length, h) });
+          convs.push({ b, conv: new LazyConv((o, m) => { needFrames(b, o + m); const x = new Float64Array(m), g = steadyGain(pb, o, m, false); if (g !== null) { for (let i = 0; i < m; i++) { const k = o + i; x[i] = k < b.length ? b[k] * g : 0; } } else for (let i = 0; i < m; i++) { const k = o + i; x[i] = k < b.length ? b[k] * pbGainAt(pb, k) : 0; } return x; }, b.length, h) });
         }
         const len = convs.length ? Math.max(...convs.map((x) => x.conv.out.length)) : 0;
         c = { convs, acc: new Float64Array(len), accDone: 0, state: stateOf(pb) };
@@ -424,7 +432,7 @@ export function createSimAdapter(opts = {}) {
       const last = history[history.length - 1];
       if (!last) return 0;
       let v = 0;
-      for (const p of last.chain.pbs) { const i = f - p.startFrame, b = p.program.buffers.get(out); if (b && i >= 0 && i < b.length) v += b[i] * pbGainAt(p, i); }
+      for (const p of last.chain.pbs) { const i = f - p.startFrame, b = p.program.buffers.get(out); if (b && i >= 0 && i < b.length) { needFrames(b, i + 1); v += b[i] * pbGainAt(p, i); } }
       return v;
     },
     get openInfo() { return open?.info ?? null; },
@@ -432,6 +440,8 @@ export function createSimAdapter(opts = {}) {
     get isPlaying() { return !!playback && !playback.chain.finished; },
     /** Tests only: the sim's gain functions (steadyGain's invariant against the per-sample gain). */
     _gainHooks() { return { steadyGain, pbGainAt, pathGainAt }; },
+    /** Tests only (BUG-095/147): the latest scheduled chunk's played buffers, its start and how far the watchdog has judged its chain. */
+    _lastPlayed() { const pb = history[history.length - 1]; return pb ? { buffers: pb.program.buffers, startFrame: pb.startFrame, judgedFrame: pb.chain.wdFrame ?? null } : null; },
     /** US-023 (display only): { [out]: dBFS } played now (declared level + the governor's envelope), or null. */
     outputLevelNow() { return playback && !playback.chain.finished && !playback.chain.stopped ? levelNowOf(playback.program, playback.startFrame, nowFrame()) : null; },
     /**
@@ -649,6 +659,7 @@ export function createSimAdapter(opts = {}) {
         if (closed || !open) { clearInterval(timer); return; }
         const n = CAPTURE_CHUNK_FRAMES, d = new Float32Array(n), pb = playback && !playback.finished ? playback : null;
         const r0 = pb ? nowFrame() - pb.startFrame : 0;
+        if (pb && r0 + n > 0) for (const b of pb.program.buffers.values()) needFrames(b, r0 + n);   // lazy layout buffers
         for (let i = 0; i < n; i++) {
           let v = nz * rnd() * 3.46;                                    // uniform → RMS ≈ nz
           if (pb) for (const [out, b] of pb.program.buffers) {
