@@ -180,3 +180,13 @@ test('AD (ladder hop): audio closed, the session switched or a new run during th
     assert.equal((await r.lad.run()).ok, true);
     assert.equal(r.lad.current().invalidatedBy, undefined); assert.ok(r.store.get().session.setup.levelLadder); }
 });
+
+test('ux-spec v1.216b: a ladder marked "audio closed" reads "audio was closed" until audio is reopened, then "audio was reopened"', async () => {
+  const { ladderValidity, ladderStaleReason } = await import('../../../src/ui/services/measure.js');
+  const cur = { handle: {}, token: 't1', summary: { channels: {} }, invalidatedBy: 'audio closed' };
+  assert.deepEqual(ladderValidity(cur, { sessionToken: 't1' }, null), { state: 'stale', what: 'audio was closed' }, 'closed, same audio session');
+  assert.deepEqual(ladderValidity(cur, { sessionToken: 't2' }, null), { state: 'stale', what: 'audio was reopened' }, 'reopened: a new token');
+  assert.equal(ladderStaleReason('audio was closed'), 'Level ladder out of date (audio was closed). Reopen audio, then repeat it before measuring.');
+  assert.equal(ladderStaleReason('audio was reopened'), 'Level ladder out of date (audio was reopened). Repeat it before measuring.');
+  assert.equal(ladderStaleReason('sample rate changed'), 'Level ladder out of date (sample rate changed). Repeat it before measuring.');
+});

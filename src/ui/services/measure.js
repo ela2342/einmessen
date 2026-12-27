@@ -138,11 +138,19 @@ export function shortWhat(w) {
 }
 
 // owner 2026-12-25 (BUG-104): the ladder has no age limit; it stays valid for the audio session
+/** ux-spec §5.6 ladder-stale reason; v1.216b: audio closed (not reopened) asks to reopen it first. */
+export function ladderStaleReason(what) {
+  return what === 'audio was closed'
+    ? 'Level ladder out of date (audio was closed). Reopen audio, then repeat it before measuring.'
+    : `Level ladder out of date (${what}). Repeat it before measuring.`;
+}
+
 export function ladderValidity(cur, raw, plan) {
   if (!cur || !cur.handle) return { state: 'none' };
   if (cur.invalidatedBy === 'watchdog') return { state: 'stale', what: 'acoustic watchdog tripped' };
-  if (cur.invalidatedBy === 'audio closed') return { state: 'stale', what: 'audio was reopened' };   // the ladder service's own close mark
   if (raw && raw.sessionToken !== undefined && raw.sessionToken !== cur.token) return { state: 'stale', what: 'audio was reopened' };
+  // ux-spec v1.216b: the ladder service's own close mark, while that audio session isn't reopened
+  if (cur.invalidatedBy === 'audio closed') return { state: 'stale', what: 'audio was closed' };
   const sum = cur.summary || {};
   if (raw && typeof raw.deviceKey === 'function' && sum.deviceKey && raw.deviceKey() !== sum.deviceKey) return { state: 'stale', what: 'audio device changed' };
   if (plan && sum.sampleRate && plan.sampleRate !== sum.sampleRate) return { state: 'stale', what: 'sample rate changed' };
@@ -247,7 +255,7 @@ export function createMeasureService({ store, audio, db, toast, getEngine, getLa
       if (names.length) return { state: 'stale', code: 'ladder-missing-speaker', what: 'speaker not in the ladder', reason: ladderMissingText(names) };
     }
     if (v.state === 'none') return { state: 'none', code: 'ladder-required', reason: LADDER_REQUIRED };
-    return { state: 'stale', code: 'ladder-stale', what: v.what, reason: `Level ladder out of date (${v.what}). Repeat it before measuring.` };
+    return { state: 'stale', code: 'ladder-stale', what: v.what, reason: ladderStaleReason(v.what) };
   }
 
   /** Ladder state for the views (null while the engine or the audio isn't ready). */
