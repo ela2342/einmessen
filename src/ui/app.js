@@ -28,7 +28,7 @@ import { StatusBar } from './components/statusbar.js';
 import { Overlays, Banner } from './components/overlays.js';
 import { ChainPause } from './components/chaincheck.js';   // D-056 (b) sequence pause (§5.6)
 import { HelpPanel } from './components/help.js';
-import { Dock, dockKey } from './components/dock.js';
+import { Dock, dockKey, onLiveSlm } from './components/dock.js';
 import { Landing } from './views/landing.js';
 import { Placeholder } from './views/placeholder.js';
 import { SetupView } from './views/setup.js';
@@ -201,8 +201,9 @@ async function boot() {
   // D-059 (AD §64): telemetry to the page's own test server only (tests/serve.py), off without it; observer only
   try {
     const poster = createTelemetryPoster({ location: window.location, fetch: window.fetch.bind(window),
-      page: () => ({ appVersion: APP_VERSION, sessionId: store.get().session?.id ?? null, ...(store.get().audio.loopback ? { audioMode: 'loopback' } : {}) }) });
-    services.telemetry = createTelemetryService({ audio: services.audio, poster });
+      page: () => ({ appVersion: APP_VERSION, sessionId: store.get().session?.id ?? null, ...(store.get().audio.loopback ? { audioMode: 'loopback' } : {}) }),
+      onStatus: (failing) => store.set((s) => ({ ...s, ui: { ...s.ui, telemetryFailing: !!failing } })) });   // BUG-133: the status bar item only
+    services.telemetry = createTelemetryService({ audio: services.audio, poster, store, onSlm: onLiveSlm });   // BUG-099: + input / SPL state
     services.telemetry.attach(null);
   } catch { services.telemetry = null; }
   // never a silent mock: a failed engine load is an error state with the fix

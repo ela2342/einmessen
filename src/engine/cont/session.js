@@ -111,6 +111,44 @@ export function startContinuous({ adapter, ladder, plan, durationS, record = nul
   timer.unref?.();
   track(first);
   const closeRecorder = () => { rec.closed = true; for (const w of rec.windows) { try { w.cap?.end?.(); } catch { /* ended */ } } };
+  async function finishTake(meta, st) {
+    if (!rec) throw new SafetyError('program', 'this continuous session was started without a recorder');
+    st.stage = 'windows';
+    const endF = Math.min(endFrame(), adapter.nowFrame() + Math.round(0.05 * fs));
+    if (!stopped) { reason = 'finished'; current.stop(); push({ endFrame: endF }); finish('finished'); }
+    const recEnd = endF + Math.round(CONT_RECORD_TAIL_S * fs), r0 = f0 - rec.P0;
+    while (rec.windows[rec.windows.length - 1].start + W < recEnd) addWindow();
+    rec.closed = true;
+    const need = rec.windows.filter((w) => w.start < recEnd);
+    for (const w of rec.windows.filter((x) => x.start >= recEnd)) { try { w.cap?.end?.(); } catch { /* ended */ } }
+    // the last window completes ≤ 2 s (one window) after the tail; never wait forever (worker-ui's page run: finish()
+    // hung): past the bound, finish rejects with the windows that never arrived (a 'capture-gap', not a silent hang)
+    const boundMs = Math.max(0, (need[need.length - 1].start + W - adapter.nowFrame()) / fs * 1000) / (adapter.speed ?? 1) + 10000;
+    let timer;
+    const timedOut = await Promise.race([Promise.all(need.map((w) => w.p)).then(() => false), new Promise((r) => { timer = setTimeout(() => r(true), boundMs); })]);
+    clearTimeout(timer);
+    if (timedOut) {
+      const missing = need.filter((w) => !w.samples).map((w) => `${((w.start - r0) / fs).toFixed(1)} s`);
+      throw Object.assign(new Error(`the take's recording didn't complete: ${missing.length} capture window(s) never arrived (at ${missing.join(', ')} into the recording)`), { code: 'capture-gap' });
+    }
+    if (rec.failed) throw rec.failed;
+    if (need.some((w) => !w.samples)) throw Object.assign(new Error('the take\'s recording is incomplete'), { code: 'capture-gap' });
+    st.stage = 'recording';
+    const n = recEnd - r0, recording = new Float32Array(n);
+    for (const w of need) if (w.samples) recording.set(w.samples.subarray(0, Math.min(w.samples.length, n - (w.start - r0))), w.start - r0);
+    // the take's content (stimulus phase 0) starts at contentStart (after any governor preamble): that is the pre-roll's end
+    const mplan = measurementPlanOfCont(plan, { tPrerollS: (contentStart - r0) / fs, roles: record.roles, timingRefOut: record.timingRefOut, driverIds: record.driverIds });
+    st.stage = 'analyse';
+    let parts = null;                                                  // worker-live (×4): the summary's heavy parts come from the worker
+    // D-064 §16.3: the cap and overrides the take was checked under (its first chunk; a grant needs silence)
+    const fullMeta = { capDbfsRms: first.capDbfsRms ?? adapter.governor.effectiveCapDbfs(), policyKind: adapter.governor.policy.kind, ...meta, overrides: [...(first.overrides ?? [])] };
+    const m = await record.client.analyse(recording, mplan, { meta: fullMeta, onProgress: (p) => { if (p?.type === 'measurement-summary-parts') parts = p.parts; } });
+    // diagnostics for defect reports (worker-live: continuous takes emitted none), as measure.js does for block takes:
+    // one small summary per finished analysis, never shown; telemetry never affects the take
+    try { tEvent('measurement-summary', measurementSummary(m, { take: meta.take ?? null, parts })); } catch { /* telemetry off */ }
+    return m;
+  }
+
   const session = {
     /** The estimator's reference: the plan, the frame of content phase 0, the latency lower bound, the current end. */
     get reference() {
@@ -131,36 +169,15 @@ export function startContinuous({ adapter, ladder, plan, durationS, record = nul
      * recording (pre-roll, the take, the tail) is analysed in the engine client → Promise<Measurement> (plan.method 'cont').
      */
     async finish(meta = {}) {
-      if (!rec) throw new SafetyError('program', 'this continuous session was started without a recorder');
-      const endF = Math.min(endFrame(), adapter.nowFrame() + Math.round(0.05 * fs));
-      if (!stopped) { reason = 'finished'; current.stop(); push({ endFrame: endF }); finish('finished'); }
-      const recEnd = endF + Math.round(CONT_RECORD_TAIL_S * fs), r0 = f0 - rec.P0;
-      while (rec.windows[rec.windows.length - 1].start + W < recEnd) addWindow();
-      rec.closed = true;
-      const need = rec.windows.filter((w) => w.start < recEnd);
-      for (const w of rec.windows.filter((x) => x.start >= recEnd)) { try { w.cap?.end?.(); } catch { /* ended */ } }
-      // the last window completes ≤ 2 s (one window) after the tail; never wait forever (worker-ui's page run: finish()
-      // hung): past the bound, finish rejects with the windows that never arrived (a 'capture-gap', not a silent hang)
-      const boundMs = Math.max(0, (need[need.length - 1].start + W - adapter.nowFrame()) / fs * 1000) / (adapter.speed ?? 1) + 10000;
-      let timer;
-      const timedOut = await Promise.race([Promise.all(need.map((w) => w.p)).then(() => false), new Promise((r) => { timer = setTimeout(() => r(true), boundMs); })]);
-      clearTimeout(timer);
-      if (timedOut) {
-        const missing = need.filter((w) => !w.samples).map((w) => `${((w.start - r0) / fs).toFixed(1)} s`);
-        throw Object.assign(new Error(`the take's recording didn't complete: ${missing.length} capture window(s) never arrived (at ${missing.join(', ')} into the recording)`), { code: 'capture-gap' });
-      }
-      if (rec.failed) throw rec.failed;
-      if (need.some((w) => !w.samples)) throw Object.assign(new Error('the take\'s recording is incomplete'), { code: 'capture-gap' });
-      const n = recEnd - r0, recording = new Float32Array(n);
-      for (const w of need) if (w.samples) recording.set(w.samples.subarray(0, Math.min(w.samples.length, n - (w.start - r0))), w.start - r0);
-      // the take's content (stimulus phase 0) starts at contentStart (after any governor preamble): that is the pre-roll's end
-      const mplan = measurementPlanOfCont(plan, { tPrerollS: (contentStart - r0) / fs, roles: record.roles, timingRefOut: record.timingRefOut, driverIds: record.driverIds });
-      // D-064 §16.3: the cap and overrides the take was checked under (its first chunk; a grant needs silence)
-      const m = await record.client.analyse(recording, mplan, { meta: { capDbfsRms: first.capDbfsRms ?? adapter.governor.effectiveCapDbfs(), policyKind: adapter.governor.policy.kind, ...meta, overrides: [...(first.overrides ?? [])] } });
-      // diagnostics for defect reports (worker-live: continuous takes emitted none), as measure.js does for block takes:
-      // one small summary per finished analysis, never shown; telemetry never affects the take
-      try { tEvent('measurement-summary', measurementSummary(m, { take: meta.take ?? null })); } catch { /* telemetry off */ }
-      return m;
+      // the silent Finish defect (gate 52101407276: finish() rejected, the reason never reached anyone): ONE 'cont-finish'
+      // telemetry event per finish — ok, or the error's code and message and the stage it failed in. Diagnostics only.
+      const t0 = globalThis.performance?.now?.() ?? Date.now(), st = { stage: 'start' };
+      const report = (x) => { try { tEvent('cont-finish', { ...x, stage: st.stage, ms: (globalThis.performance?.now?.() ?? Date.now()) - t0 }); } catch { /* telemetry off */ } };
+      try {
+        const m = await finishTake(meta, st);
+        st.stage = 'done'; report({ ok: true, code: null, message: null, status: m?.status ?? null });
+        return m;
+      } catch (e) { report({ ok: false, code: e?.code ?? 'internal', message: String(e?.message ?? e).slice(0, 300), status: null }); throw e; }
     },
     on(ev, cb) { if (!listeners.has(ev)) listeners.set(ev, new Set()); listeners.get(ev).add(cb); return () => listeners.get(ev).delete(cb); },
     /** live.subscribe({ layer: 'cont', reference }) for this session; continuations and STOP are forwarded. */

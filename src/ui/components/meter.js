@@ -6,12 +6,13 @@ import { useStore, services } from '../context.js';
 import { num } from '../format.js';
 import { onLiveMeter } from './dock.js';
 import { engine } from '../services/engine.js';
-import { gaugeSpl, GAUGE_SPL_TIP } from '../state/spl.js';   // BUG-098
+import { gaugeSpl, GAUGE_SPL_TIP, meterOnZWide } from '../state/spl.js';   // BUG-098
 
 export function MicMeter({ guide = true } = {}) {
   const open = useStore((s) => s.audio.status === 'open');
   const roomNoise = useStore((s) => s.session?.roomNoise);
   const kind = useStore((s) => s.audio.adapterKind);
+  const splSetting = useStore((s) => s.ui.spl || null);   // ux-spec v1.211: (Z, IEC) while the meter is on Z wide
   const [m, setM] = useState(null);
   const [lv, setLv] = useState(null);
   const peakHold = useRef({ v: -120, at: 0 });
@@ -53,7 +54,7 @@ export function MicMeter({ guide = true } = {}) {
       <div class="mark clip" style=${`left:${pos(-1)}`}><span>clip</span></div>
     </div>
     ${(() => {
-      const g = gaugeSpl(rms, splCal);
+      const g = gaugeSpl(rms, splCal, { meterZWide: meterOnZWide(splSetting, (() => { try { return !!(services.live && services.live.zWide && services.live.zWide()); } catch { return false; } })()) });
       if (!g) return html`<div class="meter-num"><span class="num big">${num(rms, 1)}</span><span class="unit"> dBFS RMS</span> <span class="dim">/</span> <span class="num">${Number.isFinite(peak) ? num(peak, 1) : '—'}</span><span class="unit"> peak</span></div>`;
       return html`<div class="meter-num" data-tip="ctl.mic-meter" data-tip-value=${g.prefix ? GAUGE_SPL_TIP : undefined} tabindex="0" data-testid="mic-meter-spl"><span class="num big">${g.prefix}${num(g.value, 1)}</span><span class="unit"> ${g.unit}</span></div>
         <div class="small dim meter-dbfs" data-testid="mic-meter-dbfs">mic input <span class="num">${num(rms, 1)}</span> dBFS RMS · peak <span class="num">${Number.isFinite(peak) ? num(peak, 1) : '—'}</span> dBFS</div>`;

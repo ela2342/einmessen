@@ -59,8 +59,12 @@ export function createContService({ store, audio, getEngine, getLadder, getLive,
     // BUG-141: the live view (and its plot) is laid out while the take is prepared, before any sound; any early return
     // below goes back to idle
     publish(null);   // QE + gate 52051864738: cleared before the live view appears, so its very first frame reads 0 loops
-    setC((c) => ({ ...c, phase: 'preparing', positionId, startedAt: null, stopReason: null, stopMessage: null }));
-    const r = await startPrepared(positionId, outs, gen);
+    setC((c) => ({ ...c, phase: 'preparing', positionId, startedAt: null, stopReason: null, stopWhere: null, stopMessage: null }));
+    let r;
+    // a rejection on the way (engine load, the client, keeping a pending take) is a refusal with its reason, never a
+    // live view stuck in 'preparing' (AD review of the QE harness, team-lead 2026-12-27)
+    try { r = await startPrepared(positionId, outs, gen); }
+    catch (e) { r = { ok: false, reason: (e && (safetyCodeText(e.code, e) || e.message)) || 'Not started: the engine gave no reason.', ...(e && e.code ? { code: e.code } : {}) }; }
     if (!r.ok) setC((c) => (c.phase === 'preparing' ? { ...c, phase: 'idle' } : c));
     return r;
   }
@@ -84,16 +88,26 @@ export function createContService({ store, audio, getEngine, getLadder, getLive,
     if (sess) return { ok: false, reason: '✕ Not started: a continuous take is already running. Finish it, or press STOP to end it.' };
     try { sess = eng.startContinuous({ adapter: audio.adapter.raw, ladder: getLadder().handle, plan, durationS: CONT_FIRST_CHUNK_S, record }); }
     catch (e) { sess = null; return { ok: false, reason: safetyCodeText(e.code, e) || e.message, code: e.code }; }
-    const my = sess, names = new Map(get().session.setup.channels.map((c) => [c.out, c.name]));
-    const top = Math.max(...plan.channels.map((c) => c.levelDbfsRms));
-    // the band shows the elapsed time only (open-ended); the backstop follows each engine-continued part
-    handle = audio.beginExternal({ kind: 'cont', label: `Measure ${positionId} · continuous · ${outs.map((o) => names.get(o) || o + 1).join(' ')}`, outs, levelDbfs: top,
-      durationS: CONT_FIRST_CHUNK_S, outputEndsS: CONT_FIRST_CHUNK_S + 0.5, openEnded: true }, () => { my.stop(); });
-    publish(null);   // QE: a new take never shows the previous take's feed (loops, curves, Q10) for a moment
-    setC((c) => ({ ...c, phase: 'running', positionId, startedAt: Date.now(), loopS: loopSeconds(plan), stopReason: null, stopMessage: null }));
-    latch = latestPerFrame((ev) => { if (sess === my) publish(ev); }, { ...(raf ? { raf } : {}), ...(caf ? { caf } : {}) });
-    offs = [my.on('chunk', (x) => onChunk(my, x)), my.on('stopped', (x) => ended(my, x))];
-    feedOff = my.subscribe(getLive(), { averaging: get().cont?.averaging ?? CONT_DEFAULT_AVERAGING }, (ev) => latch && latch.push(ev));
+    const my = sess;
+    // AD (set3): a refusal always means nothing plays. A throw after startContinuous (beginExternal, the subscription, …)
+    // stops the engine take and tears down before it is reported as not started
+    try {
+      const names = new Map(get().session.setup.channels.map((c) => [c.out, c.name]));
+      const top = Math.max(...plan.channels.map((c) => c.levelDbfsRms));
+      // the band shows the elapsed time only (open-ended); the backstop follows each engine-continued part
+      handle = audio.beginExternal({ kind: 'cont', label: `Measure ${positionId} · continuous · ${outs.map((o) => names.get(o) || o + 1).join(' ')}`, outs, levelDbfs: top,
+        durationS: CONT_FIRST_CHUNK_S, outputEndsS: CONT_FIRST_CHUNK_S + 0.5, openEnded: true }, () => { my.stop(); });
+      publish(null);   // QE: a new take never shows the previous take's feed (loops, curves, Q10) for a moment
+      setC((c) => ({ ...c, phase: 'running', positionId, startedAt: Date.now(), loopS: loopSeconds(plan), stopReason: null, stopMessage: null }));
+      latch = latestPerFrame((ev) => { if (sess === my) publish(ev); }, { ...(raf ? { raf } : {}), ...(caf ? { caf } : {}) });
+      offs = [my.on('chunk', (x) => onChunk(my, x)), my.on('stopped', (x) => ended(my, x))];
+      feedOff = my.subscribe(getLive(), { averaging: get().cont?.averaging ?? CONT_DEFAULT_AVERAGING }, (ev) => latch && latch.push(ev));
+    } catch (e) {
+      try { my.stop(); } catch { /* already gone */ }
+      teardown(); sess = null; publish(null);
+      setC((c) => ({ ...c, phase: 'idle', stopReason: null, stopWhere: null, stopMessage: null }));   // the refusal line says why
+      throw e;   // start() turns it into the refusal with its reason
+    }
     return { ok: true };
   }
 
@@ -117,7 +131,7 @@ export function createContService({ store, audio, getEngine, getLadder, getLive,
   function ended(my, x) {
     if (sess !== my || my.finishing) return;
     teardown(); sess = null;
-    setC((c) => ({ ...c, phase: 'idle', stopReason: x?.reason ?? 'stopped', stopMessage: x?.reason === 'error' ? (x.code ? safetyCodeText(x.code, x) || x.message : x.message) || null : null }));
+    setC((c) => ({ ...c, phase: 'idle', stopReason: x?.reason ?? 'stopped', stopWhere: 'running', stopMessage: x?.reason === 'error' ? (x.code ? safetyCodeText(x.code, x) || x.message : x.message) || null : null }));
   }
 
   /** ■ Finish take: the output fades out, the recorded take is analysed and goes to the result card (never refused). */
@@ -128,7 +142,7 @@ export function createContService({ store, audio, getEngine, getLadder, getLive,
     setC((c) => ({ ...c, phase: 'analysing' }));
     let m;
     try { m = await my.finish({ positionId: pid }); }
-    catch (e) { teardown(); sess = null; setC((c) => ({ ...c, phase: 'idle', stopReason: 'error', stopMessage: safetyCodeText(e.code, e) || e.message })); return { ok: false, reason: e.message }; }
+    catch (e) { teardown(); sess = null; setC((c) => ({ ...c, phase: 'idle', stopReason: 'error', stopWhere: 'finish', stopMessage: safetyCodeText(e.code, e) || e.message || null })); return { ok: false, reason: e.message }; }
     teardown(); sess = null;
     setC((c) => ({ ...c, phase: 'idle', stopReason: 'finished' }));
     if (m && measure && measure.toReview) measure.toReview({ ...m, positionId: m.positionId || pid });

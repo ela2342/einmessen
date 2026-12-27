@@ -295,11 +295,15 @@ required HP 0 and SAFE-2 n/a, full-band pink could reach −20 dBFS into an unde
 - **black-box outputs are capped at ≤ −35 dBFS RMS** (the unattested region) until a speaker description exists for them;
 - the ladder reports an **HF-only check** (a tweeter-like response — energy only at high frequencies) as data on the
   ladder result; it stops nothing.
-- **BB-3 (AD §97, fail-safe default):** "black-box" is the **default**, not a flag the caller must remember. A driver counts
-  as *described* only if it carries an explicit user-description marker set by the Speakers editor (`described: true`) or
-  confirmed protection / way data entered by the user; every other driver — including topologies built without
-  `blackBoxTopology()`, imported or old sessions — is black-box and capped at ≤ −35. Test: full-range drivers with no
-  marker and no protection data → −35.
+- **BB-3 (AD §97, fail-safe default):** "black-box" is the **default**, not a flag the caller must remember. An output counts
+  as *described* (`topologyDescribed()`, `src/contracts/session.js`) only if the topology carries a valid `described`
+  marker `{ at: ISO time, by: non-empty string }` (topology-wide; on main no editor writes it, only test fixtures — a
+  lane/ui build where the routing editor wrote it never reached main, challenges.md §108), or one of
+  its drivers has a protection or power-data confirmation valid for the current output identity (IC-1…IC-4). In practice
+  an output becomes described only through such a confirmation. Every other output — including topologies built without
+  `blackBoxTopology()`, imported or old sessions — is black-box and capped at ≤ −35; the `blackBox: true` flag of
+  `blackBoxTopology()` is informational only. An imported session file's `described` marker is stripped on import (IC-1).
+  Test: full-range drivers with no marker and no confirmation → −35.
 - **BUG-033 / US-025 reading (confirmed):** the governor keeps requiring a topology object at `arm()`; under D-065 the UI
   supplies the black-box topology when the user hasn't described speakers.
 - **Owner answer (deferring to D-064):** BB-1 (black-box cap ≤ −35) stands as the default; it is
