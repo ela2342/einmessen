@@ -162,3 +162,13 @@ test('BUG-141 (worker-live ×4 on 77a4a7f): no DOM churn per feed event; the hea
   const css = readFileSync(new URL('../../../src/styles/views.css', import.meta.url), 'utf8');
   assert.match(css, /\.cont-live \.cont-finish-slot\.off \{ visibility: hidden; \}/);
 });
+
+test('BUG-141 (×4 on 3231793, a viewport change while the take runs): the re-lay is split over frames and tasks', async () => {
+  const { readFileSync } = await import('node:fs');
+  const g = readFileSync(new URL('../../../src/ui/plot/group.js', import.meta.url), 'utf8');
+  assert.match(g, /this\._ro = new ResizeObserver\(\(\) => \{\n\s+if \(this\._roPending\) return;\n\s+this\._roPending = true;[\s\S]{0,200}raf\(\(\) => \{ this\._roPending = false; if \(this\.panels\.size\) this\._resize\(\); \}\);/, 'one _resize per frame, in the next frame');
+  const v = readFileSync(new URL('../../../src/ui/components/cont-view.js', import.meta.url), 'utf8');
+  assert.match(v, /const later = \(\) => \{ if \(pend \|\| tmo\) return; pend = requestAnimationFrame\(\(\) => \{ pend = 0; tmo = setTimeout\(\(\) => \{ tmo = 0; measure\(\); \}, 0\); \}\); \};/);
+  assert.match(v, /window\.addEventListener\('resize', later\);/);
+  assert.match(v, /new ResizeObserver\(later\)/);
+});

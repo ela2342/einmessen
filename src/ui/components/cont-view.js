@@ -38,10 +38,14 @@ export function ContLive() {
     const el = plotRef.current; if (!el) return undefined;
     const scroller = (() => { for (let p = el.parentElement; p; p = p.parentElement) { const o = getComputedStyle(p).overflowY; if (o === 'auto' || o === 'scroll') return p; } return null; })();
     const measure = () => { const top = el.getBoundingClientRect().top, bottom = scroller ? scroller.getBoundingClientRect().bottom : window.innerHeight; setAvail(Math.floor(bottom - top - 8)); };
+    // BUG-141: a window resize and the scroller's observer measure once, after the next frame as a task of its own, so the
+    // plot's own re-lay (its observer, next frame) and this re-render (setPanels) don't share one long task
+    let pend = 0, tmo = 0;
+    const later = () => { if (pend || tmo) return; pend = requestAnimationFrame(() => { pend = 0; tmo = setTimeout(() => { tmo = 0; measure(); }, 0); }); };
     measure();
-    window.addEventListener('resize', measure);
-    const ro = typeof ResizeObserver === 'function' && scroller ? new ResizeObserver(measure) : null; if (ro) ro.observe(scroller);
-    return () => { window.removeEventListener('resize', measure); if (ro) ro.disconnect(); };
+    window.addEventListener('resize', later);
+    const ro = typeof ResizeObserver === 'function' && scroller ? new ResizeObserver(later) : null; if (ro) ro.observe(scroller);
+    return () => { window.removeEventListener('resize', later); if (ro) ro.disconnect(); if (pend) cancelAnimationFrame(pend); if (tmo) clearTimeout(tmo); };
   }, [c.phase]);
   const fit = contPlotFit(avail, outs.length, { phase });
   const placeholder = useMemo(() => placeholderFeed(outs), [chans]);

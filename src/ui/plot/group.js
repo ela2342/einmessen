@@ -105,7 +105,14 @@ export class PlotGroup {
 
     this._onKey = (e) => this._key(e);
     root.addEventListener('keydown', this._onKey);
-    this._ro = new ResizeObserver(() => this._resize());
+    // BUG-141 (worker-live ×4 on 3231793): a size change re-lays the stack in the next frame, once, not in the frame where
+    // the host's own re-render (setPanels → _layout) runs as well; several observations in one frame make one _resize
+    this._ro = new ResizeObserver(() => {
+      if (this._roPending) return;
+      this._roPending = true;
+      const raf = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : (fn) => setTimeout(fn, 16);
+      raf(() => { this._roPending = false; if (this.panels.size) this._resize(); });
+    });
     this._ro.observe(root);
     // D-051 §15.5: a devicePixelRatio change (zoom, another screen) re-renders the canvases even without a size change
     this._watchDpr = () => {
