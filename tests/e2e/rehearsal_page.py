@@ -297,6 +297,13 @@ def run_ladder(page):
     res = page.evaluate("() => [...document.querySelectorAll('[role=alert]')].map((e) => e.innerText)")
     check("ladder: ended (not running)", phase not in ("running", None), f"phase {phase}")
     check("ladder: every driver confirmed (L, R, Sub)", len(rows) >= 3 and all("confirmed" in t for _, t in rows), json.dumps(rows))
+    if os.environ.get("E2E_ABOVE_ATTEST") == "1":
+        # the above-attestation pass (team-lead 2026-12-27): the 78e68bb loopback found the continuous take refused above
+        # −35 dBFS after the one sequence attestation, a path no sim room had reached (they confirm at −50). This pass must
+        # really start above the attestation level, or it covers nothing.
+        lv = [float(m.group(1).replace("\u2212", "-")) for _, t in rows for m in [re.search(r"confirmed at ([\u2212-]?\d+(?:\.\d+)?) dBFS", t)] if m]
+        check("ladder: this pass confirms above the −35 dBFS attestation level (covers the attested start)",
+              bool(lv) and max(lv) > -35, f"confirmed levels {lv}")
     joint = tid(page, "ladder-row-joint")
     check("ladder: the joint step ran", joint.count() > 0 and (joint.first.get_attribute("data-status") or "") not in ("", "pending", "aborted"),
           joint.first.get_attribute("data-status") if joint.count() else "no joint row")

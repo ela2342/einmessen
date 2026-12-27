@@ -6,7 +6,9 @@
 #   EINMESSEN_AGENT=<name> tests/slot.sh --quiet tests/e2e/clean_gate.sh <app-hash> <port> [sim|realtime|loopback]
 #   sim = S1 + S2 at simspeed 20; realtime = S1 at simspeed 1 (wall-clock timers, BUG-108); loopback = S1 + S2 (P1–P3, design, export) on the real WebAudio path, in the noisy AND the default room (E2E_ROOM="r1 r2" to choose);
 #   layout = the SLM switch sweep over every view and laptop size (tests/e2e/slm_layout.py);
-#   E2E_PART=s1|s2 limits sim/realtime/loopback to one of the two rehearsal files
+#   E2E_PART=s1|s2 limits sim/realtime/loopback to one of the two rehearsal files; in sim, E2E_PART=blocks|noisy runs only
+#   that extra pass (each part fits one foreground call). sim adds two S1 passes: Method Blocks, and Continuous in the noisy
+#   room, whose ladder confirms ABOVE −35 dBFS, so the start under the one sequence attestation is covered (78e68bb loopback)
 #
 # Refuses to start if either checkout has modified or untracked files, and re-checks both at the end. The log names both
 # hashes. Optional env: E2E_HERO_DIR (README shots), E2E_SESSION_NAME (default "Living room"), E2E_ROOM.
@@ -52,11 +54,13 @@ elif [ "$MODE" = realtime ]; then        # S1 (ladder + one position) in the sim
 else
   FILES=(tests/e2e/rehearsal_page.py tests/e2e/rehearsal_page_s2.py)
   BLOCKS_PASS=1                          # plus one S1 with Method: Blocks (the Hadamard path), when the page offers the choice
+  NOISY_PASS=1                           # plus one S1 Continuous in the noisy room: its ladder confirms above −35 dBFS
 fi
 # E2E_PART=s1|s2: run only that file (so each part fits one foreground call of ≤ 10 min and is reported the moment it ends)
 case "${E2E_PART:-}" in
   s1) FILES=(tests/e2e/rehearsal_page.py) ;;
   s2) FILES=(tests/e2e/rehearsal_page_s2.py) ;;
+  blocks|noisy) [ "$MODE" = sim ] || { echo "ABORT E2E_PART=$E2E_PART is a sim pass"; exit 1; }; FILES=() ;;
 esac
 rc=0
 for room in $ROOMS; do
@@ -65,9 +69,13 @@ for room in $ROOMS; do
     echo "=== $f"; nix shell --impure --expr "$EXPR" --command python3 -I -B "$f" || rc=1
   done
 done
-if [ -n "${BLOCKS_PASS:-}" ] && [ -z "${E2E_PART:-}" ] && [ -z "${E2E_METHOD:-}" ] && grep -q 'measure-method-' "$AD/src/ui/views/measure.js" 2>/dev/null; then
+if [ -n "${BLOCKS_PASS:-}" ] && { [ -z "${E2E_PART:-}" ] || [ "$E2E_PART" = blocks ]; } && [ -z "${E2E_METHOD:-}" ] && grep -q 'measure-method-' "$AD/src/ui/views/measure.js" 2>/dev/null; then
   echo "=== tests/e2e/rehearsal_page.py (Method: Blocks)"
   E2E_METHOD=blocks E2E_HASH=$E2E_HASH-blocks nix shell --impure --expr "$EXPR" --command python3 -I -B tests/e2e/rehearsal_page.py || rc=1
+fi
+if [ -n "${NOISY_PASS:-}" ] && { [ -z "${E2E_PART:-}" ] || [ "$E2E_PART" = noisy ]; } && [ -z "${E2E_METHOD:-}" ]; then
+  echo "=== tests/e2e/rehearsal_page.py (room living-room-noisy: ladder above −35 dBFS)"
+  E2E_ROOM=living-room-noisy E2E_ABOVE_ATTEST=1 E2E_HASH=$E2E_HASH-noisy nix shell --impure --expr "$EXPR" --command python3 -I -B tests/e2e/rehearsal_page.py || rc=1
 fi
 echo "=== still clean: harness $([ -z "$(dirty "$HROOT")" ] && echo yes || echo NO) · app $([ -z "$(dirty "$AD")" ] && echo yes || echo NO)"
 echo "=== END $(date -u +%H:%M:%SZ) · harness $H · app $A · rc $rc · load $(sysctl -n vm.loadavg)"

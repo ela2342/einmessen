@@ -50,6 +50,60 @@ def sweep(page):
             page.screenshot(path=os.path.join(d, f"layout-{view}-{w}x{h}.png"))
 
 
+ZBAND_SIZES = [(1440, 780), (1366, 768), (1440, 900)]   # the gate sizes, her viewport first (L-P20)
+ZBAND_VIEWS = ["measure", "dashboard"]                  # the dock in a work view, and the dashboard's meter card
+# the SLM's text: the meter's container (labels, unit) plus every data-tip-value in it (the value tooltip's band line)
+SLM_TEXT_JS = """(big) => { const box = big.closest('[data-testid=dock]') || big.parentElement.parentElement;
+  return box.innerText + ' | ' + [...box.querySelectorAll('[data-tip-value]')].map((e) => e.getAttribute('data-tip-value')).join(' | '); }"""
+
+
+def zband_sweep(page):
+    """US-031 acceptance (team-lead 2026-12-27): with Z chosen, the IEC/wide switch (spl-zband) is visible and clickable,
+    IEC is the default, wide reads "Z wide" with LZw labels and the wide band line, IEC reads (Z) with the IEC band line,
+    the switch's tooltip opens; a screenshot of each state per size. The UX reviews the texts against the spec."""
+    first = True
+    for w, h in ZBAND_SIZES:
+        page.set_viewport_size({"width": w, "height": h})
+        for view in ZBAND_VIEWS:
+            page.evaluate(f"location.hash = '#/{view}'"); page.wait_for_timeout(900)
+            R.assert_sim(page)
+            tag = f"{w}x{h} {view}"
+            ok_w, how, _ = G.set_weighting(page, "Z")
+            page.wait_for_timeout(300)
+            band = page.locator("[data-testid=spl-zband]:visible")
+            R.check(f"US-031 {tag}: with Z chosen, the IEC/wide switch is visible", ok_w and band.count() > 0, f"weighting Z via {how}")
+            if not band.count():
+                continue
+            res = {b: (lambda loc: loc.first.evaluate(G.HIT_JS) if loc.count() else None)(page.locator(f"[data-testid=spl-zband-{b}]:visible")) for b in ("iec", "wide")}
+            ok = all(r and r["inView"] and r["hitsSelf"] for r in res.values())
+            R.check(f"US-031 {tag}: IEC and wide in view and clickable", ok,
+                    json.dumps({k: (v and {"inView": v["inView"], "hitsSelf": v["hitsSelf"]}) for k, v in res.items()}))
+            if first:
+                R.check("US-031: IEC Z is the default", page.locator("[data-testid=spl-zband-iec]:visible").first.get_attribute("aria-pressed") == "true", "")
+                first = False
+            if not ok:
+                continue
+            big = page.locator("[data-testid=spl-big]:visible").first
+            for b in ("wide", "iec"):
+                btn = page.locator(f"[data-testid=spl-zband-{b}]:visible").first
+                btn.click(); page.wait_for_timeout(600)
+                pressed = btn.get_attribute("aria-pressed") == "true"
+                unit = G._unit(page)
+                txt = big.evaluate(SLM_TEXT_JS) if big.count() else ""
+                if b == "wide":
+                    good = pressed and "Z wide" in unit and "LZw" in txt and "Z wide: ≈ 2 Hz–20 kHz" in txt
+                else:
+                    good = pressed and "(Z)" in unit and "Z wide" not in unit and "LZw" not in txt and "Z (IEC 61672): 10 Hz–20 kHz" in txt
+                R.check(f"US-031 {tag}: {b} pressed, unit, labels and band line", good,
+                        f"pressed={pressed} unit={unit!r} LZw={'LZw' in txt} band={[t for t in ('Z wide: ≈ 2 Hz–20 kHz', 'Z (IEC 61672): 10 Hz–20 kHz') if t in txt]}")
+                btn.hover(); page.wait_for_timeout(900)
+                tip = page.evaluate("() => { const t = document.getElementById('tooltip'); return t && !t.hidden ? t.innerText : ''; }")
+                R.check(f"US-031 {tag}: the {b} button's tooltip opens (Z variant)", "Z variant" in tip or "Z wide" in tip, repr(tip[:160]))
+                G.park_mouse(page, w, h)
+                page.screenshot(path=os.path.join(G.screens_dir(), f"zband-{b}-{view}-{w}x{h}.png"))
+            G.set_weighting(page, "A"); page.wait_for_timeout(150)
+
+
 def main():
     if os.environ.get("E2E_REHEARSAL") != "1":
         print("SKIP  slm_layout: set E2E_REHEARSAL=1 to run this sweep"); return 0
@@ -66,6 +120,7 @@ def main():
         R.assert_sim(page)
         R.setup(page, topo)
         sweep(page)
+        zband_sweep(page)
         browser.close()
     failed = [r for r in R.results if not r[1]]
     print(f"slm_layout: {len(R.results) - len(failed)}/{len(R.results)} passed")
