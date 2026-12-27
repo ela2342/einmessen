@@ -87,8 +87,13 @@ jobs:
         run: |
           python -m pip install --quiet playwright
           python -m playwright install --with-deps chromium
+      - name: Pyodide cache (BUG-146; keyed on the pinned manifest + the fetch script)
+        uses: actions/cache@v4
+        with:
+          path: app/vendor/pyodide
+          key: pyodide-${{ hashFiles('app/src/design/tools/pyodide-*.sha256', 'app/src/design/tools/fetch-pyodide.sh') }}
       - name: Pyodide (pinned manifest) into the app
-        working-directory: app
+        working-directory: app       # on a cache hit the script only verifies every file against the manifest (no network)
         run: src/design/tools/fetch-pyodide.sh
       - name: serve the app (tests/serve.py, no-store)
         working-directory: app
