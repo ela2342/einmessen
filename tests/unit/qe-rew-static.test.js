@@ -19,6 +19,9 @@ const TOOL = join('tests', 'live', 'rew_input_cal.py');
 const RIG_TOOL = join('tests', 'live', 'slm_compare', 'rew_read.py');
 const RIG_USER = join('tests', 'live', 'slm_compare', 'rig_server.py');
 const RIG_TESTS = join('tests', 'py', 'test_slm_rig.py');                          // offline tests against a mocked REW
+// RE-3 exception (team-lead 2026-12-27): the headless rig-page check names the port only to ASSERT that nothing reaches it;
+// its occurrences are pinned below (AD on 259d8ea)
+const RIG_PAGE = join('tests', 'e2e', 'slm_rig_page.py');
 const SELF = relative(ROOT, fileURLToPath(import.meta.url));
 const FILES = ['tests', 'tools', 'src'].filter((d) => existsSync(join(ROOT, d))).flatMap((d) => walk(join(ROOT, d))).map((p) => relative(ROOT, p));
 
@@ -29,10 +32,25 @@ test('RE-3 (static): nothing but tests/live/rew_input_cal.py and the rig client 
   assert.ok(existsSync(join(ROOT, TOOL)), 'the tool exists');
   const hits = [];
   for (const f of FILES) {
-    if (f === TOOL || f === RIG_TOOL || f === SELF) continue;
+    if (f === TOOL || f === RIG_TOOL || f === RIG_PAGE || f === SELF) continue;
     readFileSync(join(ROOT, f), 'utf8').split('\n').forEach((l, i) => { if (REW_PORT.test(l)) hits.push(`${f}:${i + 1} ${l.trim().slice(0, 100)}`); });
   }
   assert.deepEqual(hits, [], `port 4735 outside the tool:\n  ${hits.join('\n  ')}`);
+});
+
+test('RE-3 (static): the rig-page check names REW\'s port only to assert nothing reaches it (pinned occurrences)', () => {
+  if (!existsSync(join(ROOT, RIG_PAGE))) return;
+  // AD on 259d8ea: a same-line check misses two-line uses (a variable, a URL built from the port). So the occurrences are
+  // PINNED: outside comments and docstrings, 4735 only in the definition, and REW_REAL_PORT only in the two allowed forms
+  // of the assertion (the URL membership test and the check's name). Any other use fails until it is reviewed.
+  const TQ = '"'.repeat(3);
+  const code = readFileSync(join(ROOT, RIG_PAGE), 'utf8').replace(new RegExp(`${TQ}[\\s\\S]*?${TQ}`, 'g'), '')
+    .split('\n').map((l) => l.replace(/(^|\s)#.*$/, '')).join('\n');
+  const DEF = /^REW_REAL_PORT = 4735$/m;
+  assert.match(code, DEF, 'the one definition');
+  const rest = code.replace(DEF, '').replaceAll('f":{REW_REAL_PORT}" in u', '').replaceAll('f"safety: nothing from the page went to :{REW_REAL_PORT}"', '');
+  const left = rest.split('\n').map((l, i) => [i + 1, l.trim()]).filter(([, l]) => /\b4735\b|REW_REAL_PORT/.test(l));
+  assert.deepEqual(left, [], `REW's port used outside the pinned assertion forms in ${RIG_PAGE}`);
 });
 
 test('RE-3 (static): nothing imports, spawns or references the tool (it is run once by hand)', () => {

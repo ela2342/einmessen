@@ -357,6 +357,10 @@ def cont_ended(page):
         return f"stopReason 'error': {st.get('stopMessage')!r}"
     if CONT_TAKE.get("seen") and st.get("stopReason") is None:
         return "back to idle with no stopReason (the start was refused while it was prepared)"
+    if CONT_TAKE.get("seen") and st.get("stopReason") not in ("finished", "error"):
+        # AD note (a) on bfb29d2: an engine stop with another reason (cont.js: reason ?? 'stopped') ends idle with that
+        # reason; without an alert the wait used to run the full 900 s. 'finished' is the normal end (a result follows).
+        return f"stopped: stopReason {st.get('stopReason')!r}, {st.get('stopMessage')!r}"
     if not CONT_TAKE.get("seen") and time.time() - CONT_TAKE.get("t", time.time()) > 30:
         return "the take never left idle within 30 s of the click (the start was refused before it was prepared)"
     return None
@@ -496,7 +500,7 @@ def measure(page, pos_index=0, attest_before=0):
         G.shoot(page, script_label(), "cont-after")
     print("INFO  after the measurement:", json.dumps(diag)[:1200])
     if cont_err is not None:
-        check("measurement: the continuous take did not end in an error", False, f"{cont_err} after {time.time() - t1:.0f} s")
+        check("measurement: the continuous take ended normally (no error, stop or refused start)", False, f"{cont_err} after {time.time() - t1:.0f} s")
     # a hang (e.g. the capture worklet's single measurement stream taken over by the position watch, live adapter only)
     # shows as no card, no failure alert, until the time limit
     check("measurement: ended (a result card or a failure) before the time limit", bool(card_t) or ended_by_alert(al) or cont_err is not None,

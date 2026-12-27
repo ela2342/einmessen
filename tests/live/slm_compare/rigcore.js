@@ -101,5 +101,5 @@ export function rowsHtml({ lastLv, lastRew, leqEm, leqRew }) {
       : `<span class="dim">REW's Leq is ${rewLeqW}-weighted</span>`;
     return `<tr><th>${lbl}, last ${LEQ_WINDOW_S} s</th><td>${f(leqEm[s].value())}</td><td></td><td>${r}</td></tr>`;
   });
-  return [...spl, `<tr><td colspan="4" class="dim">Leq over the last ${LEQ_WINDOW_S} s (the figure the two meters agree on best; the moment-to-moment values typically differ by up to 0.5 dB, at times up to about 2 dB, because REW is read only every 0.2 s and the two meters' time weightings run out of phase)</td></tr>`, ...leq].join('');
+  return [...spl, `<tr><td colspan="4" class="dim leq-caption" style="text-align: left">Leq over the last ${LEQ_WINDOW_S} s (the figure the two meters agree on best; the moment-to-moment values typically differ by up to 0.5 dB, at times up to about 2 dB, because REW is read only every 0.2 s and the two meters' time weightings run out of phase)</td></tr>`, ...leq].join('');
 }
