@@ -49,7 +49,11 @@ test('D-064 level-cap −15: a −16 dBFS program passes the cap; −14 is above
   const e = g.grantOverride('level-cap', { value: -15 });
   assert.equal(e.rule, 'level-cap'); assert.equal(e.kind, 'raise-to'); assert.equal(e.value, -15); assert.ok(typeof e.grantedAt === 'string');
   assert.equal(g.effectiveCapDbfs(), -15); assert.equal(g.policy.capDbfsRms, -20, 'the policy object never changes');
-  assert.equal(code(g, -16), 'ok'); assert.equal(code(g, -15), 'ok'); assert.equal(code(g, -14.9), 'level-above-cap');
+  // pink's crest is ≈ 10.5–14 dB (E-12a): at −16 … −15 its real peak can already reach the gate's −3 (§16.2's plain fact), so the
+  // cap is shown below that, and the peak bound separately
+  const lv = Math.min(-16, OUTPUT_PEAK_CEILING_DBFS - crestOf() - 0.3);
+  assert.ok(lv > -20, `a level above the policy cap (${lv.toFixed(2)})`);
+  assert.equal(code(g, lv), 'ok'); assert.equal(code(g, -14.9), 'level-above-cap');
   // the gate's −3 dBFS is the binding peak: a cap of −1 accepts the value, a program whose real peak is above −3 is refused
   const g2 = gov(); g2.grantOverride('level-cap', { value: -1 });
   const cr = crestOf(), above = OUTPUT_PEAK_CEILING_DBFS - cr + 0.3, below = OUTPUT_PEAK_CEILING_DBFS - cr - 0.3;
@@ -74,7 +78,8 @@ test('D-064 black-box-cap −25 on an undescribed output: plays to −25, above 
   assert.equal(g.outputCapDbfs(0), -25); assert.equal(code(g, -25), 'ok'); assert.equal(code(g, -24.9), 'black-box-cap');
   // with level-cap −10 the black-box value may go to −10; ending level-cap ends a black-box-cap above the policy cap
   g.grantOverride('level-cap', { value: -10 }); g.grantOverride('black-box-cap', { value: -12 });
-  assert.equal(g.outputCapDbfs(0), -12); assert.equal(code(g, -12), 'ok');
+  const lv = Math.min(-12, OUTPUT_PEAK_CEILING_DBFS - crestOf() - 0.3);   // below the gate's peak (crest ≈ 12 dB)
+  assert.equal(g.outputCapDbfs(0), -12); assert.ok(lv > -20); assert.equal(code(g, lv), 'ok'); assert.equal(code(g, -11.9), 'black-box-cap');
   g.endOverride('level-cap');
   assert.deepEqual(g.activeOverrides().map((o) => o.rule), [], 'black-box-cap −12 > −20 ended with level-cap');
   assert.equal(g.outputCapDbfs(0), BLACK_BOX_CAP_DBFS);
@@ -123,7 +128,7 @@ test('D-064 level-cap −15 in the sim: the ladder confirms above −20; the mea
   const { runMeasurement } = await import('../../../src/engine/measure.js');
   const { createEngineClient } = await import('../../../src/engine/client.js');
   const client = createEngineClient({ mode: 'inline' });
-  // a quiet chain (−46 dB path, −80 dBFS room): at −16 the margin stays below the +30 dB early stop, so the top decides
+  // a quiet chain (−46 dB path, −80 dBFS room): at −18 the margin stays below the +30 dB early stop, so the top decides
   const room = { driftPpm: 8, noise: { rmsDbfs: -80, color: 'pink', seed: 3 }, channels: { 0: { delayMs: 10, gain: 0.005, filters: [{ type: 'hp', fHz: 60 }] } } };
   const governor = new SafetyGovernor({ policy: createSafetyPolicy({ capDbfsRms: -20, attestationAboveDbfsRms: -35 }) });
   const a = createSimAdapter({ room, speed: 50, governor });
@@ -131,7 +136,7 @@ test('D-064 level-cap −15 in the sim: the ladder confirms above −20; the mea
   try {
     governor.grantOverride('level-cap', { value: -15 });
     governor.attestChain({ source: 'operator', verdict: 'GO', scope: { outs: [0] } });   // qe-allow-operator-attest: the owner's one attestation, engine sim test
-    const r = await runLevelLadder({ adapter: a, client, levelDbfsRms: -16, channels: buildPlan({ channels: [{ out: 0, kind: 'main' }] }, { capDbfsRms: -15 }).channels });
+    const r = await runLevelLadder({ adapter: a, client, levelDbfsRms: -18, channels: buildPlan({ channels: [{ out: 0, kind: 'main' }] }, { capDbfsRms: -15 }).channels });
     assert.ok(r.ok, `${r.code} ${r.message}`);
     const conf = ladderSummary(r.handle).channels[0].confirmedDbfs;
     assert.ok(conf > -20 + 1e-9, `the ladder confirmed ${conf} dBFS, above the policy cap −20`);
@@ -141,7 +146,7 @@ test('D-064 level-cap −15 in the sim: the ladder confirms above −20; the mea
     assert.equal(m.status, 'ok', JSON.stringify(m.analysis?.errors));
     assert.deepEqual(m.analysis.overrides.map((o) => [o.rule, o.kind, o.value]), [['level-cap', 'raise-to', -15]]);
     assert.equal(m.analysis.stimulus.capDbfsRms, -15, 'the measurement records the effective cap');
-    const higher = buildPlan({ channels: [{ out: 0, kind: 'main' }], blocks: 1, levelDbfsRms: Math.min(-15, conf + 0.5) }, { capDbfsRms: -15 });
+    const higher = buildPlan({ channels: [{ out: 0, kind: 'main' }], blocks: 1, levelDbfsRms: conf + 1 }, { capDbfsRms: -15 });   // still below the peak bound
     await assert.rejects(runMeasurement({ adapter: a, client, plan: higher, ladder: r.handle, interim: false }), (e) => { assert.equal(e.code, 'level-above-confirmed', `${e.code}: ${e.message}`); return true; });
   } finally { await a.close(); }
 });
