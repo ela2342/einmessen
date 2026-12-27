@@ -119,7 +119,7 @@ const CONT_SLIP_PURE_TOL = 0.05;             // samples: a window without a slip
  * first period isn't clean), the steps can't be tied to r = 0: unmeasured (the AD: said so, never guessed).
  * → { bounds, zones, offsets: [0, A1…], steps, unmeasured }.
  */
-export function slipScan(y1, est, first, last, L, debug = null) {
+export function slipScan(y1, est, first, last, L, debug = null) {   // exported for its test
   const hop = L / CONT_SLIP_SCAN_DIVISIONS, kLo = est.kLo, kHi = est.kHi, K = L / 2 + 1;
   const H = (s) => { const { Hr, Hi } = est.combinedOf(Float64Array.from(y1.subarray(s, s + L)), s); const re = new Float64Array(K), im = new Float64Array(K);
     for (let j = kLo; j <= kHi; j++) { re[j] = Hr[j]; im[j] = Hi[j]; } return { re, im }; };
@@ -212,11 +212,9 @@ export function analyseCont(recording, mplan, opts = {}) {
   };
   // a slip seen by pass 1 triggers the scan on the take itself (its places and steps); none: exactly as before
   if (e1.slips.length && !opts.testHooks?.disableDriftCorrection) {
-    let sc = slipScan(resampleDrift(recording, eps, P0, kernel), est, first, last, L);
-    if (sc.bounds.length) {                                             // ε once more, fitted with the scan's slips as segment bounds
-      eps = takeLagModel({ ...e1, slips: sc.bounds }, { L, hop: trackHop }).b;
-      sc = slipScan(resampleDrift(recording, eps, P0, kernel), est, first, last, L);
-    }
+    // ε from the lag log stays as fitted on the estimator's own segments (its lags are consistent only between ITS resets;
+    // refitting on the scan's places would mix them); pass 2's residual iterations below refine it on the aligned take
+    const sc = slipScan(resampleDrift(recording, eps, P0, kernel), est, first, last, L);
     ({ bounds, zones, offsets } = sc); slipSteps = sc.steps; slipStepUnmeasured = sc.unmeasured;
   }
   choose();
