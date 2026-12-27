@@ -234,7 +234,7 @@ export class PlotGroup {
       this._buildPending = false;
       let p2;
       while ((p2 = this._buildQ.shift()) && (p2.u || !this.panels.has(p2.cfg.id))) { /* built or removed meanwhile */ }
-      if (p2) { this._rebuild(p2); }
+      if (p2) { this._rebuild(p2, { deferDraw: true }); }
       if (this._buildQ.length) { this._buildPending = true; raf(step); }
     };
     raf(() => raf(step));   // the first build waits one more frame, so the new DOM's own layout and paint get theirs (×4 trace)
@@ -245,7 +245,7 @@ export class PlotGroup {
     for (const p of this.panels.values()) {
       if (p.el.hidden) continue;
       if (p.u && p.builtLast !== p.isLast) { this._rebuild(p); continue; }   // the x labels moved to another panel
-      if (!p.u || (p.u.width === p.w && p.u.height === p.h)) continue;   // unchanged: no redraw
+      if (!p.u || p.initPending || (p.u.width === p.w && p.u.height === p.h)) continue;   // unchanged (or not drawn yet): no redraw
       p.u.setSize({ width: p.w, height: p.h }); this._setData(p);
     }
   }
@@ -333,8 +333,9 @@ export class PlotGroup {
     return any ? g : base;
   }
 
-  _rebuild(p) {
+  _rebuild(p, { deferDraw = false } = {}) {
     if (p.u) { p.u.destroy(); p.u = null; }
+    p.initPending = false;
     p.el.replaceChildren();
     const self = this;
     const series = [{}, ...p.cfg.series.map((s) => this._seriesCfg(p, s))];
@@ -366,13 +367,21 @@ export class PlotGroup {
     p.builtLast = p.isLast;
     p.seriesIds = p.cfg.series.map((s) => s.id);
     p.data = this._buildData(p);
-    p.u = new uPlot(opts, p.data, p.el);
+    if (deferDraw) {
+      const raf = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : (fn) => setTimeout(fn, 16);
+      p.initPending = true;
+      p.u = new uPlot(opts, p.data, (u, init) => {
+        p.el.appendChild(u.root);
+        raf(() => { if (p.u !== u || !p.initPending) return; p.initPending = false; init(); this._setData(p); });
+      });
+    } else p.u = new uPlot(opts, p.data, p.el);
     p.u.over.addEventListener('wheel', (e) => this._wheel(p, e), { passive: false });
     p.u.over.addEventListener('dblclick', () => this._reset());
     p.u.over.addEventListener('mouseleave', () => { this.readoutEl.hidden = true; });
   }
 
   _syncSeries(p) {
+    if (p.initPending) return;   // its init frame applies the current series and data
     const ids = p.cfg.series.map((s) => s.id);
     const same = ids.length === p.seriesIds.length && ids.every((id, i) => id === p.seriesIds[i]);
     if (!same) {
@@ -413,7 +422,7 @@ export class PlotGroup {
   }
 
   _setData(p) {
-    if (!p.u) return;
+    if (!p.u || p.initPending) return;
     p.data = this._buildData(p);
     p.u.setData(p.data, false);
     p.u.setScale('x', { min: this.xRange[0], max: this.xRange[1] });
@@ -471,7 +480,7 @@ export class PlotGroup {
   }
 
   /** Fit Y of every panel to its data (key F). */
-  fitY() { for (const p of this.panels.values()) { p.yOverride = null; if (p.u) p.u.redraw(true); } }
+  fitY() { for (const p of this.panels.values()) { p.yOverride = null; if (p.u && !p.initPending) p.u.redraw(true); } }
 
   _key(e) {
     if (e.target !== this.root) return;
@@ -613,8 +622,8 @@ export class PlotGroup {
   _toggle(k, solo, groups) {
     if (solo) { this.hidden = new Set([...groups.keys()].filter((x) => x !== k)); }
     else if (this.hidden.has(k)) this.hidden.delete(k); else this.hidden.add(k);
-    for (const p of this.panels.values()) if (p.u) p.cfg.series.forEach((s, i) => p.u.setSeries(i + 1, { show: !this.hidden.has(groupKey(s)) }, false));
-    for (const p of this.panels.values()) if (p.u) p.u.redraw(true);
+    for (const p of this.panels.values()) if (p.u && !p.initPending) p.cfg.series.forEach((s, i) => p.u.setSeries(i + 1, { show: !this.hidden.has(groupKey(s)) }, false));
+    for (const p of this.panels.values()) if (p.u && !p.initPending) p.u.redraw(true);
     this._renderLegend();
   }
 
@@ -624,7 +633,7 @@ export class PlotGroup {
     this.focusRole = null;
     for (const p of this.panels.values()) for (const s2 of p.cfg.series) if (k !== null && groupKey(s2) === k) this.focusRole = s2.channelRole;
     for (const p of this.panels.values()) {
-      if (!p.u) continue;
+      if (!p.u || p.initPending) continue;
       if (k === null) { p.u.setSeries(null, { focus: false }, false); continue; }
       p.cfg.series.forEach((s, i) => { if (groupKey(s) === k) p.u.setSeries(i + 1, { focus: true }, false); });
     }
@@ -633,7 +642,7 @@ export class PlotGroup {
 
   setHidden(keys) { this.hidden = new Set(keys); for (const p of this.panels.values()) if (p.u) this._syncSeries(p); this._renderLegend(); }
 
-  _redrawAll() { for (const p of this.panels.values()) if (p.u) p.u.redraw(false); }
+  _redrawAll() { for (const p of this.panels.values()) if (p.u && !p.initPending) p.u.redraw(false); }
 
   // ------------------------------------------------------------------------------------------------- overlays
 

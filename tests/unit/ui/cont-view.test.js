@@ -122,7 +122,9 @@ test('BUG-141 (×4: 135 ms plot build in the start click): the continuous plot b
   const fs = await import('node:fs');
   const g = fs.readFileSync(new URL('../../../src/ui/plot/group.js', import.meta.url), 'utf8');
   assert.match(g, /if \(!p\.u && this\.opts\.staggerBuild\) \{ this\._queueBuild\(p\); continue; \}/, 'first builds are queued');
-  assert.match(g, /if \(p2\) \{ this\._rebuild\(p2\); \}\n\s+if \(this\._buildQ\.length\) \{ this\._buildPending = true; raf\(step\); \}/, 'one build per animation frame');
+  assert.match(g, /if \(p2\) \{ this\._rebuild\(p2, \{ deferDraw: true \}\); \}\n\s+if \(this\._buildQ\.length\) \{ this\._buildPending = true; raf\(step\); \}/, 'one build per animation frame, its first draw in the next');
+  assert.match(g, /raf\(\(\) => raf\(step\)\)/, 'the first build waits one frame for the new view\'s layout');
+  assert.match(g, /new uPlot\(opts, p\.data, \(u, init\) => \{/, 'deferred first draw (uPlot init in the next frame)');
   const v = fs.readFileSync(new URL('../../../src/ui/components/cont-view.js', import.meta.url), 'utf8');
   assert.match(v, /staggerBuild=\$\{true\}/);
 });
