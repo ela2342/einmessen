@@ -10,7 +10,7 @@ import { driverConfirmed, confirmationValue, validateTopology } from '../../cont
 
 /**
  * team-lead (ladder-end main thread): validateTopology memoised per topology object (and options). Topologies in the store
- * are replaced, never mutated (every writer here returns a new object; tests/unit/ui/topology-immutable.test.js runs them
+ * are replaced, never mutated (every writer here returns a new object; tests/unit/ui/ladder-end.test.js runs them
  * on deep-frozen input), so one object always has the same issues. The result is frozen: callers share it.
  */
 const validCache = new WeakMap();
