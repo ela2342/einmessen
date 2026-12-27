@@ -327,6 +327,9 @@ def ended_by_alert(al):
                                  "stopped keeping up", "Output stopped", "Stopped at", "heartbeat missed", "lost audio"))
 
 
+CONT_SHOT = []                                                         # the live-view shot is taken once per run
+
+
 def finish_continuous(page, pos_index):
     """A continuous take runs until Finish take: wait until the status shows CONT_LOOPS loops, then press Finish take."""
     t0 = time.time(); loops = 0; limit = 600.0                             # outer cap; tightened once the loop length is known
@@ -368,8 +371,9 @@ def finish_continuous(page, pos_index):
     missing = [n for n in names if n not in live_txt]
     check(f"P{pos_index + 1} continuous: the live view names the session's drivers", bool(names) and not missing,
           f"missing {missing} in the live view" if missing else ", ".join(names))
-    if pos_index == 0 and os.environ.get("E2E_UI_GATE", "1") == "1":   # the live view DURING a continuous take, for the team lead's look
-        G.shoot(page, "S1" if not os.environ.get("E2E_S2_SHOT") else "S2", "cont-live")
+    if pos_index == 0 and os.environ.get("E2E_UI_GATE", "1") == "1" and not CONT_SHOT:   # the live view DURING the run's first continuous take
+        # named by the script (S1 / S2), once per run: S2's later black-box session (generic Out 1-3) must not overwrite it
+        G.shoot(page, "S2" if "rehearsal_page_s2" in os.path.basename(sys.argv[0]) else "S1", "cont-live"); CONT_SHOT.append(True)
     fin = page.locator("[data-testid=cont-finish]:visible")
     check(f"P{pos_index + 1} continuous: Finish take visible", fin.count() > 0)
     if fin.count():
