@@ -132,6 +132,8 @@ def main():
                 page.screenshot(path=os.path.join(G.screens_dir(), f"rig-leq-{W}x{H}.png"), full_page=True)
                 by = {r[0]: r for r in rows(page) if r}
                 cell = lambda k, i: (by.get(k) or [""] * 4)[i] if len(by.get(k) or []) > i else ""
+                align = page.evaluate("() => { const c = document.querySelector('#levels td.leq-caption'); return c ? getComputedStyle(c).textAlign : null; }")
+                R.check("rows: the 30 s Leq caption reads left-aligned", align in ("left", "start"), repr(align))
                 R.check("rows: LZwS and LZwF (Z wide) are shown", "LZwS (Z wide)" in by and "LZwF (Z wide)" in by, json.dumps(sorted(by)))
                 R.check("rows: REW's Z Slow value next to LZwS", cell("LZwS (Z wide)", 3).replace(".", "", 1).isdigit(), cell("LZwS (Z wide)", 3))
                 R.check("rows: the hint \"(REW's Z = Z wide)\" next to IEC LZS", "(REW's Z = Z wide)" in cell("LZS", 3), cell("LZS", 3))
