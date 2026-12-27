@@ -84,7 +84,13 @@ test('finish (E-105, §3.3a): a recorded session fades out and analyses into a v
     const s = startContinuous({ adapter: a, ladder, plan, durationS: CONT_FIRST_CHUNK_MIN_S, record: { client, roles: { 0: 'L', 1: 'R' }, timingRefOut: 0 } });
     const until = s.reference.startFrame + 4 * plan.L + fs;
     await new Promise((r) => { const t = () => (a.nowFrame() >= until ? r() : setTimeout(t, 5)); t(); });
+    const { tRead } = await import('../../../src/engine/telemetry-bus.js');
+    const seq0 = tRead().seq;
     const m = await s.finish({ positionId: 'P1' });
+    // worker-live: a continuous take emits its 'measurement-summary' (diagnostics, as a block take does), never shown
+    const sums = tRead(seq0).events.filter((e) => e.kind === 'measurement-summary');
+    assert.equal(sums.length, 1, 'one measurement-summary per finished take');
+    assert.equal(sums[0].positionId, 'P1'); assert.equal(sums[0].status, m.status); assert.equal(sums[0].sampleRate, fs);
     const v = validateMeasurement(m); assert.ok(v.ok, v.errors.join('\n'));
     assert.equal(m.status, 'ok', JSON.stringify(m.analysis?.errors)); assert.equal(m.plan.method, 'cont');
     assert.ok(m.analysis.cont.periods >= 2, `periods ${m.analysis.cont.periods}`);
