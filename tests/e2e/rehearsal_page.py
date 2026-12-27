@@ -297,6 +297,13 @@ def run_ladder(page):
     res = page.evaluate("() => [...document.querySelectorAll('[role=alert]')].map((e) => e.innerText)")
     check("ladder: ended (not running)", phase not in ("running", None), f"phase {phase}")
     check("ladder: every driver confirmed (L, R, Sub)", len(rows) >= 3 and all("confirmed" in t for _, t in rows), json.dumps(rows))
+    if os.environ.get("E2E_ABOVE_ATTEST") == "1":
+        # the above-attestation pass (team-lead 2026-12-27): the 78e68bb loopback found the continuous take refused above
+        # −35 dBFS after the one sequence attestation, a path no sim room had reached (they confirm at −50). This pass must
+        # really start above the attestation level, or it covers nothing.
+        lv = [float(m.group(1).replace("\u2212", "-")) for _, t in rows for m in [re.search(r"confirmed at ([\u2212-]?\d+(?:\.\d+)?) dBFS", t)] if m]
+        check("ladder: this pass confirms above the −35 dBFS attestation level (covers the attested start)",
+              bool(lv) and max(lv) > -35, f"confirmed levels {lv}")
     joint = tid(page, "ladder-row-joint")
     check("ladder: the joint step ran", joint.count() > 0 and (joint.first.get_attribute("data-status") or "") not in ("", "pending", "aborted"),
           joint.first.get_attribute("data-status") if joint.count() else "no joint row")
@@ -328,6 +335,8 @@ def ended_by_alert(al):
 
 
 CONT_SHOT = []                                                         # the live-view shot is taken once per run
+# the continuous take's own end, from the store (cont.stopReason / stopMessage): a rejected start or finish shows only there
+CONT_STOP_JS = f"async () => {{ const c = {CTX}.store.get().cont || {{}}; return {{ phase: c.phase ?? null, stopReason: c.stopReason ?? null, stopMessage: c.stopMessage ?? null }}; }}"
 
 
 def finish_continuous(page, pos_index):
@@ -360,8 +369,8 @@ def finish_continuous(page, pos_index):
         if loops >= CONT_LOOPS:
             break
         al = " ".join(page.evaluate("() => [...document.querySelectorAll('[role=alert]')].map((e) => e.innerText)"))
-        if ended_by_alert(al):
-            break
+        if ended_by_alert(al) or page.evaluate(CONT_STOP_JS).get("stopReason") == "error":
+            break                                                        # an error before Finish: the measure step reports it
         page.wait_for_timeout(500)
     check(f"P{pos_index + 1} continuous: {CONT_LOOPS} loops reached before Finish take", loops >= CONT_LOOPS, f"{loops} loops after {time.time() - t0:.0f} s")
     # the live view names the session's drivers (74f8206 showed "Out 1/2/3" and white curves after the worker-built start)
@@ -372,15 +381,26 @@ def finish_continuous(page, pos_index):
         for (const d of (st.topology?.drivers || [])) if (d.name && Number.isInteger(d.out)) m[d.out] = d.name;
         if (!Object.keys(m).length) for (const c of (st.channels || [])) if (Number.isInteger(c.out)) m[c.out] = c.name || c.role;
         return m; }}""")
-    wrong = {}
-    for out, name in sorted(by_out.items(), key=lambda kv: int(kv[0])):
+    # BUG-143 (AD): only the outputs THIS take plays have a row. They come from the governor's latest 'checked' event (the
+    # take's program, checked at its start), never from the rows shown, so a missing row for a played output still FAILs.
+    played = page.evaluate(f"""async () => {{ const a = {CTX}.services.audio; const g = a && a.adapter && a.adapter.raw && a.adapter.raw.governor;
+        const L = g ? (g.log || (typeof g.events === 'function' ? g.events() : null)) : null;
+        const c = L ? L.filter((e) => e.type === 'checked' && Array.isArray(e.outs)).pop() : null;
+        return c ? c.outs : null; }}""")
+    if not (isinstance(played, list) and played):
+        played = None
+        print(f"INFO  P{pos_index + 1} continuous: the take's outputs are unknown (no governor 'checked' event): every session output is expected")
+    first_lines = {}
+    for out in sorted(int(o) for o in by_out):
         row = page.locator(f"[data-testid=cont-row-{out}]")
         txt = row.first.inner_text() if row.count() else ""
-        first_line = txt.strip().splitlines()[0].strip() if txt.strip() else ""
-        if first_line != name:
-            wrong[out] = first_line or "(no row)"
-    check(f"P{pos_index + 1} continuous: each output's row names that output", bool(by_out) and not wrong,
-          f"expected {by_out}, rows show {wrong}" if wrong else ", ".join(f"{o}: {n}" for o, n in sorted(by_out.items(), key=lambda kv: int(kv[0]))))
+        first_lines[out] = txt.strip().splitlines()[0].strip() if txt.strip() else ""
+    expected, wrong = G.row_name_issues(by_out, played, first_lines)
+    skipped = sorted(int(o) for o in by_out if int(o) not in expected)
+    if skipped:
+        print(f"INFO  P{pos_index + 1} continuous: the take plays outs {sorted(played)}; no row expected for {skipped}")
+    check(f"P{pos_index + 1} continuous: each output's row names that output", bool(expected) and not wrong,
+          f"expected {expected}, rows show {wrong}" if wrong else ", ".join(f"{o}: {n}" for o, n in sorted(expected.items())))
     if pos_index == 0 and os.environ.get("E2E_UI_GATE", "1") == "1" and not CONT_SHOT:   # the live view DURING the run's first continuous take
         # named by the script (S1 / S2), once per run: S2's later black-box session (generic Out 1-3) must not overwrite it
         G.shoot(page, "S2" if "rehearsal_page_s2" in os.path.basename(sys.argv[0]) else "S1", "cont-live"); CONT_SHOT.append(True)
@@ -409,7 +429,7 @@ def measure(page, pos_index=0, attest_before=0):
     tid(page, "measure-start").click()
     if has_method and METHOD == "cont":
         finish_continuous(page, pos_index)
-    t1, card_t, unv, al = time.time(), "", False, ""
+    t1, card_t, unv, al, cont_err = time.time(), "", False, "", None
     while time.time() - t1 < 900:
         assert_sim(page)
         pause = tid(page, "chain-pause")
@@ -420,6 +440,13 @@ def measure(page, pos_index=0, attest_before=0):
         al = " ".join(page.evaluate("() => [...document.querySelectorAll('[role=alert]')].map((e) => e.innerText)"))
         if ended_by_alert(al):
             break                                                    # refused, failed or stopped: no result will come
+        if has_method and METHOD == "cont":
+            # gate sim 52101407276: finish() rejected silently and the reason stayed only in the store, so the step waited
+            # out 900 s. A continuous take that ended in an error has no result coming: stop waiting at once.
+            cst = page.evaluate(CONT_STOP_JS)
+            if cst.get("stopReason") == "error":
+                cont_err = cst
+                break
         rc = tid(page, "result-card")
         if rc.count():
             card_t = rc.first.inner_text()                   # capture now: auto-keep (3 s) replaces it with the last-run line
@@ -433,10 +460,15 @@ def measure(page, pos_index=0, attest_before=0):
         start: document.querySelector('[data-testid=measure-start]')?.getAttribute('data-tip-reason') || null,
         progress: document.querySelector('[data-testid=measure-progress]')?.innerText?.slice(0, 160) || null,
         lastRun: document.querySelector('[data-testid=last-run]')?.innerText?.slice(0, 200) || null })""")
-    print("INFO  after the measurement:", json.dumps(diag)[:900])
+    if has_method and METHOD == "cont":
+        diag["cont"] = page.evaluate(CONT_STOP_JS)                  # stopReason / stopMessage: the take's own end, from the store
+    print("INFO  after the measurement:", json.dumps(diag)[:1200])
+    if cont_err is not None:
+        check("measurement: the continuous take did not end in an error", False,
+              f"stopReason 'error': {cont_err.get('stopMessage')!r} after {time.time() - t1:.0f} s")
     # a hang (e.g. the capture worklet's single measurement stream taken over by the position watch, live adapter only)
     # shows as no card, no failure alert, until the time limit
-    check("measurement: ended (a result card or a failure) before the time limit", bool(card_t) or ended_by_alert(al),
+    check("measurement: ended (a result card or a failure) before the time limit", bool(card_t) or ended_by_alert(al) or cont_err is not None,
           f"{time.time() - t1:.0f} s · {AUDIO}")
     glog = page.evaluate(f"""async () => {{ const a = {CTX}.services.audio; const g = a && a.adapter && a.adapter.raw && a.adapter.raw.governor;
         const L = g ? (g.log || (typeof g.events === 'function' ? g.events() : null)) : null;
