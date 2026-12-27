@@ -118,9 +118,16 @@ export class ContEstimator {
     const R = this.R;
     for (let i = 0; i < data.length; i++) this.ring[(frame + i) % R] = data[i];
     this.newest = frame + data.length;
+    const due = () => Math.ceil(this.pos(this.nextT + this.L)) + INTERP_HW + 1 <= this.newest;
     if (behind && this.dShift !== null) {                               // skip every hop due now (the arrivals need one first window)
-      while (Math.ceil(this.pos(this.nextT + this.L)) + INTERP_HW + 1 <= this.newest) { this.nextT += this.hop; this.skippedHops = (this.skippedHops ?? 0) + 1; }
+      while (due()) { this.nextT += this.hop; this.skippedHops = (this.skippedHops ?? 0) + 1; }
+      this.wasBehind = true;
       return;
+    }
+    // the first push after a behind stretch: only its NEWEST due window (no catch-up burst over the chunk's older hops)
+    if (this.wasBehind && this.dShift !== null) {
+      this.wasBehind = false;
+      while (due() && Math.ceil(this.pos(this.nextT + this.hop + this.L)) + INTERP_HW + 1 <= this.newest) { this.nextT += this.hop; this.skippedHops = (this.skippedHops ?? 0) + 1; }
     }
     while (Math.ceil(this.pos(this.nextT + this.L)) + INTERP_HW + 1 <= this.newest) {
       const t = this.nextT;
