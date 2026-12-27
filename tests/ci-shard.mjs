@@ -118,7 +118,10 @@ export function runFile(file, { cwd = process.cwd(), fileTimeoutS, testTimeoutMs
     const args = [`--report-on-signal`, `--report-signal=SIGUSR2`, `--report-directory=${reportDir}`, '--inspect-port=127.0.0.1:0',
       '--test', '--test-isolation=none', '--test-force-exit', `--test-timeout=${testTimeoutMs}`, '--test-reporter=spec', file];
     // detached: the file's own process group, so a timeout kills it and everything it spawned (no orphans)
-    const p = spawn(node, args, { cwd, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
+    // NODE_TEST_CONTEXT unset: run under a test runner itself (ci-shard's own tests), the child would report in the runner's
+    // binary protocol instead of the spec text (and its summary) that CI shows
+    const env = { ...process.env }; delete env.NODE_TEST_CONTEXT;
+    const p = spawn(node, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
     onStart(p.pid);
     const chunks = [];
     let stderr = '';
