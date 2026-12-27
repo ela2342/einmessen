@@ -11,8 +11,12 @@
 // at a time; its output is printed in one block when it ends, with a ▶ start and a ■ end line (time,
 // exit). A file past --file-timeout-s: a diagnostic report is requested (SIGUSR2 → the JS stacks of the stuck process,
 // printed into the log), then the file's process group is killed; it counts as failed with "timed out". Exit 1 on any failure.
+// BUG-142, second sighting (CI 52156964241: all 14 tests passed in ≈ 2 s, then the process didn't exit for 600 s, and
+// neither the inspector nor the report answered): at a timeout the Linux thread states are recorded first (/proc, before
+// any signal), and the verdict says which case it is: the tests finished but the process didn't exit, or it never reached
+// its test summary. A timeout always stays a failure (no auto-pass, no retry: the owner's call).
 import { spawn } from 'node:child_process';
-import { globSync, readFileSync, readdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { globSync, readFileSync, readdirSync, readlinkSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -63,8 +67,51 @@ async function busyStack(pid, urlOf, ms = 3000) {
   });
 }
 
+// x86_64 syscall numbers that a blocked thread is typically in (names only; the raw number is printed as well)
+const SYSCALLS_X64 = { 0: 'read', 1: 'write', 3: 'close', 7: 'poll', 20: 'writev', 23: 'select', 35: 'nanosleep', 60: 'exit', 61: 'wait4',
+  202: 'futex', 230: 'clock_nanosleep', 231: 'exit_group', 232: 'epoll_wait', 247: 'waitid', 270: 'pselect6', 271: 'ppoll', 281: 'epoll_pwait', 441: 'epoll_pwait2' };
+const STATES = { R: 'running', S: 'sleeping', D: 'uninterruptible', T: 'stopped', t: 'traced', Z: 'zombie', X: 'dead', I: 'idle' };
+
+/**
+ * BUG-142: the Linux thread states of a stuck process and its descendants, from /proc (proc: a fake tree in tests). Per
+ * thread: name, state, wchan, the syscall it is in (number, name on x86_64, first argument) and the kernel stack if readable
+ * (often root-only); per process: where fd 1 and 2 point. → text, or '' when there is no /proc/<pid> (not Linux, or gone).
+ */
+export function threadStates(pid, { proc = '/proc', arch = process.arch, depth = 3 } = {}) {
+  const rd = (f) => { try { return readFileSync(f, 'utf8').trim(); } catch { return null; } };
+  const link = (f) => { try { return readlinkSync(f); } catch { return '?'; } };
+  const one = (p, level) => {
+    const base = join(proc, String(p), 'task');
+    let tids; try { tids = readdirSync(base).sort((a, b) => a - b); } catch { return ''; }
+    const pad = '  '.repeat(level);
+    let out = `${pad}    process ${p} (${rd(join(proc, String(p), 'cmdline'))?.replace(/\0/g, ' ').trim().slice(0, 120) || '?'}): fd 1 → ${link(join(proc, String(p), 'fd', '1'))}, fd 2 → ${link(join(proc, String(p), 'fd', '2'))}\n`;
+    const kids = [];
+    for (const tid of tids) {
+      const d = join(base, tid), stat = rd(join(d, 'stat'));
+      const st = stat ? stat.slice(stat.lastIndexOf(')') + 2).split(' ')[0] : '?';
+      const wchan = rd(join(d, 'wchan')), sys = rd(join(d, 'syscall')), stack = rd(join(d, 'stack'));
+      let sc = 'unreadable';
+      if (sys === 'running') sc = 'running (user space)';
+      else if (sys) { const [n, a1] = sys.split(' '); sc = n === '-1' ? 'none (blocked outside a syscall)' : `${n}${arch === 'x64' && SYSCALLS_X64[n] ? ` ${SYSCALLS_X64[n]}` : ''}(${a1 ?? ''}, …)`; }
+      out += `${pad}      thread ${tid} (${rd(join(d, 'comm')) ?? '?'}): ${st}${STATES[st] ? ` ${STATES[st]}` : ''}, wchan ${wchan && wchan !== '0' ? wchan : '-'}, syscall ${sc}\n`;
+      if (stack) out += stack.split('\n').slice(0, 12).map((l) => `${pad}        ${l}\n`).join('');
+      for (const k of (rd(join(d, 'children')) ?? '').split(/\s+/).filter(Boolean)) kids.push(k);
+    }
+    if (level < depth) for (const k of kids) out += one(k, level + 1);
+    return out;
+  };
+  return one(pid, 0);
+}
+
+/** The node test runner's summary at the end of a file's output (spec reporter) → { tests, pass, fail, cancelled } or null. */
+export function testSummary(output) {
+  const n = (k) => { const m = new RegExp(`^ℹ ${k} (\\d+)$`, 'm').exec(output); return m ? Number(m[1]) : null; };
+  if (n('tests') === null || !/^ℹ duration_ms [\d.]+$/m.test(output)) return null;
+  return { tests: n('tests'), pass: n('pass'), fail: n('fail'), cancelled: n('cancelled') };
+}
+
 /** Run one file; → { file, ms, code, signal, timedOut, output, stuck }. */
-export function runFile(file, { cwd = process.cwd(), fileTimeoutS, testTimeoutMs, node = process.execPath, reportDir, onStart = () => {} }) {
+export function runFile(file, { cwd = process.cwd(), fileTimeoutS, testTimeoutMs, node = process.execPath, reportDir, onStart = () => {}, proc = '/proc' }) {
   return new Promise((resolve) => {
     const t0 = Date.now();
     // --inspect-port=0: if a timeout starts the inspector (SIGUSR1), it takes a free port (two stuck files never collide)
@@ -76,9 +123,10 @@ export function runFile(file, { cwd = process.cwd(), fileTimeoutS, testTimeoutMs
     const chunks = [];
     let stderr = '';
     p.stdout.on('data', (d) => chunks.push(d)); p.stderr.on('data', (d) => { chunks.push(d); stderr += d; });
-    let timedOut = false, killTimer = null, stuck = '';
+    let timedOut = false, killTimer = null, stuck = '', threads = '';
     const timer = setTimeout(async () => {
       timedOut = true;
+      threads = threadStates(p.pid, { proc });                           // first, before any signal changes them
       try { process.kill(-p.pid, 'SIGUSR2'); } catch { /* gone */ }        // idle: the processes write their reports
       stuck = await busyStack(p.pid, () => (/Debugger listening on (ws:\/\/\S+)/.exec(stderr) || [])[1]);   // busy: the inspector
       killTimer = setTimeout(() => { try { process.kill(-p.pid, 'SIGKILL'); } catch { /* gone */ } }, 1500);
@@ -86,7 +134,7 @@ export function runFile(file, { cwd = process.cwd(), fileTimeoutS, testTimeoutMs
     p.on('close', (code, signal) => {
       clearTimeout(timer); clearTimeout(killTimer);
       const output = Buffer.concat(chunks).toString('utf8').replace(/^(Debugger listening on|For help, see:|Debugger attached|Writing Node\.js report|Node\.js report completed).*\n/gm, '');
-      resolve({ file, ms: Date.now() - t0, code, signal, timedOut, output, stuck });
+      resolve({ file, ms: Date.now() - t0, code, signal, timedOut, output, stuck, threads, summary: testSummary(output) });
     });
   });
 }
@@ -104,7 +152,21 @@ export function reportStacks(dir) {
       if (handles.length) out += `    active handles: ${[...new Set(handles)].map((t) => `${t}×${handles.filter((x) => x === t).length}`).join(', ')}\n`;
     } catch (e) { out += `  (report ${f} unreadable: ${e.message})\n`; }
   }
-  return out || '  (no diagnostic report was written)\n';
+  return out;
+}
+
+/** The timeout's verdict and what answered (BUG-142): which case it is, then the evidence. */
+export function timeoutText(r, fileTimeoutS, reports) {
+  const s = r.summary;
+  let t = s
+    ? `✖ TIMED OUT: ${r.file}: its tests finished (tests ${s.tests}, pass ${s.pass}, fail ${s.fail}${s.cancelled ? `, cancelled ${s.cancelled}` : ''}), but the process did not exit within ${fileTimeoutS} s (BUG-142). At the timeout:\n`
+    : `✖ TIMED OUT: ${r.file} did not finish within ${fileTimeoutS} s, before its test summary: a test, a hook or the file's own code was still running (BUG-142). At the timeout:\n`;
+  if (r.stuck) t += `  running JS (the inspector's pause):\n${r.stuck}`;
+  else if (reports) t += '  no JS was running, and the event loop wrote its diagnostic report (idle: waiting on a promise, a timer or I/O):\n';
+  else t += '  neither the inspector\'s pause nor the diagnostic report answered: the main thread was blocked outside JS (a native or system call; see the thread states)\n';
+  t += reports;
+  t += r.threads ? `  thread states (/proc, taken before any signal):\n${r.threads}` : '  thread states: not available (no /proc for the process on this system)\n';
+  return t;
 }
 
 export async function main(argv, { log = (s) => process.stdout.write(s), cwd = process.cwd() } = {}) {
@@ -118,9 +180,8 @@ export async function main(argv, { log = (s) => process.stdout.write(s), cwd = p
         onStart: (pid) => log(`▶ ${file} (t+${((Date.now() - t0) / 1000).toFixed(0)} s, pid ${pid})\n`) });
       const ok = r.code === 0 && !r.timedOut;
       log(r.output.endsWith('\n') || !r.output ? r.output : r.output + '\n');
-      if (r.timedOut) log(`✖ TIMED OUT: ${file} did not finish within ${o.fileTimeoutS} s (BUG-142). At the timeout:\n` +
-        (r.stuck ? `  running JS (the inspector's pause):\n${r.stuck}` : '  no JS was running (idle: waiting on a promise, a timer or I/O)\n') + reportStacks(reportDir));
-      log(`■ ${file}: ${ok ? 'ok' : r.timedOut ? 'TIMED OUT' : `FAILED (exit ${r.code}${r.signal ? `, ${r.signal}` : ''})`} in ${(r.ms / 1000).toFixed(1)} s\n`);
+      if (r.timedOut) log(timeoutText(r, o.fileTimeoutS, reportStacks(reportDir)));
+      log(`■ ${file}: ${ok ? 'ok' : r.timedOut ? (r.summary ? 'TIMED OUT (tests finished, the process did not exit)' : 'TIMED OUT') : `FAILED (exit ${r.code}${r.signal ? `, ${r.signal}` : ''})`} in ${(r.ms / 1000).toFixed(1)} s\n`);
       rmSync(reportDir, { recursive: true, force: true });
       results.push({ ...r, ok });
     }
@@ -128,7 +189,7 @@ export async function main(argv, { log = (s) => process.stdout.write(s), cwd = p
   await Promise.all(Array.from({ length: Math.min(o.concurrency, files.length) }, worker));
   const bad = results.filter((r) => !r.ok);
   log(`ci-shard: ${results.length - bad.length}/${results.length} files ok in ${((Date.now() - t0) / 1000).toFixed(0)} s` +
-      `${bad.length ? `; FAILED: ${bad.map((r) => `${r.file}${r.timedOut ? ' (timed out)' : ''}`).join(', ')}` : ''}\n`);
+      `${bad.length ? `; FAILED: ${bad.map((r) => `${r.file}${r.timedOut ? (r.summary ? ' (timed out after its tests finished)' : ' (timed out)') : ''}`).join(', ')}` : ''}\n`);
   return bad.length ? 1 : 0;
 }
 

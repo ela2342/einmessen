@@ -5,10 +5,10 @@
 // The fixtures are written to a temp dir (never under tests/, so no glob of the real suite finds them).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { main, shardFiles, parseArgs } from '../ci-shard.mjs';
+import { main, shardFiles, parseArgs, threadStates, testSummary } from '../ci-shard.mjs';
 
 const FIX = {
   'a-ok.test.js': "import test from 'node:test'; test('ok', () => {});\n",
@@ -44,7 +44,8 @@ test('BUG-142 ci-shard: a spinning file and a never-settling file time out with 
     assert.match(out, /■ t\/a-ok\.test\.js: ok/);
     assert.match(out, /✖ TIMED OUT: t\/b-spin\.test\.js did not finish within 3 s/);
     assert.match(out, /running JS \(the inspector's pause\):\n {4}at \(anonymous\) \(file:\/\/\S*b-spin\.test\.js:3:/, 'the spinning line is named');
-    assert.match(out, /✖ TIMED OUT: t\/c-pending\.test\.js did not finish within 3 s/);
+    assert.match(out, /✖ TIMED OUT: t\/c-pending\.test\.js did not finish within 3 s, before its test summary/);
+    assert.match(out, /c-pending[^\n]*\n {2}no JS was running, and the event loop wrote its diagnostic report/, 'idle only when the report answered');
     assert.match(out, /■ t\/d-fail\.test\.js: FAILED \(exit 1\)/);
     assert.match(out, /FAILED: .*t\/b-spin\.test\.js \(timed out\).*t\/c-pending\.test\.js \(timed out\)/s);
     assert.equal(pids.length, 4, 'one ▶ line with its pid per file');
@@ -62,4 +63,71 @@ test('BUG-142 ci-shard: all files ok → exit 0, one ▶ and one ■ line per fi
     assert.equal((out.match(/^▶ /gm) || []).length, 1); assert.equal((out.match(/^■ /gm) || []).length, 1);
     assert.match(out, /ci-shard: 1\/1 files ok/);
   } finally { rmSync(d, { recursive: true, force: true }); }
+});
+
+// BUG-142, second sighting (CI 52156964241: export-filters.test.js passed all 14 tests in ≈ 2 s, then didn't exit for 600 s;
+// neither the inspector nor the report answered): the verdict tells "tests finished, no exit" from a hang inside a test, says
+// "blocked outside JS" only when nothing answered, records the Linux thread states first, and a timeout stays a failure.
+test('BUG-142 ci-shard: a file whose tests finished but whose process blocks in a native call on exit: named as such, blocked outside JS, still a failure, nothing survives', { timeout: 60000 }, async () => {
+  const d = mkdtempSync(join(tmpdir(), 'ci-shard-test-')); mkdirSync(join(d, 'u'));
+  // after the runner's summary, --test-force-exit's exit runs this handler: a synchronous native wait (no JS, no event loop)
+  writeFileSync(join(d, 'u', 'e-exit-block.test.js'), "import test from 'node:test'; import { spawnSync } from 'node:child_process';\n" +
+    "test('ok', () => {});\nprocess.on('exit', () => { spawnSync('sleep', ['30']); });\n");
+  try {
+    let out = '';
+    const pids = [];
+    const code = await main(['--file-timeout-s=3', '--test-timeout-ms=1500', 'u/*.test.js'], { cwd: d, log: (s) => { out += s; for (const m of s.matchAll(/^▶ .*pid (\d+)\)$/gm)) pids.push(+m[1]); } });
+    assert.equal(code, 1, 'a timeout is a failure, never a pass');
+    assert.match(out, /✖ TIMED OUT: u\/e-exit-block\.test\.js: its tests finished \(tests 1, pass 1, fail 0\), but the process did not exit within 3 s/);
+    assert.match(out, /neither the inspector's pause nor the diagnostic report answered: the main thread was blocked outside JS/);
+    assert.doesNotMatch(out, /idle: waiting/, 'no idle text when nothing answered');
+    assert.match(out, /■ u\/e-exit-block\.test\.js: TIMED OUT \(tests finished, the process did not exit\)/);
+    assert.match(out, /FAILED: u\/e-exit-block\.test\.js \(timed out after its tests finished\)/);
+    if (process.platform === 'linux') {
+      assert.match(out, /thread states \(\/proc, taken before any signal\):\n {4}process \d+ /);
+      assert.match(out, /thread \d+ \([^)]*\): [A-Z]/);
+      assert.match(out, /process \d+ \(sleep 30\)/, 'the blocking child is listed under the file\'s process');
+    } else assert.match(out, /thread states: not available/);
+    assert.equal(pids.length, 1);
+    await new Promise((r) => setTimeout(r, 500));
+    assert.equal(alive(pids[0]), false, 'the file\'s process is gone');
+  } finally { rmSync(d, { recursive: true, force: true }); }
+});
+
+test('BUG-142 ci-shard: threadStates reads a /proc tree (state, wchan, syscall, kernel stack, fds, child processes); none → \'\'', () => {
+  const p = mkdtempSync(join(tmpdir(), 'ci-shard-proc-'));
+  const proc = (pid, cmd, fds, tasks) => {
+    mkdirSync(join(p, pid, 'fd'), { recursive: true });
+    writeFileSync(join(p, pid, 'cmdline'), cmd.join('\0') + '\0');
+    for (const [fd, to] of Object.entries(fds)) symlinkSync(to, join(p, pid, 'fd', fd));
+    for (const [tid, t] of Object.entries(tasks)) {
+      const td = join(p, pid, 'task', tid); mkdirSync(td, { recursive: true });
+      writeFileSync(join(td, 'stat'), `${tid} (${t.comm}) ${t.state} 1 2 3 4\n`); writeFileSync(join(td, 'comm'), `${t.comm}\n`);
+      writeFileSync(join(td, 'wchan'), t.wchan); writeFileSync(join(td, 'syscall'), `${t.syscall}\n`);
+      if (t.stack) writeFileSync(join(td, 'stack'), t.stack); if (t.children) writeFileSync(join(td, 'children'), t.children);
+    }
+  };
+  try {
+    proc('100', ['node', '--test', 'x.test.js'], { 1: 'pipe:[11]', 2: 'pipe:[12]' }, {
+      100: { comm: 'node', state: 'S', wchan: 'do_wait', syscall: '61 0x65 0x7ffd 0x0 0x0 0x0 0x0 0x7ffd 0x7f00', stack: '[<0>] do_wait+0x1/0x2\n[<0>] kernel_wait4+0x3/0x4\n', children: '101 ' },
+      102: { comm: 'node (v8 worker) x', state: 'S', wchan: 'futex_wait_queue', syscall: '202 0x7f 0x80 0x0 0x0 0x0 0x0 0x7f 0x7f' },
+      103: { comm: 'libuv-worker', state: 'R', wchan: '0', syscall: 'running' },
+    });
+    proc('101', ['sleep', '30'], { 1: 'pipe:[13]' }, { 101: { comm: 'sleep', state: 'S', wchan: 'hrtimer_nanosleep', syscall: '230 0x0 0x0 0x7ffd 0x0 0x0 0x0 0x7ffd 0x7f00' } });
+    const t = threadStates(100, { proc: p, arch: 'x64' });
+    assert.match(t, /^ {4}process 100 \(node --test x\.test\.js\): fd 1 → pipe:\[11\], fd 2 → pipe:\[12\]\n/);
+    assert.match(t, /thread 100 \(node\): S sleeping, wchan do_wait, syscall 61 wait4\(0x65, …\)\n {8}\[<0>\] do_wait\+0x1\/0x2\n/);
+    assert.match(t, /thread 102 \(node \(v8 worker\) x\): S sleeping, wchan futex_wait_queue, syscall 202 futex\(0x7f, …\)/, 'a comm with parentheses still parses');
+    assert.match(t, /thread 103 \(libuv-worker\): R running, wchan -, syscall running \(user space\)/);
+    assert.match(t, /\n {6}process 101 \(sleep 30\): fd 1 → pipe:\[13\], fd 2 → \?\n {8}thread 101 \(sleep\): S sleeping, wchan hrtimer_nanosleep, syscall 230 clock_nanosleep\(0x0, …\)/);
+    assert.match(threadStates(100, { proc: p, arch: 'arm64' }), /syscall 61\(0x65, …\)/, 'names only on x86_64');
+    assert.equal(threadStates(999, { proc: p }), '');
+  } finally { rmSync(p, { recursive: true, force: true }); }
+});
+
+test('BUG-142 ci-shard: testSummary reads the spec reporter\'s summary; partial output → null', () => {
+  const sum = '✔ ok (0.2ms)\nℹ tests 14\nℹ suites 0\nℹ pass 13\nℹ fail 1\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 2051.5\n';
+  assert.deepEqual(testSummary(sum), { tests: 14, pass: 13, fail: 1, cancelled: 0 });
+  assert.equal(testSummary('✔ ok (0.2ms)\nℹ tests 14\n'), null, 'no duration line: the summary is not complete');
+  assert.equal(testSummary(''), null);
 });
