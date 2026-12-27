@@ -95,15 +95,21 @@ test('the silent Finish defect: a finish that fails emits ONE \'cont-finish\' wi
   } finally { await a.close(); }
 });
 
-test('the silent Finish defect, sim end to end: a forced capture gap in the take\'s recording (the sim\'s test-only dropChunkAtS hook) → finish rejects capture-gap, and ONE cont-finish names it (ok false, code capture-gap, stage windows)', { timeout: 120000 }, async () => {
+test('the silent Finish defect, sim end to end: a forced capture gap in the take\'s recording (the test\'s recorder client: its 2nd window rejects capture-gap) → finish rejects capture-gap, and ONE cont-finish names it (ok false, code capture-gap, stage windows)', { timeout: 120000 }, async () => {
   const { createEngineClient } = await import('../../../src/engine/client.js');
-  const a = createSimAdapter({ room: 'ideal', speed: 20, dropChunkAtS: 3 });   // test hook: one capture chunk 3 s into the playback is never delivered
+  const a = createSimAdapter({ room: 'ideal', speed: 20 });
   await a.open(); a.governor.arm(a.deviceKey(), { topology: simpleTopology([{ out: 0, kind: 'main' }, { out: 1, kind: 'main' }]) });
   try {
     const chans = [{ out: 0, kind: 'main' }, { out: 1, kind: 'main' }];
     const ladder = await withLadder(a, chans);
     const plan = buildContPlan({ channels: chans.map((c) => ({ out: c.out, kind: c.kind, levelDbfsRms: confirmedOf(ladder, c.out) })) });
-    const s = startContinuous({ adapter: a, ladder, plan, durationS: CONT_FIRST_CHUNK_MIN_S, record: { client: createEngineClient({ mode: 'inline' }), roles: { 0: 'L', 1: 'R' }, timingRefOut: 0 } });
+    // the forcing lives in the TEST (no product hook): the real engine client, except that the take's 2nd recording window
+    // fails as a capture assembler does on a gap — the recorder's own failure path in finish()
+    const real = createEngineClient({ mode: 'inline' }); let n = 0;
+    const client = { ...real, analyse: real.analyse.bind(real), capture: (start, frames, port, o) => (++n === 2
+      ? Promise.reject(Object.assign(new Error('capture gap: expected frame 1, got 4097 (forced by the test)'), { code: 'capture-gap' }))
+      : real.capture(start, frames, port, o)) };
+    const s = startContinuous({ adapter: a, ladder, plan, durationS: CONT_FIRST_CHUNK_MIN_S, record: { client, roles: { 0: 'L', 1: 'R' }, timingRefOut: 0 } });
     const until = s.reference.startFrame + 3 * plan.L + fs;
     await new Promise((r) => { const t = () => (a.nowFrame() >= until ? r() : setTimeout(t, 5)); t(); });
     const seq0 = tRead().seq;
