@@ -2294,7 +2294,7 @@ Critical and high defects block DoD.
 ## BUG-141: At 4x CPU the gate trips about 20 s into a Continuous take: a uPlot rebuild blocks the main thread (2026-12-27)
 
 **Severity:** medium (a risk on slow machines only: at 1x every take is stored and there is no gap of 200 ms or more)
-**Status:** open (worker-ui; related to BUG-095)
+**Status:** partly fixed: `23dd437` is on main (green CI and gate, worker-live's PASS); one frame at 4x CPU remains and is parked until the owner has tried the continuous take on her rig (it matters only on very slow machines)
 **Found in:** worker-live's run 52047275654 at 4x CPU, on `5b618ce` and `818f936`: about 20 s into a Continuous take, a 139 ms `FireAnimationFrame` task (a uPlot rebuild at `src/ui/plot/group.js:318`: axes and grid drawing, about 70 ms of native rendering) gives a 260 ms heartbeat gap, 'gate-heartbeat-missed', and no take stored. Main `e9b468a` also trips S1 at 4x, on a layout task
 **Affects:** US-032 (the live view of a continuous take); BUG-095, BUG-135 and BUG-136 (main-thread work against the heartbeat)
 **Found by:** worker-live (via team-lead)
@@ -2305,6 +2305,12 @@ Critical and high defects block DoD.
 **Fix direction:** avoid the full uPlot rebuild during a take (update the data, not the axes and grid, or split the draw over frames), and keep layout work small; the safety layers stay unchanged.
 
 **Tests:** the 4x CPU gate stores a take in S1 and S2 on the fixed hash, with no gap of 200 ms or more; a profile of the frame task against main.
+
+**Landed (worker-ui, via team-lead): `23dd437` on main.** Three changes: the panel set is stable during a continuous take, so there is no mid-take uPlot rebuild; the plot is built before the take plays; the plot's panels are built one per animation frame. The start click at 4x CPU went from 189 ms to 61.5 ms.
+
+**Parked:** one frame of about 122 ms at 4x CPU right after the click remains (about 30 ms on a normal machine): roughly 18 ms of the largest panel's uPlot build, about 33 ms of native layout and paint of the new view, and the dock spectrum draw, with a 272 ms gap. At 4x CPU, S1 still trips the gate there, as on main. At 1x every take is stored.
+
+**Options for later:** (1) worker-live's suggestion: build the panel without its first draw and draw on the next frame (uPlot's deferred-init form); (2) worker-ui's one-line step, kept locally as `826a49a` and not pushed: start the staggered build one frame later, so the new view's layout gets its own frame. **When to revisit:** only after the owner has tried the continuous take on her rig.
 
 ## BUG-142: Flaky CI: unit shard 4 went silent for 28 minutes in the E-37a tests and was killed by the job timeout (2026-12-27)
 
