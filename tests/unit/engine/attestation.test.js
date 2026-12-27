@@ -1,5 +1,6 @@
 // D-056 / architecture §3.1 / AD §43–§46 (AT-1…AT-3, CW-2/CW-3): chain attestation above −35 dBFS, and AE E90-1: the gate's
-// per-program output-peak limit. Pure Node, sim only, injected GO "file" (never a file on disk).
+// per-program output-peak limit. Pure Node, sim only. §19.4 (D-068): the chain-check GO file is deleted — the operator's
+// attestation is the only source; its GO-file cases are gone (deleted, not rewritten: the QE's rule 1).
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { SafetyGovernor, pinkProgram, liveTfProgram, programPeak } from '../../../src/engine/io/adapter.js';
@@ -7,37 +8,27 @@ import { createSafetyPolicy, STRICT_POLICY } from '../../../src/engine/io/safety
 import { simpleTopology } from '../../../src/engine/io/topology-guard.js';
 import { createSimAdapter } from '../../../src/engine/io/sim.js';
 import { GateCore } from '../../../src/engine/io/gate-core.js';
-import { withLadder } from './_ladder.js';
 
-// E-90: a −30 program needs a ladder that CONFIRMED ≥ −30 ('level-above-confirmed'): a quiet chain (−34 dB path, −80 dBFS
-// room noise) keeps the margin at −30 below the +30 dB early stop, and the ladder's own programs above −35 take a fresh GO
-const QUIET30 = { driftPpm: 8, noise: { rmsDbfs: -80, color: 'pink', seed: 3 }, channels: { 0: { delayMs: 10, gain: 0.02, filters: [{ type: 'hp', fHz: 60 }] } } };
-async function ladder30(a, r) {
-  r.go();   // the harness GO the ladder's waiting-chain poll picks up
-  const lad = await withLadder(a, [{ out: 0, kind: 'main' }], { levelDbfsRms: -30 });
-  return lad;
-}
-
-const REF = 'a'.repeat(64), CTX = { outputLabel: 'Example Interface 16ch', deviceKey: 'k', maxOutChannels: 16, sampleRate: 48000 };
-const policy = createSafetyPolicy({ capDbfsRms: -20, chainAttestationUrl: 'go.json', chainReferenceSha: REF, attestationAboveDbfsRms: -35 });
+const CTX = { outputLabel: 'Example Interface 16ch', deviceKey: 'k', maxOutChannels: 16, sampleRate: 48000 };
+const policy = createSafetyPolicy({ capDbfsRms: -20, attestationAboveDbfsRms: -35 });
 function rig() {
-  let t = 1_000_000, file = null, n = 0;
-  const go = (o = {}) => { file = { source: 'chain-check', verdict: 'GO', snapshotSha: 's'.repeat(64), takenAt: new Date(t).toISOString(), referenceSha: REF, nonce: `n${++n}`, mode: 'full', ...o }; };
-  const g = new SafetyGovernor({ policy, clock: () => t, attestationFetch: async () => (file ? structuredClone(file) : null) });
+  let t = 1_000_000;
+  const g = new SafetyGovernor({ policy, clock: () => t });
   g.arm('k', { topology: simpleTopology() });
-  return { g, go, setFile: (f) => { file = f; }, tick: (ms) => { t += ms; } };
+  return { g, tick: (ms) => { t += ms; } };
 }
 const loud = (lv = -30) => pinkProgram({ out: 0, levelDbfsRms: lv, durationS: 2 });
 const code = (fn) => { try { fn(); return 'ok'; } catch (e) { return e.code; } };
 const opened = [];
 after(async () => { for (const a of opened) await a.close(); });
 
-test('strict profile: attestation above −35; no rig chain data in the policy (D-068: it comes from the local output profile)', () => {
+test('strict profile: attestation above −35; no chain data at all in a policy (D-068, §19.4: no GO file, no reference)', () => {
   assert.equal(STRICT_POLICY.attestationAboveDbfsRms, -35);
-  assert.equal(STRICT_POLICY.chainAttestationUrl, null);
-  assert.equal(STRICT_POLICY.chainReferenceSha, null);
-  assert.equal(STRICT_POLICY.chainReferenceGainDbByOut, null);
-  assert.equal(createSafetyPolicy({ capDbfsRms: -30 }).chainAttestationUrl, null, 'test policies: no file unless given');
+  for (const k of ['chainAttestationUrl', 'chainReferenceSha', 'chainReferenceGainDbByOut']) {
+    assert.ok(!(k in STRICT_POLICY), `${k} is gone from the strict profile`);
+    assert.throws(() => createSafetyPolicy({ capDbfsRms: -30, [k]: k === 'chainReferenceGainDbByOut' ? { 0: 10 } : 'x' }), (e) => e.code === 'test-policy-invalid', `a test policy naming ${k} is refused`);
+  }
+  assert.equal(typeof new SafetyGovernor({ policy }).pullChainAttestation, 'undefined', 'no GO file to pull');
 });
 
 test('a program above −35 without attestation → chain-attestation-required; at ≤ −35 nothing is needed', () => {
@@ -64,29 +55,11 @@ test('operator GO: ≤ 60 s, single use, consumed even by a refused start; STOP 
   assert.throws(() => g.attestChain({ source: 'operator', verdict: 'NO-GO' }), (e) => e.code === 'chain-attestation-invalid');   // qe-allow-operator-attest: engine unit test of the operator GO rules (sim/governor only)
 });
 
-test('chain-check GO file (pulled): fresh full GO → ok once (nonce); stale, wrong reference, light, NO-GO, missing → refused', async () => {
-  const { g, go, setFile, tick } = rig();
-  go(); assert.deepEqual(await g.pullChainAttestation(), { ok: true });
-  const c = g.check(loud(), CTX);
-  assert.equal(c.chainAttestation.source, 'chain-check'); assert.equal(c.chainAttestation.snapshotSha, 's'.repeat(64));
-  await g.pullChainAttestation();
-  assert.equal(code(() => g.check(loud(), CTX)), 'chain-attestation-required', 'the same nonce twice');
-  g.clearChainAttestation('stop');
-  for (const [o, what] of [[{ referenceSha: 'b'.repeat(64) }, 'wrong reference'], [{ mode: 'light' }, 'light'], [{ verdict: 'NO-GO' }, 'NO-GO']]) {
-    go(o); await g.pullChainAttestation();
-    assert.equal(code(() => g.check(loud(), CTX)), 'chain-attestation-required', what);
-  }
-  go(); tick(61000); await g.pullChainAttestation();
-  assert.equal(code(() => g.check(loud(), CTX)), 'chain-attestation-required', 'stale (61 s)');
-  setFile(null); assert.equal((await g.pullChainAttestation()).ok, false);
-  assert.equal(code(() => g.check(loud(), CTX)), 'chain-attestation-required', 'missing file');
-});
-
 test('AT-3 / AD LT-1: an engine continuation above −35 inherits its attested chunk\'s attestation; a new start needs a fresh one', async () => {
-  const { g, go } = rig();
-  go(); await g.pullChainAttestation();
+  const { g } = rig();
+  g.attestChain({ source: 'operator', verdict: 'GO' });   // qe-allow-operator-attest: engine unit test of the continuation inheritance (governor only; moved from the GO file, the QE's rule 2)
   const A = g.check(liveTfProgram({ out: 0, levelDbfsRms: -30, durationS: 10 }), CTX);
-  assert.equal(A.chainAttestation.source, 'chain-check');
+  assert.equal(A.chainAttestation.source, 'operator');
   const B = liveTfProgram({ out: 0, levelDbfsRms: -30, durationS: 5, phaseOffset: (A.playFrames - A.preambleFrames) % 65536 }, { continuation: true });
   assert.equal(g.check(B, { ...CTX, continuation: { prev: A } }).chainAttestation, A.chainAttestation, 'the continuation inherits it');
   assert.equal(code(() => g.check(liveTfProgram({ out: 0, levelDbfsRms: -30, durationS: 10 }), CTX)), 'chain-attestation-required', 'a new start needs a fresh one');
@@ -125,36 +98,4 @@ test('E90-1 end to end (QE hook brokenGraphGainDb): a −50 program on a broken 
   assert.equal(a.lastPlayback.tripReason, 'output-peak');
   assert.ok((a.lastPlayback.tripFrame - a.lastPlayback.startFrame) / 48000 < 0.1, 'within the first 100 ms (during the fade-in)');
   assert.equal(a.governor.armed, false);
-});
-
-test('architecture §3.1 (AE SG-8): a NO-GO file naming chain-routing-not-diagonal → no start; the reason is surfaced (message + details.reasons)', async () => {
-  const { SAFETY_ERROR_CODES } = await import('../../../src/contracts/safety.js');
-  assert.ok(SAFETY_ERROR_CODES['chain-routing-not-diagonal']);
-  const r = rig();
-  r.go({ verdict: 'NO-GO', reason: 'chain-routing-not-diagonal' });
-  await r.g.pullChainAttestation();
-  assert.throws(() => r.g.check(loud(-30), CTX), (e) => e.code === 'chain-attestation-required' && /chain-routing-not-diagonal/.test(e.message) && e.details.reasons.includes('chain-routing-not-diagonal'));
-  const r2 = rig(); r2.go({ verdict: 'NO-GO', reasons: ['chain-routing-not-diagonal', 'x y'] }); await r2.g.pullChainAttestation();
-  assert.throws(() => r2.g.check(loud(-30), CTX), (e) => e.details.reasons.length === 1, 'only well-formed codes are surfaced');
-});
-
-test('AD §57 NG-5 (iii)/(iv) + NG-3/NG-4: a NO-GO file refuses the start (no follow-up: owner 2026-12-25); GO-shaped extra fields change nothing; codes mapped (unknown → generic) with takenAt/age', async () => {
-  const { noGoInfo, CHAIN_NOGO_CODES } = await import('../../../src/engine/io/adapter.js');
-  const { SAFETY_ERROR_CODES } = await import('../../../src/contracts/safety.js');
-  for (const c of [...CHAIN_NOGO_CODES, 'chain-nogo-unknown']) assert.ok(SAFETY_ERROR_CODES[c], c);
-  const nogo = (o = {}) => ({ source: 'chain-check', verdict: 'NO-GO', reasons: ['chain-differs-from-reference'], takenAt: new Date(Date.now() - 12000).toISOString(), ...o });
-  // (iii) start refused; the pull reports the mapped codes and the age
-  const r = rig(); r.setFile(nogo());
-  const p = await r.g.pullChainAttestation();
-  assert.equal(p.ok, false); assert.deepEqual([...p.nogo.codes], ['chain-differs-from-reference']); assert.ok(p.nogo.ageS >= 11 && p.nogo.ageS < 20, `age ${p.nogo.ageS}`);
-  assert.throws(() => r.g.check(loud(-30), CTX), (e) => e.code === 'chain-attestation-required' && e.details.nogo.codes.includes('chain-differs-from-reference'));
-  // (iv) GO-shaped extras (nonce, referenceSha, mode, chainGainDbByOut) on a NO-GO file: still refused
-  const r2 = rig(); r2.setFile(nogo({ nonce: 'n1', referenceSha: 'a'.repeat(64), mode: 'full', chainGainDbByOut: { 0: 1 }, snapshotSha: 's'.repeat(64) }));
-  assert.equal((await r2.g.pullChainAttestation()).ok, false);
-  assert.throws(() => r2.g.check(loud(-30), CTX), (e) => e.code === 'chain-attestation-required');
-  // NG-3: unknown / empty → generic (still NO-GO); NG-4: takenAt missing → null age
-  assert.deepEqual([...noGoInfo({ verdict: 'NO-GO', reasons: ['made-up'] }).codes], ['chain-nogo-unknown']);
-  assert.deepEqual([...noGoInfo({ verdict: 'NO-GO', reasons: [] }).codes], ['chain-nogo-unknown']);
-  assert.deepEqual([...noGoInfo({ verdict: 'NO-GO', reasons: ['chain-unreadable', 'zzz'] }).codes], ['chain-unreadable', 'chain-nogo-unknown']);
-  assert.equal(noGoInfo({ verdict: 'NO-GO', reasons: ['no-reference'] }).takenAt, null);
 });

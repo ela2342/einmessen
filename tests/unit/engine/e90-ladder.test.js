@@ -29,14 +29,10 @@ async function sim(r, { speed = 50, governor } = {}) {
 }
 const ladder = (a, opts = {}) => runLevelLadder({ adapter: a, client, channels: buildPlan({ channels: [{ out: 0, kind: 'main' }] }).channels, ...opts });
 
-// the harness GO (tests only): an injected chain-check file and a governor with a test policy
-const REF = 'a'.repeat(64);
+// a governor with a test policy (§19.4: no chain-check GO file — attestations are the operator's only)
 function rig(extra = {}) {
-  let file = null, n = 0;
-  const policy = createSafetyPolicy({ capDbfsRms: -20, chainAttestationUrl: 'go.json', chainReferenceSha: REF, attestationAboveDbfsRms: -35, ...extra });
-  const go = (o = {}) => { file = { source: 'chain-check', verdict: 'GO', snapshotSha: 's'.repeat(64), takenAt: new Date().toISOString(), referenceSha: REF, nonce: `n${++n}`, mode: 'full', ...o }; };
-  const g = new SafetyGovernor({ policy, attestationFetch: async () => (file ? structuredClone(file) : null) });
-  return { g, go, clear: () => { file = null; } };
+  const policy = createSafetyPolicy({ capDbfsRms: -20, attestationAboveDbfsRms: -35, ...extra });
+  return { g: new SafetyGovernor({ policy }) };
 }
 
 test('E-90 constants: cap −20 (strict), stimulus peak ceiling cap + 14.1 = −5.9, the gate never passes > −3; early stop +30, chain gain ±3', () => {
@@ -94,29 +90,41 @@ test('AE (E-70c): acousticReferenceProposal — a quiet-room ladder offers { gai
   assert.equal(acousticReferenceProposal({ ok: false }), null);
 });
 
-test('architecture §3.1 waiting-chain: silent until a fresh GO (engine poll) — waiting/resumed reported; no GO → chain-wait-timeout; nothing plays meanwhile', async () => {
+test('architecture §3.1 waiting-chain: silent until the operator attests (beforeProgram) — waiting/resumed reported; no answer → chain-wait-timeout; no beforeProgram → the start is refused; nothing plays meanwhile', async () => {
+  // moved from the chain-check GO file to the operator attestation (§19.4; the QE's rule 2): the safety assertions stay —
+  // silent while waiting, the timeout, nothing plays without an attestation
   {
     const R = rig(), a = await sim(QUIET30, { speed: 50, governor: R.g });
     const plays = [], waits = [];
     a.on('playing', (e) => { if (e.playing) plays.push(e); });
-    const p = ladder(a, { levelDbfsRms: -30, onWaiting: (w) => { if (w.state !== 'mic-check') waits.push({ ...w, plays: plays.length }); } });   // (D-063: the mic check reports via onWaiting too)
+    let attest = null; const attested = new Promise((res) => { attest = res; });
+    const p = ladder(a, { levelDbfsRms: -30, onWaiting: (w) => { if (w.state !== 'mic-check') waits.push({ ...w, plays: plays.length }); },
+      beforeProgram: async () => { await attested; R.g.attestChain({ source: 'operator', verdict: 'GO', scope: { outs: [0] } }); return true; } });   // qe-allow-operator-attest: engine unit test of the silent wait (sim only)
     await new Promise((res) => setTimeout(res, 300));
     assert.deepEqual(waits.map((w) => w.state), ['waiting-chain']);
     assert.deepEqual(waits[0].outs, [0]); assert.equal(waits[0].levelDbfs, -30); assert.equal(waits[0].joint, false);
     assert.equal(plays.length, 0, 'silent while waiting');
-    R.go();
+    attest();
     const r = await p;
     assert.ok(r.ok, `${r.code} ${r.message}`);
-    assert.deepEqual(waits.map((w) => [w.state, w.by ?? null, w.plays]), [['waiting-chain', null, 0], ['resumed', 'file', 0]]);
-    assert.equal(plays[0].chainAttestation.source, 'chain-check');
+    assert.deepEqual(waits.map((w) => [w.state, w.by ?? null, w.plays]), [['waiting-chain', null, 0], ['resumed', 'operator', 0]]);
+    assert.equal(plays[0].chainAttestation.source, 'operator');
     assert.equal(r.summary.channels[0].confirmedDbfs, -30);
   }
   {
     const R = rig(), a = await sim(QUIET30, { speed: 50, governor: R.g });
     const plays = []; a.on('playing', (e) => { if (e.playing) plays.push(e); });
-    const r = await ladder(a, { levelDbfsRms: -30, chainWaitMs: 400 });
+    const r = await ladder(a, { levelDbfsRms: -30, chainWaitMs: 400, beforeProgram: () => new Promise(() => {}) });   // nobody answers
     assert.equal(r.code, 'chain-wait-timeout', `${r.code} ${r.message}`);
     assert.equal(plays.length, 0);
+  }
+  {
+    // no beforeProgram (nobody to ask) and no attestation: the start above −35 is refused, nothing plays
+    const R = rig(), a = await sim(QUIET30, { speed: 50, governor: R.g });
+    const plays = []; a.on('playing', (e) => { if (e.playing) plays.push(e); });
+    const r = await ladder(a, { levelDbfsRms: -30 });
+    assert.equal(r.ok, false); assert.match(`${r.code} ${r.message}`, /chain-attestation-required|chain attestation/);
+    assert.equal(plays.filter((e) => Math.max(...Object.values(e.levelDbfsRms)) > -35).length, 0, 'nothing above −35 played');
   }
   {
     // a program at ≤ −35 never waits
@@ -148,12 +156,13 @@ test('architecture §3.1 beforeProgram: false → aborted before any sound; true
   }
 });
 
-test('SAFE-2 (AE v1.53, §3.1): L_max = 10·log10(Pe_max/4 · Z_min) − the reference chain gain; owner tops −15.1 (cap decides); it only lowers; the ladder caps its top and says so', async () => {
+test('SAFE-2 (AE v1.53, §3.1): L_max = 10·log10(Pe_max/4 · Z_min) − the chain gain (topology.outChainGainDb); owner tops −15.1 (cap decides); it only lowers; the ladder caps its top and says so', async () => {
   const CTX = { outputLabel: 'Example Interface 16ch', deviceKey: 'k', maxOutChannels: 16, sampleRate: fs };
   const lMax = (g) => 10 * Math.log10((7 / 4) * 3.2) - g;
   assert.ok(Math.abs(lMax(22.56) - (-15.08)) < 0.01, 'the owner tops at the reference +22.56 dB');
-  const gov = (gain, d0 = {}) => { const g = withId(new SafetyGovernor({ policy: createSafetyPolicy({ capDbfsRms: -20, attestationAboveDbfsRms: -10, chainReferenceGainDbByOut: { 0: gain } }) }));
-    const t = simpleTopology(); Object.assign(t.drivers[0], { peMaxW: 7, zMinOhm: 3.2, peMaxConfirmed: true, ...d0 }); g.arm('k', { topology: bound(t) }); return g; };
+  // the chain gain is the user's topology field (D-068, §19.4; the QE's rule 3: the same expected limits)
+  const gov = (gain, d0 = {}) => { const g = withId(new SafetyGovernor({ policy: createSafetyPolicy({ capDbfsRms: -20, attestationAboveDbfsRms: -10 }) }));
+    const t = simpleTopology(); Object.assign(t.drivers[0], { peMaxW: 7, zMinOhm: 3.2, peMaxConfirmed: true, ...d0 }); t.outChainGainDb = { 0: gain }; g.arm('k', { topology: bound(t) }); return g; };
   const run = (g, lv) => { try { return { ok: g.check(pinkProgram({ out: 0, levelDbfsRms: lv, durationS: 2 }), CTX) }; } catch (e) { return { e }; } };
   assert.ok(run(gov(22.56), -20).ok, 'owner tops: −15.1 is above the cap, the cap (−20) decides');
   const hot = run(gov(39.48), -31);
@@ -161,16 +170,17 @@ test('SAFE-2 (AE v1.53, §3.1): L_max = 10·log10(Pe_max/4 · Z_min) − the ref
   assert.ok(run(gov(39.48), -33).ok);
   assert.equal(run(gov(0, { peMaxW: 1200 }), -19).e?.code, 'level-above-cap', 'only lowers: a limit above the cap never raises it');
   // the ladder: L_max −37.5 (gain 45) caps the ramp top below the planned −35 and reports it
-  const a = await sim(RAMP35, { speed: 200, governor: new SafetyGovernor({ policy: createSafetyPolicy({ capDbfsRms: -20, chainReferenceGainDbByOut: { 0: 45 } }) }) });
-  const t = simpleTopology(); Object.assign(t.drivers[0], { peMaxW: 7, zMinOhm: 3.2, peMaxConfirmed: true }); a.governor.arm(a.deviceKey(), { topology: bound(t) });
+  const a = await sim(RAMP35, { speed: 200, governor: new SafetyGovernor({ policy: createSafetyPolicy({ capDbfsRms: -20 }) }) });
+  const t = simpleTopology(); Object.assign(t.drivers[0], { peMaxW: 7, zMinOhm: 3.2, peMaxConfirmed: true }); t.outChainGainDb = { 0: 45 }; a.governor.arm(a.deviceKey(), { topology: bound(t) });
   const r = await ladder(a);
   assert.ok(r.ok, `${r.code} ${r.message}`);
   assert.ok(r.summary.channels[0].confirmedDbfs <= lMax(45) + 1e-9, `confirmed ${r.summary.channels[0].confirmedDbfs}`);
   assert.equal(r.channels[0].limitedBy?.code, 'driver-limit-estimate'); assert.ok(Math.abs(r.channels[0].limitedBy.limitDbfs - lMax(45)) < 1e-9);
-  // unknown gain (no reference constant; test policies inherit the strict one unless set): the ladder refuses before any sound
-  const b = await sim(RAMP35, { speed: 200, governor: new SafetyGovernor({ policy: createSafetyPolicy({ capDbfsRms: -20, chainReferenceGainDbByOut: null }) }) });
+  // unknown gain (no chain gain entered for the output): the ladder refuses before any sound
+  const b = await sim(RAMP35, { speed: 200, governor: new SafetyGovernor({ policy: createSafetyPolicy({ capDbfsRms: -20 }) }) });
   const plays = []; b.on('playing', (e) => { if (e.playing) plays.push(e); });
-  b.governor.arm(b.deviceKey(), { topology: bound(t) });
+  const tu = simpleTopology(); Object.assign(tu.drivers[0], { peMaxW: 7, zMinOhm: 3.2, peMaxConfirmed: true });
+  b.governor.arm(b.deviceKey(), { topology: bound(tu) });
   const u = await ladder(b);
   assert.equal(u.code, 'driver-limit-unknown-gain'); assert.equal(plays.length, 0);
 });
