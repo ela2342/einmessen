@@ -2340,3 +2340,18 @@ Critical and high defects block DoD.
 **Fix:** check only the rows that the take shows (the outputs the take plays).
 
 **Tests:** a rehearsal take that plays a subset of the outputs passes the row check; a missing row for an output that the take does play still fails.
+
+## BUG-144: A Continuous take is refused with 'chain-attestation-required' when the ladder confirms above -35 dBFS, even after the sequence attestation (2026-12-27)
+
+**Severity:** high (in her room the ladder confirms above -35 dBFS, so she would be refused, or asked for a chain check at every start; Blocks is unaffected)
+**Status:** open (gate before the Continuous default reaches her)
+**Found in:** main `78e68bb` (the QE's loopback run, noisy room): `#takeAttestation` (`adapter.js:936`) covers the program kinds 'pink', 'pink-set' and 'plan', but not 'cont'
+**Affects:** US-032 (the Continuous take), US-020 (one attestation for the sequence); the Continuous default
+**Found by:** the QE (via team-lead)
+**Owner:** worker-engine
+
+**Description:** when the ladder confirms above -35 dBFS, a Continuous take is refused with 'chain-attestation-required', even after the one sequence attestation. The simulator did not catch it, because its rooms confirm at -50 dBFS.
+
+**Fix direction:** the sequence attestation covers the 'cont' program kind the way it covers 'plan' (the same rule, no new refusal); the owner's rule is one attestation for the sequence.
+
+**Tests:** the QE adds a sim room whose ladder confirms above -35 dBFS; a Continuous take after one sequence attestation in that room starts and is stored; Blocks in the same room still passes.
