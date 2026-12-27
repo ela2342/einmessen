@@ -112,3 +112,25 @@ test('prepareContinuous: after the prime the plan and the caller\'s start run in
   queueMicrotask(() => { micro = true; });
   await p; assert.equal(micro, true);
 });
+
+test('team-lead (QE shot on 74f8206): for the SAME session channels the UI builds (cont.js planFor: out, kind, level, HP, driverId; an S1-like and a black-box-like setup, outs out of order), prepareContinuous through the real engine client returns exactly buildContPlan\'s plan — every channel field, order and slot', async () => {
+  const client = createEngineClient({ mode: 'inline' });
+  const sessions = {
+    's1-like': [{ out: 0, kind: 'main', levelDbfsRms: -31.2, stimulusHpHz: 70, driverId: 'drv-a' }, { out: 1, kind: 'main', levelDbfsRms: -31.9, stimulusHpHz: 70, driverId: 'drv-b' },
+                { out: 2, kind: 'sub', levelDbfsRms: -33.4, stimulusHpHz: 25, driverId: 'drv-c' }],
+    'black-box-like': [{ out: 0, kind: 'main', levelDbfsRms: -35, stimulusHpHz: null }, { out: 1, kind: 'main', levelDbfsRms: -35, stimulusHpHz: null }, { out: 2, kind: 'sub', levelDbfsRms: -35, stimulusHpHz: null }],
+    'outs out of order': [{ out: 5, kind: 'main', levelDbfsRms: -40, stimulusHpHz: 80, driverId: 'x' }, { out: 1, kind: 'sub', levelDbfsRms: -38, stimulusHpHz: 25, driverId: 'y' }],
+  };
+  try {
+    for (const [name, channels] of Object.entries(sessions)) {
+      for (const cold of [true, false]) {
+        if (cold) _clearContSequences();
+        const a = await prepareContinuous({ client, channels, sampleRate: fs });
+        const b = buildContPlan({ channels, sampleRate: fs });
+        assert.deepEqual(a, b, `${name} (${cold ? 'cold' : 'cached'}): the same plan`);
+        assert.deepEqual(a.channels.map((c) => [c.out, c.slot, c.kind, c.levelDbfsRms, c.stimulusHpHz, c.driverId ?? null]),
+          channels.map((c, i) => [c.out, i, c.kind, c.levelDbfsRms, c.stimulusHpHz ?? null, c.driverId ?? null]), `${name}: every channel's fields, in the UI's order`);
+      }
+    }
+  } finally { client.close?.(); }
+});
