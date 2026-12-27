@@ -6,6 +6,8 @@
 #   EINMESSEN_AGENT=<name> tests/slot.sh --quiet tests/e2e/clean_gate.sh <app-hash> <port> [sim|realtime|loopback]
 #   sim = S1 + S2 at simspeed 20; realtime = S1 at simspeed 1 (wall-clock timers, BUG-108); loopback = S1 + S2 (P1–P3, design, export) on the real WebAudio path, in the noisy AND the default room (E2E_ROOM="r1 r2" to choose);
 #   layout = the SLM switch sweep over every view and laptop size (tests/e2e/slm_layout.py);
+#   rig = the SLM comparison page (tests/e2e/slm_rig_page.py): fake mic + mocked REW, its own rig_server.py on a free port
+#   from the app checkout (the <port> server is unused by it);
 #   E2E_PART=s1|s2 limits sim/realtime/loopback to one of the two rehearsal files; in sim, E2E_PART=blocks|noisy runs only
 #   that extra pass (each part fits one foreground call). sim adds two S1 passes: Method Blocks, and Continuous in the noisy
 #   room, whose ladder confirms ABOVE −35 dBFS, so the start under the one sequence attestation is covered (78e68bb loopback)
@@ -13,7 +15,7 @@
 # Refuses to start if either checkout has modified or untracked files, and re-checks both at the end. The log names both
 # hashes. Optional env: E2E_HERO_DIR (README shots), E2E_SESSION_NAME (default "Living room"), E2E_ROOM.
 set -e
-A=${1:?usage: clean_gate.sh <app-hash> <port> [sim|realtime|loopback|layout]} P=${2:?port} MODE=${3:-sim}
+A=${1:?usage: clean_gate.sh <app-hash> <port> [sim|realtime|loopback|layout|rig]} P=${2:?port} MODE=${3:-sim}
 HROOT=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
 H=$(git -C "$HROOT" rev-parse --short HEAD)
 dirty() { git -C "$1" status --porcelain --untracked-files=normal | grep -v -e '^?? tests/fixtures/private$' -e '^?? vendor/pyodide$' || true; }
@@ -48,6 +50,9 @@ if [ "$MODE" = loopback ]; then
   FILES=(tests/e2e/rehearsal_page.py tests/e2e/rehearsal_page_s2.py)
 elif [ "$MODE" = layout ]; then          # the SLM layout sweep: every view at 1440×780, 1366×768, 1280×720, 1440×900
   FILES=(tests/e2e/slm_layout.py)
+elif [ "$MODE" = rig ]; then             # the SLM comparison page, served from the app checkout by its own rig_server.py
+  export E2E_APP_DIR=$AD
+  FILES=(tests/e2e/slm_rig_page.py)
 elif [ "$MODE" = realtime ]; then        # S1 (ladder + one position) in the sim at simspeed=1: wall-clock timers see real time
   export E2E_SIMSPEED=1 E2E_HASH=$A-realtime
   FILES=(tests/e2e/rehearsal_page.py)
