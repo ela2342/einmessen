@@ -166,7 +166,11 @@ test('a failed Finish take is shown with its reason, never lost silently; the ne
   assert.equal(res.ok, false);
   const c = r.store.get().cont;
   assert.deepEqual([c.phase, c.stopReason, c.stopWhere], ['idle', 'error', 'finish']);
-  assert.equal(contFailedText(c), "✕ The continuous take couldn't be analysed, so nothing was saved: analysis failed: forced in the test. Start a new take to measure again.");
+  const { REPORT_TARGET } = await import('../../../src/ui/report.js');
+  assert.equal(contFailedText(c), `✕ The continuous take couldn't be analysed, so nothing was saved: analysis failed: forced in the test. Start a new take to measure again. If it happens again, keep the session file and report it to ${REPORT_TARGET}.`);
+  // ux-spec v1.210: a code text's own ✕ head is dropped
+  assert.equal(contFailedText({ phase: 'idle', stopReason: 'error', stopWhere: 'running', stopMessage: '✕ Stopped: the output gate muted the run.' }), '✕ The continuous take stopped, so nothing was saved: the output gate muted the run. Start a new take to measure again.');
+  assert.equal(contFailedText({ phase: 'idle', stopReason: 'error', stopWhere: 'running', stopMessage: '✕ Not started: x.' }).match(/✕/g).length, 1);
   assert.deepEqual(r.reviewed, [], 'no result card for a failed take');
   // a take that stopped with an error while running has its own variant; a STOP or a normal finish shows nothing
   assert.equal(contFailedText({ phase: 'idle', stopReason: 'error', stopWhere: 'running', stopMessage: 'The output device was lost.' }), '✕ The continuous take stopped, so nothing was saved: The output device was lost. Start a new take to measure again.');
