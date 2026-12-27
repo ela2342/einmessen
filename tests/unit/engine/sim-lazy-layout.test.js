@@ -17,6 +17,8 @@ import { withLadder } from './_ladder.js';
 
 const fs = 48000;
 const bytes = (x) => Buffer.from(x.buffer, x.byteOffset, x.byteLength);
+// AD: the live-stream wait's bound per take, and the take test's timeout that holds two takes with it (+ ladder and take)
+const LIVE_WAIT_MS = 45000, TAKE_TEST_TIMEOUT_MS = 2 * (LIVE_WAIT_MS + 60000) + 30000;
 
 test('lazyLayoutBuffer: filled on demand, bit-identical to renderLayout for windows across fill blocks, segments and the period wrap', () => {
   let x = 12345; const per = new Float32Array(4099).map(() => { x = (x * 1103515245 + 12345) & 0x7fffffff; return x / 0x7fffffff - 0.5; });
@@ -68,17 +70,21 @@ async function take(materialiseLayouts, firstS) {
     // has delivered the whole compared span (bounded; the comparison below then asserts the coverage)
     const liveEnd = () => { let e = 0; for (const [f, d] of live) e = Math.max(e, f + d.length); return e; };
     const t0 = Date.now();
-    await new Promise((r) => { const t = () => (liveEnd() >= until || Date.now() - t0 > 60000 ? r() : setTimeout(t, 20)); t(); });
+    await new Promise((r) => { const t = () => (liveEnd() >= until || Date.now() - t0 > LIVE_WAIT_MS ? r() : setTimeout(t, 20)); t(); });
+    assert.ok(liveEnd() >= until, `live stream reached ${liveEnd()} of ${until} frames within ${LIVE_WAIT_MS / 1000} s`);
+    // the live samples over [s0, until), one array (NaN: not delivered), built in one pass over what arrived (linear)
+    const liveRel = new Float64Array(until - s0).fill(NaN);
+    for (const [f, d] of live) for (let i = Math.max(0, s0 - f); i < d.length && f + i < until; i++) liveRel[f + i - s0] = d[i];
     const samples = [];
     for (const f of [s0 + 100, s0 + LAZY_FILL_FRAMES + 3, chunkEnd - 1, chunkEnd, chunkEnd + 1, chunkEnd + 777]) for (const o of [0, 1, 2]) samples.push(a.outputSample(o, f));
     s.stop();
     for (const c of caps) assert.equal(c.gap(), null, `capture at ${c.c0}: no gap`);
-    return { s0, caps: caps.map((c) => c.got), samples, live, filledAtStart };
+    return { s0, caps: caps.map((c) => c.got), samples, liveRel, filledAtStart };
   } finally { for (const p of ports) p.close?.(); await a.close(); }
 }
 
 for (const firstS of [CONT_FIRST_CHUNK_MIN_S, CONT_FIRST_CHUNK_MIN_S + 2.5]) {
-  test(`sim Continuous take, first chunk ${firstS} s: lazy layout buffers render exactly as the old whole materialisation (captures, output samples across the continuation, live stream)`, { timeout: 120000 }, async () => {
+  test(`sim Continuous take, first chunk ${firstS} s: lazy layout buffers render exactly as the old whole materialisation (captures, output samples across the continuation, live stream)`, { timeout: TAKE_TEST_TIMEOUT_MS }, async () => {
     const neu = await take(false, firstS), old = await take(true, firstS);
     assert.ok(neu.filledAtStart !== null && neu.filledAtStart <= LAZY_FILL_FRAMES, `lazy: ${neu.filledAtStart} frames filled right after the start (not the chunk)`);
     assert.ok(old.filledAtStart >= firstS * fs, `materialised: the whole chunk (${old.filledAtStart} frames)`);
@@ -88,15 +94,14 @@ for (const firstS of [CONT_FIRST_CHUNK_MIN_S, CONT_FIRST_CHUNK_MIN_S + 2.5]) {
     // the live stream starts at a wall-clock-dependent frame and adds its own noise: compared where both delivered, to a
     // tolerance far below the signal (the 'ideal' room's −100 dBFS noise, two independent draws: |Δ| ≲ 3.5e-5) and far
     // above the noise; a frame read before it was filled would be ≈ the whole signal off
-    const rel = (m, f, i) => m.get(f)?.[i];
     let worst = 0, peak = 0, n = 0;
-    for (const [f, d] of neu.live) for (let i = 0; i < d.length; i++) {
-      if (f + i < neu.s0) continue;
-      const k = f + i - neu.s0 + old.s0, fo = [...old.live.keys()].find((g) => g <= k && k < g + old.live.get(g).length);
-      if (fo === undefined) continue;
-      const v = rel(old.live, fo, k - fo); worst = Math.max(worst, Math.abs(d[i] - v)); peak = Math.max(peak, Math.abs(v)); n++;
+    const L = Math.min(neu.liveRel.length, old.liveRel.length);
+    for (let k = 0; k < L; k++) {
+      const u = neu.liveRel[k], v = old.liveRel[k];
+      if (Number.isNaN(u) || Number.isNaN(v)) continue;
+      worst = Math.max(worst, Math.abs(u - v)); peak = Math.max(peak, Math.abs(v)); n++;
     }
-    assert.ok(n > fs, `live frames compared: ${n}`);
+    assert.ok(n >= 0.9 * L, `live frames compared: ${n} of ${L}`);
     assert.ok(peak > 0 && worst <= 5e-3 * peak, `live: max |Δ| ${worst.toExponential(2)} re peak ${peak.toExponential(2)}`);
   });
 }
@@ -154,7 +159,7 @@ test('SP-9/SP-11 (AD): the sim plays a private copy of each layout period — wr
       const checked = a.outputTap, played = a._lastPlayed().buffers;
       const expected = new Map([...checked.layouts].map(([k, lay]) => [k, renderLayout({ ...lay, period: lay.period.slice() })]));
       const f = pb.startFrame + 10 * fs, before = [0, 1].map((o) => a.outputSample(o, f));
-      // the attack: scribble over the checked program's periods (they may be shared caches: restored afterwards)
+      // the attack: scribble over the checked program's periods (per-check copies, not the engine's caches; restored anyway)
       restore = [...checked.layouts.values()].map((lay) => [lay.period, lay.period.slice()]);
       for (const lay of checked.layouts.values()) lay.period.fill(0.9);
       for (const [k, b] of played) {
