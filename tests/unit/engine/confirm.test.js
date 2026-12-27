@@ -84,16 +84,15 @@ test('IC-2 sim: confirmations judged for the opened output; an output change aft
   assert.throws(() => a.governor.arm(a.deviceKey()), (e) => e.code === 'protection-unconfirmed', 're-arm on B: the A confirmation does not count');
 });
 
-// SAFE-2 (architecture §3.1 FINAL): the only trusted chain gain is policy.chainReferenceGainDbByOut; the GO's is a cross-check
-const REF = 'a'.repeat(64);
-function gov({ gain = 39.48, d0 = {}, id = A, att = -10, file = null } = {}) {
-  let f = file;
-  const g = withId(new SafetyGovernor({ policy: createSafetyPolicy({ capDbfsRms: -20, attestationAboveDbfsRms: att, chainAttestationUrl: 'go.json', chainReferenceSha: REF,
-    chainReferenceGainDbByOut: gain === null ? null : { 0: gain } }), attestationFetch: async () => f }), id);
+// SAFE-2 (architecture §3.1, D-068 / §19.4): the chain gain is the user's own topology field, topology.outChainGainDb (moved
+// from the deleted policy.chainReferenceGainDbByOut — the QE's rule 3: the same expected limits; the GO's cross-check is gone)
+function gov({ gain = 39.48, d0 = {}, id = A, att = -10 } = {}) {
+  const g = withId(new SafetyGovernor({ policy: createSafetyPolicy({ capDbfsRms: -20, attestationAboveDbfsRms: att }) }), id);
   const t = simpleTopology(); Object.assign(t.drivers[0], { peMaxW: 7, zMinOhm: 3.2, peMaxConfirmed: true });
+  if (gain !== null) t.outChainGainDb = { 0: gain };
   const tb = bound(t, A); Object.assign(tb.drivers[0], d0);
   g.arm('k', { topology: tb });
-  return { g, setFile: (x) => { f = x; } };
+  return { g };
 }
 const codeOf = (g, lv, out = 0) => { try { const r = g.check(pinkProgram({ out, levelDbfsRms: lv, durationS: 1 }), CTX); return { ok: r }; } catch (e) { return { e }; } };
 
@@ -115,8 +114,8 @@ test('SAFE-2 v1.63: input ranges refused (never clamped), plausibility warnings;
   const warn = (d0) => issues(d0).filter((i) => i.code === 'driver-power-implausible' && i.severity === 'warning').length;
   assert.equal(warn({ zMinOhm: 1.5 }), 1); assert.equal(warn({ zMinOhm: 20 }), 1); assert.equal(warn({ zMinOhm: 3.2 }), 0);
   assert.equal(warn({ peMaxW: 0.8 }), 1); assert.equal(warn({ peMaxW: 3000, way: 'high', band: { low: 'x', high: null } }) >= 1, true); assert.equal(warn({ peMaxW: 3000 }), 0, 'a full-range driver may be rated that high');
-  const w = (d0) => { const g = withId(new SafetyGovernor({ policy: createSafetyPolicy({ capDbfsRms: -20, attestationAboveDbfsRms: -10, chainReferenceGainDbByOut: { 0: 30 } }) }), A);
-    const t = simpleTopology(); Object.assign(t.drivers[0], d0); g.arm('k', { topology: bound(t, A) }); return [...g.check(pinkProgram({ out: 0, levelDbfsRms: -31, durationS: 1 }), CTX).warnings]; };
+  const w = (d0) => { const g = withId(new SafetyGovernor({ policy: createSafetyPolicy({ capDbfsRms: -20, attestationAboveDbfsRms: -10 }) }), A);
+    const t = simpleTopology(); Object.assign(t.drivers[0], d0); t.outChainGainDb = { 0: 30 }; g.arm('k', { topology: bound(t, A) }); return [...g.check(pinkProgram({ out: 0, levelDbfsRms: -31, durationS: 1 }), CTX).warnings]; };
   assert.deepEqual(w({}), [], 'no values → no warning');
   assert.deepEqual(w({ peMaxW: 7 }), ['driver-limit-unconfirmed'], 'incomplete values');
   assert.deepEqual(w({ peMaxW: 7, zMinOhm: 3.2 }), ['driver-limit-unconfirmed'], 'complete but unconfirmed');
@@ -137,22 +136,14 @@ test('SAFE-2 §3.1: the limit comes from the reference constant at EVERY level; 
   assert.equal(codeOf(below.g, -50, 1).ok !== undefined, true, 'other outputs unaffected');
   assert.equal(below.g.driverLimitEstimate(0).refused, 'driver-limit-below-floor');
   assert.equal(codeOf(gov({ gain: 57 }).g, -49).e?.code, 'level-above-driver-limit', 'L_max −49.5 ≥ −50: the normal limit');
-  for (const gain of [null, NaN, 200, -30, '30']) {
+  for (const gain of [null, 200, -30]) {                              // none entered, or outside the plausible range
     const g = gov({ gain }).g;
     for (const lv of [-31, -50]) assert.equal(codeOf(g, lv).e?.code, 'driver-limit-unknown-gain', `gain ${gain} at ${lv}`);
     assert.equal(g.driverLimitEstimate(0).refused, 'driver-limit-unknown-gain');
   }
+  // not a number at all: the topology field itself refuses it, before SAFE-2 is ever consulted (stronger than before)
+  for (const gain of [NaN, '30']) assert.throws(() => gov({ gain }), (e) => e.code === 'field-invalid' || e.code === 'topology-invalid', `gain ${gain}: refused at arming`);
   // without confirmed power data a missing constant changes nothing (cap only)
   const g0 = withId(new SafetyGovernor({ policy: createSafetyPolicy({ capDbfsRms: -20, attestationAboveDbfsRms: -10 }) }), A); g0.arm('k', { topology: simpleTopology() });
   assert.ok(codeOf(g0, -21).ok); assert.equal(g0.driverLimitEstimate(0), null);
-});
-
-test('SAFE-2 §3.1: the GO chain gain is a cross-check only — above the reference or implausible → NO-GO (start refused); absent or ≤ the reference → fine; it never lifts the limit', async () => {
-  const go = (o = {}) => ({ source: 'chain-check', verdict: 'GO', snapshotSha: 's'.repeat(64), takenAt: new Date().toISOString(), referenceSha: REF, nonce: `n${Math.random()}`, mode: 'full', ...o });
-  const at = async (file, lv = -25) => { const { g, setFile } = gov({ gain: 30, att: -35 }); setFile(file); await g.pullChainAttestation(); return codeOf(g, lv); };
-  assert.ok((await at(go())).ok, 'no gain in the GO: no cross-check');
-  assert.ok((await at(go({ chainGainDbByOut: { 0: 29 } }))).ok, 'below the reference');
-  assert.ok((await at(go({ chainGainDbByOut: { 0: 30 } }))).ok, 'equal');
-  for (const v of [30.1, NaN, 'x', 1000]) assert.equal((await at(go({ chainGainDbByOut: { 0: v } }))).e?.code, 'chain-attestation-required', `GO gain ${v} → NO-GO`);
-  assert.equal((await at(go({ chainGainDbByOut: { 0: 10 } }), -22)).e?.code, 'level-above-driver-limit', 'a lower GO gain never raises the reference limit (−22.5)');
 });

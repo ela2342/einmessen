@@ -113,20 +113,6 @@ export const MAX_TOTAL_S = 180;
 /** team-lead (GOAL): one operator attestation covers a whole sequence (ladder + measurement) for at most 10 min. */
 /** AD EF-1/KS-1: the disarm reason of the latched 'checks-stalled' stop (the adapters' trip path: `watchdog-${reason}`). */
 export const STALL_DISARM_REASON = 'watchdog-checks-stalled';
-/**
- * AD §57 NG-3/NG-4: a NO-GO file → { codes, takenAt, ageS }: every code known to SAFETY_ERROR_CODES (CHAIN_NOGO_CODES), an
- * unknown or empty list → ['chain-nogo-unknown'] (still NO-GO); takenAt as written (ISO or null) and its age in s now.
- */
-export const CHAIN_NOGO_CODES = Object.freeze(['chain-routing-not-diagonal', 'chain-routing-unknown', 'chain-differs-from-reference', 'chain-unreadable',
-  'chain-not-stopped', 'no-reference', 'reference-not-approved']);
-export function noGoInfo(f, now = Date.now()) {
-  const rs = goReasons(f), codes = rs.filter((c) => CHAIN_NOGO_CODES.includes(c));
-  const t = Date.parse(f?.takenAt);
-  return Object.freeze({ codes: Object.freeze(codes.length && codes.length === rs.length ? codes : [...codes, 'chain-nogo-unknown']),
-                         takenAt: Number.isFinite(t) ? f.takenAt : null, ageS: Number.isFinite(t) ? Math.max(0, (now - t) / 1000) : null });
-}
-/** The NO-GO reason codes a chain-check file names (reason / reasons[]), e.g. 'chain-routing-not-diagonal' (§3.1 SG-8). */
-export function goReasons(f) { return [...new Set([f?.reason, ...(Array.isArray(f?.reasons) ? f.reasons : [])].filter((x) => typeof x === 'string' && /^[a-z0-9-]{1,64}$/.test(x)))]; }
 /** SAFE-2 (§3.1): a plausible electrical chain gain (dB, einmessen sample level → speaker terminals); outside or non-finite ⇒ invalid. */
 export const CHAIN_GAIN_RANGE_DB = Object.freeze([-20, 80]);   // AE engine-spec v1.72: only catches garbage (both sides fail closed)
 export function chainGainValid(v) { return typeof v === 'number' && Number.isFinite(v) && v >= CHAIN_GAIN_RANGE_DB[0] && v <= CHAIN_GAIN_RANGE_DB[1]; }
@@ -406,13 +392,6 @@ export function programPeak(p) {
 }
 /** E90-1: the output-peak limit from a checked buffer peak (linear): + 1 dB, ≤ −3 dBFS. */
 export const peakLimitFrom = (pk) => Math.min(pk * Math.pow(10, EXPECTED_PEAK_MARGIN_DB / 20), Math.pow(10, OUTPUT_PEAK_CEILING_DBFS / 20));
-/** Browser default for the chain-check GO file: the policy URL relative to the repo root, no-store; anything wrong → null. */
-async function defaultGoFetch(url) {
-  if (typeof globalThis.fetch !== 'function' || typeof window === 'undefined') return null;
-  const r = await globalThis.fetch(new URL(`../../../${url}`, import.meta.url), { cache: 'no-store', credentials: 'same-origin' });
-  return r.ok ? r.json() : null;
-}
-
 /** Map-like read-only view of the governor's own buffers (SP-9): no set/delete; iteration = the regenerated buffers. */
 class ReadonlyBuffers {
   #m;
@@ -590,21 +569,18 @@ export class SafetyGovernor {
   // IC-2/IC-4: #identityFn = the adapter's output identity { deviceId, label } (never caller data)
   #topo = null; #topoHash = null; #minHp = null; #busy = new Set(); #feedMap = null;   // RT-1: private frozen topology + per-output minimum HP
   #strictRamp = true;                                                  // AD ST-2: ON for every arming; off only via arm(…, { strictRamp: false })
-  // D-056 / AD §43–§46 chain attestation: operator GO (pushed) and the chain-check GO file (PULLED from the policy's URL)
-  #att = { operator: null, file: null, consumed: new Set(), sequence: null };
-  #fetchGo; #clock; #opForPreview = null;
+  // D-056 / AD §43–§46 chain attestation: the operator's GO (single, ≤ 60 s) or the session's sequence attestation. The
+  // chain-check GO file the engine used to pull is deleted (D-068, architecture §19.4): operator attestations only
+  #att = { operator: null, sequence: null };
+  #clock; #opForPreview = null;
   // D-064 (architecture §16.1): the operator overrides — in memory only, this #private registry, written ONLY by grantOverride
   // (a QE static check: no other write path). rule → frozen { rule, kind, value, grantedAt }. Per page session.
   #overrides = new Map(); #lastDeviceKey = null;
-  /**
-   * opts.attestationFetch(url) → Promise<object | null> (tests/sim: inject; browser default: fetch no-store of the policy
-   * URL relative to the repo root), opts.clock() → ms (default Date.now; the engine's own clock for the GO file's age).
-   */
-  constructor({ policy = STRICT_POLICY, attestationFetch, clock } = {}) {
+  /** opts.clock() → ms (default Date.now; the engine's own clock for the operator GO's 60 s). */
+  constructor({ policy = STRICT_POLICY, clock } = {}) {
     if (!isPolicy(policy)) throw new SafetyError('invalid-policy', 'SafetyGovernor: policy must come from safety-policy.js');
     this.#policy = policy;
     this.#clock = typeof clock === 'function' ? clock : () => Date.now();
-    this.#fetchGo = typeof attestationFetch === 'function' ? attestationFetch : defaultGoFetch;
     Object.freeze(this);
   }
   get policy() { return this.#policy; }
@@ -714,17 +690,12 @@ export class SafetyGovernor {
   /** E-93: tighten the acoustic watchdog's (a) peak / (b) RMS by db (0…15) for this audio session — only ever up (MP-3). */
   tightenMic(db) { if (Number.isFinite(db) && db > this.#micTightenDb) { this.#micTightenDb = Math.min(15, db); this.#emit({ type: 'mic-tightened', db: this.#micTightenDb }); } return this.#micTightenDb; }
   get micTighteningDb() { return this.#micTightenDb; }
-  /** The chain-check GO file this session can pull (a TEST policy may name one; the strict profile has none), or null. */
-  get chainAttestationUrl() { return this.#chainRef().url; }
   /**
    * The chain data in force. D-068 (owner 2026-12-25, architecture §3.1/§19.4): the per-output chain gain is the user's
    * own setup value, topology.outChainGainDb { [out]: dB } (SAFE-2 turns confirmed watts into a dBFS limit with it;
-   * absent → that output's confirmed-power drivers are refused, SG-6). Test policies may still carry their own fields.
+   * absent → that output's confirmed-power drivers are refused, SG-6). The only source (§19.4: no policy chain fields).
    */
-  #chainRef() {
-    const P = this.#policy;
-    return { gains: this.#topo?.outChainGainDb ?? P.chainReferenceGainDbByOut ?? null, sha: P.chainReferenceSha ?? null, url: P.chainAttestationUrl ?? null };
-  }
+  #chainRef() { return { gains: this.#topo?.outChainGainDb ?? null }; }
   /**
    * E-93 v1.111 (AD §111 BS-1): with a valid cal for the current gain, (b) is also bounded by dBFS(the venue's hard-stop
    * SPL − 4): set by the ladder's mic check, only ever down, never above −25. → the floor (dBFS) or null.
@@ -882,10 +853,10 @@ export class SafetyGovernor {
   get attestationAboveDbfsRms() { return this.#policy.attestationAboveDbfsRms; }
   /**
    * Operator GO (the safety dialog): valid ≤ 60 s from now (the engine's clock), consumed by the NEXT start above the
-   * attestation level, even a refused one. 'chain-check' is never pushed: it is pulled from the GO file (AT-1).
+   * attestation level, even a refused one. The only source is the operator (§19.4: the chain-check GO file is deleted).
    */
   attestChain({ source, verdict, scope } = {}) {
-    if (source !== 'operator') throw new SafetyError('chain-attestation-invalid', "only source 'operator' can be pushed; the chain-check GO is pulled from its file (AT-1)");
+    if (source !== 'operator') throw new SafetyError('chain-attestation-invalid', "only source 'operator' can attest the chain");
     if (verdict !== 'GO') throw new SafetyError('chain-attestation-invalid', "verdict must be 'GO'");
     if (scope !== undefined) {
       // team-lead (GOAL, AD §85 N1/N3/N4): ONE operator attestation for a whole sequence (the ladder, then the measurement)
@@ -906,52 +877,9 @@ export class SafetyGovernor {
     this.#emit({ type: 'chain-attestation', source: 'operator', at: this.#att.operator.at });
     return this.#att.operator;
   }
-  /**
-   * Pull the chain-check GO file now (no-store) if the policy names one; the result is held until the next start above
-   * the attestation level checks it. Engine flows that start such programs call this first; sync callers (live TF,
-   * preview, Extend) must await it right before. → { ok, why? }. Never throws.
-   */
-  async pullChainAttestation() {
-    const url = this.#chainRef().url;
-    if (!url) { this.#att.file = null; return { ok: false, why: 'no chain-check file in this profile' }; }
-    let f = null;
-    try { f = await this.#fetchGo(url); } catch { f = null; }
-    this.#att.file = f && typeof f === 'object' ? Object.freeze({ ...f, fetchedAt: this.#clock() }) : null;
-    const why = this.#att.file ? this.#goFileIssue(this.#att.file, { start: true }) : 'the GO file is missing or unreadable';
-    // AD §57 NG-3/NG-4 (UI): a NO-GO file's reason codes (unknown/empty → 'chain-nogo-unknown') and its takenAt for the age
-    const nogo = this.#att.file && this.#att.file.verdict !== 'GO' ? noGoInfo(this.#att.file) : null;
-    return { ok: !why, ...(why ? { why } : {}), ...(nogo ? { nogo } : {}) };
-  }
-  /** Why a GO file can't (start) / can no longer (follow-up) attest, or null. */
-  #goFileIssue(f, { start }) {
-    if (f.source !== undefined && f.source !== 'chain-check') return 'not a chain-check file';
-    if (f.verdict !== 'GO') {
-      // architecture §3.1 (AE SG-8): the harness names its NO-GO reason(s), e.g. 'chain-routing-not-diagonal' — surfaced as given
-      const rs = goReasons(f);
-      return `verdict ${f.verdict ?? 'missing'} (NO-GO${rs.length ? `: ${rs.join(', ')}` : ''})`;
-    }
-    const t = Date.parse(f.takenAt), age = this.#clock() - t;
-    if (!Number.isFinite(t)) return 'takenAt missing or invalid';
-    if (age > 60000 || age < -5000) return `the chain check is ${(age / 1000).toFixed(0)} s old (≤ 60 s)`;
-    const cr = this.#chainRef();
-    if (!cr.sha || f.referenceSha !== cr.sha) return 'the chain check ran against another reference state (referenceSha)';
-    // §3.1 FINAL: the GO's chain gain (when the harness provides it) is a CROSS-CHECK against the approved reference only:
-    // an entry that is not a plausible finite gain, or higher than the reference's for that output ⇒ NO-GO
-    if (f.chainGainDbByOut !== undefined && f.chainGainDbByOut !== null) {
-      const g = f.chainGainDbByOut, ref = cr.gains;
-      if (typeof g !== 'object' || Array.isArray(g)) return 'chainGainDbByOut is not an object (NO-GO)';
-      for (const [out, v] of Object.entries(g)) {
-        if (!chainGainValid(v)) return `the chain gain in the GO for output ${Number(out) + 1} is not a plausible number (NO-GO)`;
-        if (chainGainValid(ref?.[out]) && v > ref[out] + 1e-9) return `the chain gain in the GO for output ${Number(out) + 1} (${v.toFixed(2)} dB) is above the approved reference (${ref[out].toFixed(2)} dB) — NO-GO`;
-      }
-    }
-    if (f.mode !== 'full') return `a '${f.mode ?? 'unknown'}' check can't start a program (only a 'full' check)`;
-    if (start && (typeof f.nonce !== 'string' || !f.nonce || this.#att.consumed.has(f.nonce))) return 'this GO was already used (nonce) or has none';
-    return null;
-  }
-  /** STOP / disarm / device or topology change: every pending attestation is gone (consumed nonces stay consumed). */
+  /** STOP / disarm / device or topology change: every pending attestation is gone. */
   clearChainAttestation(reason = 'stop') {
-    this.#att.operator = null; this.#att.file = null;
+    this.#att.operator = null;
     // AD EF-1 / KS-1: the latched 'checks-stalled' stop keeps the session attestation — decided HERE, never by a caller.
     // While the stall latch is set (until the next arm()), plain STOPs ('stop'/'disarm': the engine's, the UI's, a user
     // STOP while nothing plays) keep it; a clear for any other reason (another trip, device/topology/input change, a
@@ -985,7 +913,7 @@ export class SafetyGovernor {
   }
   /** Public: the ladder ('ladder-failed') and the adapters end a sequence explicitly. */
   endSequenceAttestation(reason = 'ended') { this.#clearSequence(reason); }
-  /** Consume an attestation for a start above the level (in check()); → { source, at, snapshotSha? } or fail. */
+  /** Consume an attestation for a start above the level (in check()); → { source, at, scope? } or fail. */
   #takeAttestation(fail, maxLevel, op, outs = null, kind = null) {
     // the sequence attestation covers ladder steps and the measurement on ITS outputs, while valid (never preview / live TF).
     // BUG-144 (QE loopback, noisy room, 78e68bb: a Continuous take refused above −35 after the owner's one attestation): the
@@ -1000,26 +928,19 @@ export class SafetyGovernor {
       } else if (outs && !outs.every((o) => q.outs.includes(o))) this.#clearSequence('other-outputs');
     }
     this.#att.operator = null;                                           // AD AT-5: whatever was claimed, a start above the level uses it up
-    const f = this.#att.file;
-    if (f && !this.#goFileIssue(f, { start: true })) {
-      this.#att.consumed.add(f.nonce); this.#att.file = null;
-      return Object.freeze({ source: 'chain-check', at: Date.parse(f.takenAt), snapshotSha: f.snapshotSha ?? null, mode: f.mode,
-                             ...(f.chainGainDbByOut && typeof f.chainGainDbByOut === 'object' ? { chainGainDbByOut: Object.freeze({ ...f.chainGainDbByOut }) } : {}) });
-    }
     if (op && this.#clock() - op.at <= 60000) return Object.freeze({ source: 'operator', at: op.at });
-    const why = f ? this.#goFileIssue(f, { start: true }) : op ? 'the operator attestation is older than 60 s' : 'no chain attestation';
-    fail('chain-attestation-required', `a program above ${this.#policy.attestationAboveDbfsRms} dBFS (${maxLevel.toFixed(1)}) needs a fresh chain attestation: ${why}`,
-         { reasons: f ? goReasons(f) : [], ...(f && f.verdict !== 'GO' ? { nogo: noGoInfo(f) } : {}) });
+    const why = op ? 'the operator attestation is older than 60 s' : 'no chain attestation';
+    fail('chain-attestation-required', `a program above ${this.#policy.attestationAboveDbfsRms} dBFS (${maxLevel.toFixed(1)}) needs a fresh chain attestation: ${why}`);
   }
   /**
    * SAFE-2 (architecture §3.1, AE E-90 v1.53): per output the lowest L_max = 10·log10(peMaxW/4 · zMinOhm) − chainGainDb
-   * over its CONFIRMED drivers (6 dB margin = Pe_max/4), with the chain gain from the consumed chain-check GO file.
+   * over its CONFIRMED drivers (6 dB margin = Pe_max/4), with the chain gain the user entered (topology.outChainGainDb).
    * A level above it → 'level-above-driver-limit'. Unconfirmed values never count (only the cap; warning
    * 'driver-limit-unconfirmed'); without an attested chain gain the driver limit can't be evaluated (only the cap). It can
    * only lower the limit, never raise anything above the cap. → warnings[].
    */
   #driverLimits(levels, att, fail) {
-    void att;                                                          // §3.1 FINAL: the GO's gain is a cross-check only (goFileIssue)
+    void att;                                                          // the attestation carries no chain gain (§19.4)
     const warnings = [];
     for (const d of this.#topo?.drivers ?? []) {
       const lv = levels[d.out];

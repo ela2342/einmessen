@@ -1,7 +1,7 @@
 // D-056 step (b), ux-spec v1.61 §5.6, AD OA-1…OA-6: the operator's "I have just checked the amplifier chain", shown next to
 // a start only while that start's program goes above the attestation level (−35 dBFS). It is the ONLY place in src/ui
 // that calls governor.attestChain. Never pre-ticked or persisted (the countdown follows the governor's own event), never
-// reachable by a key or a bulk action. Agents never click it (CLAUDE.md): automated runs attest through the chain-check file.
+// reachable by a key or a bulk action. Agents never click it (CLAUDE.md); agent runs stay at or below −35 dBFS (sim / loopback).
 import { html } from '../html.js';
 import { useEffect, useState } from 'preact/hooks';
 import { useStore, services, store } from '../context.js';

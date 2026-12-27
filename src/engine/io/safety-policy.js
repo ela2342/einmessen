@@ -40,9 +40,6 @@ function make(fields, isDeployable) {
     signalTypes: Object.freeze([...fields.signalTypes]),
     sampleRates: Object.freeze([...fields.sampleRates]),
     attestationAboveDbfsRms: fields.attestationAboveDbfsRms ?? -35,
-    chainAttestationUrl: fields.chainAttestationUrl ?? null,
-    chainReferenceSha: fields.chainReferenceSha ?? null,
-    chainReferenceGainDbByOut: fields.chainReferenceGainDbByOut ? Object.freeze({ ...fields.chainReferenceGainDbByOut }) : null,
     acousticReference: fields.acousticReference ? Object.freeze(Object.fromEntries(Object.entries(fields.acousticReference).map(([k, v]) => [k, Object.freeze({ ...v })]))) : null,
     micInputRule: Object.freeze({ ...fields.micInputRule, denyLabelPatterns: Object.freeze([...(fields.micInputRule?.denyLabelPatterns ?? [])]) }),
     programmeInputRule: Object.freeze({ ...fields.programmeInputRule, denyLabelPatterns: Object.freeze([...(fields.programmeInputRule?.denyLabelPatterns ?? [])]) }),
@@ -66,9 +63,9 @@ export const STRICT_POLICY = make({
   // BUG-055 / D-068: the rates a LIVE device may run at: every D-035 rate. Every program must match the open rate.
   sampleRates: [...KNOWN_SAMPLE_RATES],
   // D-056 / AD §43–§46 (architecture §3.1): every program with a target above this level on any channel needs a fresh
-  // chain attestation (governor.attestChain operator GO; a pulled chain-check GO file only for test policies that name
-  // one). D-068 / §19.4: no rig chain data in the policy — the per-output chain gain for SAFE-2 is the user's own setup
-  // value (topology.outChainGainDb), entered next to the power data.
+  // chain attestation (governor.attestChain, the operator only: §19.4 deleted the chain-check GO file). D-068 / §19.4:
+  // no rig chain data in the policy — the per-output chain gain for SAFE-2 is the user's own setup value
+  // (topology.outChainGainDb), entered next to the power data.
   attestationAboveDbfsRms: -35,
   // v1.48 (AE, test profile): an acoustic reference { [out]: { gainDb } } from an owner-approved ladder; null = 'not
   // evaluable' (never "passed")
@@ -115,7 +112,7 @@ function parseTestLimits(text) {
   let obj;
   try { obj = JSON.parse(text); } catch (e) { fail(`not valid JSON (${e.message})`); }
   if (!obj || typeof obj !== 'object' || Array.isArray(obj)) fail('not an object');
-  const known = ['capDbfsRms', 'channels', 'signalTypes', 'sampleRates', 'attestationAboveDbfsRms', 'chainAttestationUrl', 'chainReferenceSha', 'chainReferenceGainDbByOut', 'acousticReference'];
+  const known = ['capDbfsRms', 'channels', 'signalTypes', 'sampleRates', 'attestationAboveDbfsRms', 'acousticReference'];   // §19.4: no chain fields
   for (const k of Object.keys(obj)) if (!known.includes(k)) fail(`unknown key ${k}`);
   const out = {};
   if ('capDbfsRms' in obj) {
@@ -140,13 +137,6 @@ function parseTestLimits(text) {
     out.sampleRates = [...new Set(v)].sort((a, b) => a - b);
   }
   if ('attestationAboveDbfsRms' in obj) { if (!Number.isFinite(obj.attestationAboveDbfsRms)) fail('attestationAboveDbfsRms must be a number'); out.attestationAboveDbfsRms = obj.attestationAboveDbfsRms; }
-  if ('chainAttestationUrl' in obj) { if (obj.chainAttestationUrl !== null && typeof obj.chainAttestationUrl !== 'string') fail('chainAttestationUrl must be a string or null'); out.chainAttestationUrl = obj.chainAttestationUrl; }
-  if ('chainReferenceSha' in obj) { if (obj.chainReferenceSha !== null && !/^[0-9a-f]{64}$/.test(obj.chainReferenceSha)) fail('chainReferenceSha must be a sha256 hex or null'); out.chainReferenceSha = obj.chainReferenceSha; }
-  if ('chainReferenceGainDbByOut' in obj) {
-    const v = obj.chainReferenceGainDbByOut;   // test policies may carry any numbers: validity is judged where it's used (chainGainValid)
-    if (v !== null && !(v && typeof v === 'object' && !Array.isArray(v))) fail('chainReferenceGainDbByOut must be { [out]: dB } or null');
-    out.chainReferenceGainDbByOut = v;
-  }
   if ('acousticReference' in obj) {
     const v = obj.acousticReference;
     // AE (E-70c): both measures, compared like with like — gainDb (energy, quiet room), coherentGainDb (noisy room; optional)
@@ -175,10 +165,7 @@ function fromLimits(limits) {
     signalTypes: l.signalTypes ?? STRICT_POLICY.signalTypes,
     sampleRates: l.sampleRates ?? STRICT_POLICY.sampleRates,
     attestationAboveDbfsRms: l.attestationAboveDbfsRms ?? STRICT_POLICY.attestationAboveDbfsRms,
-    chainAttestationUrl: 'chainAttestationUrl' in l ? l.chainAttestationUrl : null,      // test policies: no file unless given
-    chainReferenceSha: 'chainReferenceSha' in l ? l.chainReferenceSha : null,
     acousticReference: l.acousticReference ?? null,
-    chainReferenceGainDbByOut: 'chainReferenceGainDbByOut' in l ? l.chainReferenceGainDbByOut : null,   // test policies: none unless given
     micInputRule: STRICT_POLICY.micInputRule,                           // not widenable by the unlock file
     programmeInputRule: STRICT_POLICY.programmeInputRule,
     source: 'test factory (not deployable)',

@@ -1,5 +1,5 @@
-// QE SAFE-2 v1.63/v1.68 (AE engine-spec E-90, BUG-069; architecture §3.1 FINAL: the only trusted gain is the policy constant
-// chainReferenceGainDbByOut, a GO's chainGainDbByOut is a cross-check only): input ranges + plausibility warnings (validator), the governor's
+// QE SAFE-2 v1.63/v1.68 (AE engine-spec E-90, BUG-069; architecture §3.1 / §19.4: the only trusted gain is the user's
+// topology.outChainGainDb; the GO file and its cross-check gain are deleted): input ranges + plausibility warnings (validator), the governor's
 // warnings for missing/incomplete/unconfirmed power data, and 'driver-limit-below-floor'. Independent of
 // tests/unit/engine/confirm.test.js. Pure Node, no device, no sound.
 import test from 'node:test';
@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { SafetyGovernor, pinkProgram, STRICT_POLICY } from '../../src/engine/index.js';
 import { bindConfirmation, validateTopology } from '../../src/contracts/session.js';
 import { qeTopology } from '../lib/topology.js';
-import { safe2Governor } from '../lib/attest.js';
+import { safe2Governor } from './_attest-qe.js';
 
 const FS = 48000;
 const ID = Object.freeze({ deviceId: 'qe-dev-safe2', label: 'Example Interface 16ch' });
@@ -44,9 +44,9 @@ test('v1.63 plausibility: zMin < 2 or > 16 Ω, peMax < 1 W, peMax > 2000 W on mi
 });
 
 // ---- governor: a driver on out 0 (way full, so no protection HP needed) with optional power data; the trusted gain is the
-// policy constant (test policy via tests/lib/attest.js safe2Governor); out 1 has no power data
-function gov({ pe, z, confirm = true, gain = 22.56, ref, goGain, edit } = {}) {
-  const g = safe2Governor(ref !== undefined ? ref : { 0: gain, 1: gain }, { goGain });
+// topology's outChainGainDb (tests/sim/_attest-qe.js safe2Governor puts it there; §19.4); out 1 has no power data
+function gov({ pe, z, confirm = true, gain = 22.56, ref, edit } = {}) {
+  const g = safe2Governor(ref !== undefined ? ref : { 0: gain, 1: gain });
   g.attachOutputIdentity(() => ID);
   const t = qeTopology(); const d = t.drivers[0];
   if (pe !== undefined) d.peMaxW = pe;
@@ -57,7 +57,7 @@ function gov({ pe, z, confirm = true, gain = 22.56, ref, goGain, edit } = {}) {
   return { g, t };
 }
 const warnings = (r) => (r.v?.warnings ?? []).map((w) => w.code ?? w);
-async function at(g, lv, out = 0) { if (lv > STRICT_POLICY.attestationAboveDbfsRms) await g.pullChainAttestation(); return code(() => g.check(pink(out, lv), CTX)); }
+async function at(g, lv, out = 0) { return code(() => g.check(pink(out, lv), CTX)); }   // §19.4: safe2Governor attests each check (no GO file to pull)
 
 test('v1.63 warnings: none without power values; only one value, unconfirmed, or a void binding → driver-limit-unconfirmed (cap only)', async () => {
   for (const lv of [-50, -34]) {
@@ -112,8 +112,11 @@ test('v1.63 floor: L_max < −50 → driver-limit-below-floor at every level (st
 });
 
 test('SG-3/SG-6: no valid reference gain → a driver with CONFIRMED power data is refused at every level; unconfirmed / no data unaffected', async () => {
-  const refs = { 'constant null': null, 'out 0 missing': { 1: 22.56 }, NaN: { 0: NaN }, Infinity: { 0: Infinity }, string: { 0: '22.56' },
-    'implausibly high (1000)': { 0: 1000 }, 'implausibly low (−100)': { 0: -100 } };
+  // §19.4 (the QE's rule 3): the gain is topology.outChainGainDb — not a finite number at all is refused by the topology
+  // field itself at arming (stronger than before); a missing or implausible one still refuses the driver at every level
+  for (const [name, ref] of Object.entries({ NaN: { 0: NaN }, Infinity: { 0: Infinity }, string: { 0: '22.56' } }))
+    assert.throws(() => gov({ pe: 7, z: 3.2, ref }), (e) => typeof e.code === 'string' && /invalid/.test(e.code), `${name}: refused at arming`);
+  const refs = { 'constant null': null, 'out 0 missing': { 1: 22.56 }, 'implausibly high (1000)': { 0: 1000 }, 'implausibly low (−100)': { 0: -100 } };
   for (const [name, ref] of Object.entries(refs)) {
     const { g } = gov({ pe: 7, z: 3.2, ref });
     for (const lv of [-50, -36]) assert.equal(code(() => g.check(pink(0, lv), CTX)).code, 'driver-limit-unknown-gain', `${name} at ${lv}`);
@@ -125,20 +128,4 @@ test('SG-3/SG-6: no valid reference gain → a driver with CONFIRMED power data 
   }
   const d = gov({ pe: 7, z: 3.2, ref: null }).g.driverLimitEstimate(0);
   assert.equal(d?.refused, 'driver-limit-unknown-gain', `display: ${JSON.stringify(d)}`);
-});
-
-test('§3.1 FINAL cross-check: a GO gain above the constant, or not a plausible number → NO-GO; lower or absent → the constant decides', async () => {
-  const startAbove35 = async (goGain) => { const { g } = gov({ pe: 7, z: 3.2, gain: 24.54, goGain }); return at(g, -30); };
-  for (const [name, gg] of [['above the constant', { 0: 24.6 }], ['NaN', { 0: NaN }], ['a string', { 0: '20' }], ['implausible 500', { 0: 500 }], ['not an object', [24]]]) {
-    const r = await startAbove35(gg);
-    assert.equal(r.code, 'chain-attestation-required', `${name}: the GO is refused (${r.code})`);
-  }
-  for (const [name, gg] of [['equal', { 0: 24.54 }], ['absent', undefined], ['lower (does not lift anything)', { 0: 0 }]]) {
-    const r = await startAbove35(gg);
-    assert.equal(r.code, 'ok', `${name}: −30 below L_max −17.06 plays (${r.code})`);
-  }
-  // a lower GO gain never raises the limit: at reference 57 (L_max −49.5), a GO claiming 0 dB does not let −40 play
-  const { g } = gov({ pe: 7, z: 3.2, gain: 57, goGain: { 0: 0 } });
-  await g.pullChainAttestation();
-  assert.equal(code(() => g.check(pink(0, -40), CTX)).code, 'level-above-driver-limit', 'the GO gain is not a source');
 });

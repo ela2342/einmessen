@@ -132,34 +132,7 @@ test('no silent mock: a failing engine import is an error state with the reason;
   assert.equal((await resolveAdapter(null)).source, 'off');
 });
 
-test('D-056 (b): a level check above the attestation level pulls the chain-check GO first; STOP during the pull cancels it', async () => {
-  const store = createStore({ ...initialState(), session: makeSession('t', undefined, { channels: LRSUB }) });
-  const svc = createAudioService({ store, toast: () => {} });
-  const m = createMockAdapter();
-  let pulls = 0, release = null;
-  m.governor.attestationAboveDbfsRms = -50;   // so the −45 default level counts as "above"
-  m.governor.chainAttestationUrl = 'tests/live/out/chain-go.json';   // the rig's file path (BUG-112: a governor field, not in the policy)
-  m.prepareChainAttestation = () => { pulls++; return new Promise((r) => { release = () => r({ ok: true }); }); };
-  svc.init(m, 'mock');
-  await svc.listDevices(); await svc.open({ outputId: 'mock-bh16', inputId: 'mock-umik' }); svc.arm();
-  assert.equal(svc.needsAttestation(-45), true); assert.equal(svc.needsAttestation(-50), false);
-  assert.equal(svc.blockReason({ outs: [0], kind: 'levelCheck' }), null, 'with a chain-check file the engine decides at the start');
-  // 1. the pull happens before the play; nothing plays until it resolves
-  const p = svc.start('levelCheck', 0);
-  assert.equal(typeof p.then, 'function'); assert.equal(pulls, 1); assert.equal(store.get().audio.playing, null);
-  release(); assert.equal((await p).ok, true); assert.equal(store.get().audio.playing.kind, 'levelCheck');
-  svc.stopAll('esc');
-  // 2. STOP while the pull is pending: the start is cancelled, nothing plays afterwards
-  const q = svc.start('levelCheck', 0);
-  svc.stopAll('esc'); release();
-  const r = await q;
-  assert.equal(r.ok, false); assert.equal(store.get().audio.playing, null);
-  // 3. Identify (≤ −50) stays synchronous and pulls nothing
-  m.governor.attestationAboveDbfsRms = -35;
-  assert.equal(svc.start('identify', 0).ok, true); assert.equal(pulls, 2);
-});
-
-test('D-056 (b), ux-spec §5.6: without a chain-check file a start above −35 waits for the operator check; it is used by one start and cancelled by STOP', async () => {
+test('D-056 (b), ux-spec v1.213 §5.6: a start above −35 waits for the operator check; it is used by one start and cancelled by STOP', async () => {
   const { CHAIN_CHECK_WHY, safetyCodeText } = await import('../../../src/ui/services/audio.js');
   const store = createStore({ ...initialState(), session: makeSession('t', undefined, { channels: LRSUB }) });
   const svc = createAudioService({ store, toast: () => {} });
@@ -167,7 +140,6 @@ test('D-056 (b), ux-spec §5.6: without a chain-check file a start above −35 w
   let govCb = null;
   m.governor.attestationAboveDbfsRms = -50;
   m.governor.on = (cb) => { govCb = cb; return () => {}; };
-  m.prepareChainAttestation = async () => ({ ok: false, why: 'no file' });
   svc.init(m, 'mock');
   await svc.listDevices(); await svc.open({ outputId: 'mock-bh16', inputId: 'mock-umik' }); svc.arm();
   assert.equal(svc.blockReason({ outs: [0], kind: 'levelCheck' }), CHAIN_CHECK_WHY);
@@ -185,7 +157,9 @@ test('D-056 (b), ux-spec §5.6: without a chain-check file a start above −35 w
   svc.stopAll('button');
   assert.equal(store.get().audio.chainCheck, null); assert.equal(store.get().audio.chainCheckNote, 'cancelled');
   // texts (§5.6)
-  assert.match(safetyCodeText('chain-attestation-required'), /^✕ Not started: above −35 dBFS each start needs a fresh chain check/);
+  // (the control's own label stays out of agent-run code: QE ST-3)
+  assert.match(safetyCodeText('chain-attestation-required'), /^✕ Not started: above −35 dBFS this start needs a fresh chain check \(within the last 60 s\)\. Look at your amplifiers and faders, click “[^”]+”, then start again\. Nothing was played\.$/);
+  assert.match(CHAIN_CHECK_WHY, /^Above −35 dBFS, a start needs a fresh chain check: look at your amplifiers and faders, then click “[^”]+”\.$/);
   assert.match(safetyCodeText('output-peak-tripped', { peakDbfs: -12.34, allowedDbfs: -15 }), /\(−12\.3 dBFS, allowed −15\.0 dBFS\)/);
   assert.doesNotMatch(safetyCodeText('output-peak-tripped', {}), /allowed/);
 });
@@ -265,42 +239,21 @@ test('SAFE-2 (ux-spec v1.82 §5.6): the level control stops at the engine\'s pow
   assert.match(store.get().ui.levelFlash.text, /^ⓘ Limited to −41\.3 dBFS by .*'s power rating\.$/);
 });
 
-test('ux-spec v1.85 §5.6: the chain-check texts append the routing reason (chain-routing-not-diagonal)', async () => {
+test('D-068 / ux-spec v1.213: the test rig\'s chain-check file is gone: no GO pull, no reason lines, no check age, no test-rig band text', async () => {
   const { safetyCodeText } = await import('../../../src/ui/services/audio.js');
-  const req = safetyCodeText('chain-attestation-required', { details: { reasons: ['chain-routing-not-diagonal'] } });
-  assert.match(req, /^✕ Not started: above −35 dBFS each start needs a fresh chain check.* Reason: the test rig's chain check found that the approved reference setting of your playback software doesn't send each einmessen output to exactly one hardware output/);
-  assert.doesNotMatch(safetyCodeText('chain-attestation-required', {}), /Reason:/);
-});
-
-test('ux-spec v1.87 §5.6 (AD §57 NG-2/NG-3/NG-4): every NO-GO code has a reason line, then the age of the check', async () => {
-  const { safetyCodeText, chainCheckAgeText } = await import('../../../src/ui/services/audio.js');
-  const { noGoInfo, CHAIN_NOGO_CODES } = await import('../../../src/engine/io/adapter.js');
-  const takenAt = '2026-12-24T09:30:05.000Z', now = Date.parse(takenAt) + 42400;
-  const d = new Date(takenAt), hms = [d.getHours(), d.getMinutes(), d.getSeconds()].map((n) => String(n).padStart(2, '0')).join(':');
-  for (const code of [...CHAIN_NOGO_CODES, 'chain-nogo-unknown']) {
-    const nogo = noGoInfo({ verdict: 'NO-GO', reason: code, takenAt }, now);
-    const t = safetyCodeText('chain-attestation-required', { details: { reasons: [code], nogo } });
-    assert.match(t, / Reason: /, code);
-    assert.ok(t.endsWith(` (chain check at ${hms}, 42 s ago)`), `${code}: ${t}`);
-    assert.doesNotMatch(t, /\{|undefined|null/, code);
+  // engine details that once carried NO-GO reasons are ignored: the refusal is the one operator text
+  const plain = safetyCodeText('chain-attestation-required');
+  assert.equal(safetyCodeText('chain-attestation-required', { details: { reasons: ['chain-routing-not-diagonal'], nogo: { codes: ['chain-unreadable'], takenAt: null } } }), plain);
+  assert.doesNotMatch(plain, /Reason:|test rig|chain check at|treat it as old/);
+  const { readFileSync, readdirSync } = await import('node:fs');
+  const walk = (d) => readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(`${d}/${e.name}`) : [`${d}/${e.name}`]));
+  const uiDir = new URL('../../../src/ui', import.meta.url).pathname;
+  for (const f of walk(uiDir).filter((x) => x.endsWith('.js') && !x.endsWith('/tips.js'))) {
+    const src = readFileSync(f, 'utf8');
+    assert.doesNotMatch(src, /prepareChainAttestation|pullChainAttestation|chainAttestationUrl|chainCheckAgeText|CHAIN_REASON_TEXT|chainWait\b|ladder-chain-wait|test rig's chain check|'the test rig'/, f);
   }
-  // NG-2: the file carries no program name or diff; the texts never name them, extra fields are ignored
-  const nogo = noGoInfo({ verdict: 'NO-GO', reason: 'chain-differs-from-reference', takenAt }, now);
-  assert.match(safetyCodeText('chain-attestation-required', { nogo: { ...nogo, software: 'REAPER', what: 'Tops fader +3 dB' } }),
-    /Reason: your playback software isn't set as in the approved reference: a fader, an effect, the routing, a track's record or monitoring setting, or the audio device differs\. Put it back/);
-  assert.match(safetyCodeText('chain-attestation-required', { nogo: noGoInfo({ verdict: 'NO-GO', reason: 'chain-routing-unknown', takenAt }, now) }),
-    /Reason: einmessen can't work out exactly how loud the approved reference setting of your playback software plays its outputs: .* record and approve a new reference; until then nothing starts above −35 dBFS\./);
-  // an unknown or empty reason list in a NO-GO still says no (engine → chain-nogo-unknown), shown once
-  const unk = safetyCodeText('chain-attestation-required', { reasons: ['bogus-code'], nogo: noGoInfo({ verdict: 'NO-GO', reasons: ['bogus-code'], takenAt }, now) });
-  assert.equal(unk.split('without a reason einmessen knows').length, 2);
-  assert.match(unk, /report it to the einmessen issue tracker \(github\.com\/ela2342\/einmessen\/issues\)\./);
-  // NG-4 without a time: treat it as old
-  assert.equal(chainCheckAgeText({ codes: ['chain-unreadable'], takenAt: null, ageS: null }), '(time of the check unknown: treat it as old)');
-  assert.ok(safetyCodeText('chain-attestation-required', { nogo: noGoInfo({ verdict: 'NO-GO', reason: 'chain-unreadable' }, now) }).endsWith(' (time of the check unknown: treat it as old)'));
-  // reasons without a NO-GO (no nogo): known lines only, no age, unknown codes (incl. inherited names) dropped
-  const go = safetyCodeText('chain-attestation-required', { reasons: ['chain-routing-not-diagonal', 'bogus-code', 'constructor'] });
-  assert.doesNotMatch(go, /chain check at|treat it as old|without a reason|function|\[object/);
-  assert.match(go, /Reason: the test rig's chain check found/);
+  const band = readFileSync(new URL('../../../src/ui/components/output.js', import.meta.url), 'utf8');
+  assert.match(band, / · chain checked by you<\/span>/);
 });
 
 // live bug 2026-12-24 (QE): after a watchdog trip the start buttons name the cause; the next output clears the old banner

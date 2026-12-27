@@ -78,7 +78,7 @@ export const coherentErrDb = (z) => 20 * Math.log10(1 + 3 * Math.pow(10, -z / 20
 export const TOP_MARGIN_DB = 10, NOISY_SPREAD_DB = 6;
 export const LADDER_AMBIENT_E70C_S = 2, AMBIENT_WINDOW_S = 0.5, AMBIENT_SPREAD_WINDOW_S = 0.1;   // spread on 0.1 s windows: speech/music swing faster than 0.5 s
 export const EARLY_STOP_MARGIN_DB = 30, CHAIN_GAIN_TOL_DB = 3;
-export const CHAIN_WAIT_MAX_MS = 180000, CHAIN_POLL_MS = 2000;       // architect §3.1: the engine-held maximum wait, the file poll        // E-90 v1.52 ("as needed"), v1.48 (acoustic gain cross-check)
+export const CHAIN_WAIT_MAX_MS = 180000, CHAIN_POLL_MS = 2000;       // architect §3.1: the engine-held maximum wait, the wait's tick        // E-90 v1.52 ("as needed"), v1.48 (acoustic gain cross-check)
 export const LADDER_CODES = Object.freeze(['ladder-no-signal', 'watchdog-tripped']);   // audit set: 'chain-too-quiet' is the 'low-confidence' warning now
 /**
  * Display (worker-ui): expected ladder duration (s) for n channels ramping to `plannedTop` (the planned level + trim, clamped
@@ -397,26 +397,25 @@ async function runLevelLadderOnce({ adapter, client, channels, onStep = () => {}
   const rampStep = async ({ chs, band, amb, verifyCh = null, onHoldStart = null, chanRes = null, top, levels = null }) => {
     if (signal?.aborted) return { failed: fail('aborted', 'ladder stopped', chs[0], null) };
     const joint = chs.length > 1;
-    // architect §3.1 "Waiting in silence": before each program above the attestation level the ladder waits SILENT until a
-    // fresh FULL chain-check GO appears (the engine polls the file every ≤ 2 s — agent runs need no click) or the caller's
-    // beforeProgram resolves true (the operator path, after attestChain('operator')); false → 'aborted'; 180 s →
-    // 'chain-wait-timeout'. Nothing plays while waiting; the GO is re-validated (pull/consume) only at the start itself.
-    if (top > (adapter.governor.attestationAboveDbfsRms ?? Infinity) && (beforeProgram || adapter.governor.chainAttestationUrl)) {
+    // architect §3.1 "Waiting in silence": before each program above the attestation level the ladder waits SILENT until the
+    // caller's beforeProgram resolves true (the operator path, after attestChain('operator')); false → 'aborted'; 180 s →
+    // 'chain-wait-timeout'. Nothing plays while waiting; the governor checks the attestation at the start itself.
+    // (§19.4, D-068: the chain-check GO file the ladder also polled is deleted — operator attestations only.)
+    if (top > (adapter.governor.attestationAboveDbfsRms ?? Infinity) && beforeProgram) {
       // scope: what to pass to attestChain({ source: 'operator', verdict: 'GO', scope }) so ONE attestation covers this
       // ladder and the measurement on the same outputs (team-lead GOAL item 0, AD §85 N1)
       const info = { outs: chs.map((c) => c.out), levelDbfs: top, index: stepIndex + 1, joint, scope: { outs: channels.map((c) => c.out) } };
       // hotfix 2 (live 2026-12-24): the sequence attestation (one per ladder plan + measurement, AD §85) covers this program
-      // → no silent wait (the governor still checks it at the start); otherwise a fresh GO file or the operator's click
-      if (!adapter.governor.sequenceCovers?.(info.outs) && !(await adapter.governor.pullChainAttestation()).ok) {
+      // → no silent wait (the governor still checks it at the start); otherwise the operator's click
+      if (!adapter.governor.sequenceCovers?.(info.outs)) {
         try { onWaiting({ state: 'waiting-chain', ...info }); } catch { /* display only */ }
         let decided = null;
-        if (beforeProgram) Promise.resolve().then(() => beforeProgram(info)).then((v) => { decided ??= v === true ? 'operator' : 'abort'; }, () => { decided ??= 'abort'; });
+        Promise.resolve().then(() => beforeProgram(info)).then((v) => { decided ??= v === true ? 'operator' : 'abort'; }, () => { decided ??= 'abort'; });
         const t0 = Date.now(), wait = Math.min(CHAIN_WAIT_MAX_MS, chainWaitMs ?? CHAIN_WAIT_MAX_MS);
         while (!decided) {
           if (signal?.aborted) return { failed: fail('aborted', 'ladder stopped while waiting for the chain check', joint ? null : chs[0], null) };
-          if (Date.now() - t0 >= wait) return { failed: fail('chain-wait-timeout', `no fresh chain check (GO) within ${(wait / 1000).toFixed(0)} s before the program at ${top.toFixed(1)} dBFS`, joint ? null : chs[0], null) };
+          if (Date.now() - t0 >= wait) return { failed: fail('chain-wait-timeout', `no chain attestation within ${(wait / 1000).toFixed(0)} s before the program at ${top.toFixed(1)} dBFS`, joint ? null : chs[0], null) };
           await new Promise((r) => setTimeout(r, Math.min(CHAIN_POLL_MS, wait / 20)));
-          if (!decided && (await adapter.governor.pullChainAttestation()).ok) decided = 'file';
         }
         if (decided === 'abort') return { failed: fail('aborted', 'the ladder was stopped before a program above the attestation level', joint ? null : chs[0], null) };
         try { onWaiting({ state: 'resumed', by: decided, ...info }); } catch { /* display only */ }
@@ -431,7 +430,6 @@ async function runLevelLadderOnce({ adapter, client, channels, onStep = () => {}
                                        index: stepIndex, verify, probe: false, ramp: true, joint, preHoldS: LADDER_PRE_HOLD_S, expected: null, used: false, dead: false, confirm: result,
                                        ...(joint ? { levels: { ...levels } } : {}) });
     issued.push(stepHandle);
-    if (top > (adapter.governor.attestationAboveDbfsRms ?? Infinity)) await adapter.governor.pullChainAttestation();   // D-056
     const pb = adapter.play(prog, { startFrame: adapter.nowFrame() + Math.round(LADDER_CAPTURE_LEAD_S * fs), ladder: stepHandle });   // BUG-124: the ramp's check stream starts with it
     const env = pb.envelope ?? null, P = pb.preambleFrames ?? 0, N = pb.durationFrames, F = Math.round(0.05 * fs), L = prog.periodSamples;
     const levelAt = (k) => top + envelopeDbAt(env, k);                  // the loudest output's level at program frame k
