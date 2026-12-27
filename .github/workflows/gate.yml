@@ -1,7 +1,8 @@
 # The QE's owner-build gate in CI (headless Chromium on the runner; nothing on the local machine): loopback (the real
-# WebAudio adapter into the in-browser simulated room, no device), sim (S1 + S2) and layout (the SLM sweep over every view
-# and laptop size), in parallel, on one app commit, with logs and screenshots as artefacts. The topology is the NEUTRAL
-# fixture (tests/fixtures/rew-reference-topology.json), never the owner's private one: the repo and its artefacts are public.
+# WebAudio adapter into the in-browser simulated room, no device), sim (S1 + S2 + the noisy-room pass) and layout (the SLM
+# sweep over every view and laptop size), in parallel, on one app commit, with logs and screenshots as artefacts. The
+# topologies are NEUTRAL fixtures (tests/fixtures/rew-reference-topology.json; the noisy pass the QE's
+# protected-reference-topology.json), never the owner's private one: the repo and its artefacts are public.
 # A red run on a real defect is the gate doing its job (first runs: BUG-095 longtasks in sim; BUG-115 + the second-channel
 # ramp in loopback).
 name: gate
@@ -123,7 +124,8 @@ jobs:
           case "$MODE" in
             # the default room: with the neutral (protection-less = black-box) fixture the owner-like 'living-room-noisy'
             # stops at the black-box checks (−46 dB coupling under −72 dBFS pink: hf-only-unverified / sub identity, in the sim
-            # too); the owner-like room stays in the QE's local gate with the private, described fixture
+            # too); in loopback the owner-like room stays in the QE's local gate (private fixture); the sim job runs it below with
+            # the neutral protected fixture
             loopback) export E2E_AUDIO=loopback E2E_ROOM="$LOOPBACK_ROOM"; files="tests/e2e/rehearsal_page.py tests/e2e/rehearsal_page_s2.py" ;;
             layout)   files="tests/e2e/slm_layout.py" ;;
             *)        export E2E_SIMSPEED="$SIM_SPEED"; files="tests/e2e/rehearsal_page.py tests/e2e/rehearsal_page_s2.py" ;;
@@ -136,6 +138,17 @@ jobs:
             fi
             echo "=== $f"; python3 -I -B $run 2>&1 | tee -a "../gate-$MODE.log" || rc=1
           done
+          # profile dispatches (cpu_throttle set, ×1 included: that is what turns on profile_wrap) are timing pairs: no noisy pass
+          if [ "$MODE" = sim ] && [ -z "$E2E_CPU_THROTTLE" ]; then
+            # the QE's noisy-room pass (clean_gate.sh NOISY_PASS, would have caught BUG-144), SIM MODE ONLY: E2E_ABOVE_ATTEST
+            # is for the simulated rig, never for loopback or live. The owner-like room with a neutral PROTECTED fixture
+            # (generic protection HPs the pass confirms in the simulator via the page's own buttons; no rig values, no
+            # `described` marker), so the ladder can and must confirm above the −35 dBFS black-box cap / attestation level
+            echo "=== tests/e2e/rehearsal_page.py (sim only: room living-room-noisy, protected fixture, ladder above −35 dBFS)"
+            E2E_ROOM=living-room-noisy E2E_ABOVE_ATTEST=1 E2E_HASH="$E2E_HASH-noisy" \
+              E2E_TOPOLOGY="$GITHUB_WORKSPACE/harness/tests/fixtures/protected-reference-topology.json" \
+              python3 -I -B tests/e2e/rehearsal_page.py 2>&1 | tee -a "../gate-$MODE.log" || rc=1
+          fi
           if grep -q '^SKIP ' "../gate-$MODE.log"; then echo "::error::a gate file skipped (fixture or opt-in missing)"; rc=1; fi
           exit $rc
       - name: artefacts
