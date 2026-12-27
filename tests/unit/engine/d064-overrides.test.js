@@ -19,10 +19,12 @@ import { SIM_OUTPUT, bound } from './_confirm.js';
 const CTX = { outputLabel: SIM_OUTPUT.label, deviceKey: 'k', maxOutChannels: 8, sampleRate: 48000 };
 const gov = (topology = simpleTopology(), policy = STRICT_POLICY) => {
   const g = new SafetyGovernor({ policy }); g.attachOutputIdentity(() => SIM_OUTPUT); g.arm('k', { topology: bound(topology, SIM_OUTPUT) });
-  g.attestChain({ source: 'operator', verdict: 'GO', scope: { outs: [0, 1, 2] } });   // qe-allow-operator-attest: governor unit test (above −35)
   return g;
 };
-const code = (g, lv, out = 0) => { try { g.check(pinkProgram({ out, levelDbfsRms: lv, durationS: 2 }), CTX); return 'ok'; } catch (e) { return e.code; } };
+// any refusal ends the sequence attestation (sequence-attest.test.js), so each check here gets its own, as one owner start would
+const attest = (g, out = 0) => g.attestChain({ source: 'operator', verdict: 'GO', scope: { outs: [out] } });   // qe-allow-operator-attest: governor unit test (above −35)
+const check = (g, prog, out = 0) => { attest(g, out); return g.check(prog, CTX); };
+const code = (g, lv, out = 0) => { try { check(g, pinkProgram({ out, levelDbfsRms: lv, durationS: 2 }), out); return 'ok'; } catch (e) { return e.code; } };
 // the pink unit's own crest (dB) on out 0, so a level can be placed with its real peak just above or below a bound
 const crestOf = (out = 0) => { const p = channelPeriod({ seed: 4242 + 17 * out, L: 65536, fs: 48000, bandHz: [16, 21000], levelDbfsRms: 0, version: 1, hpHz: null }).period;
   let pk = 0, s = 0; for (const v of p) { pk = Math.max(pk, Math.abs(v)); s += v * v; } return 20 * Math.log10(pk / Math.sqrt(s / p.length)); };
@@ -38,7 +40,7 @@ test('D-064: without an override every limit is what it was — cap −20, black
   assert.ok(Math.abs(PEAK_LIMIT_DBFS - -5.9) < 1e-9);
   const bb = gov(blackBoxTopology([0]));
   assert.equal(bb.outputCapDbfs(0), BLACK_BOX_CAP_DBFS); assert.equal(code(bb, -35), 'ok'); assert.equal(code(bb, -34.9), 'black-box-cap');
-  const c = g.check(pinkProgram({ out: 0, levelDbfsRms: -30, durationS: 2 }), CTX);
+  const c = check(g, pinkProgram({ out: 0, levelDbfsRms: -30, durationS: 2 }));
   assert.deepEqual([...c.overrides], []); assert.equal(c.capDbfsRms, -20);
 });
 
@@ -53,7 +55,7 @@ test('D-064 level-cap −15: a −16 dBFS program passes the cap; −14 is above
   const cr = crestOf(), above = OUTPUT_PEAK_CEILING_DBFS - cr + 0.3, below = OUTPUT_PEAK_CEILING_DBFS - cr - 0.3;
   assert.equal(code(g2, above), 'peak', `peak ${(above + cr).toFixed(2)} dBFS > −3`);
   assert.equal(code(g2, below), 'ok', `peak ${(below + cr).toFixed(2)} dBFS < −3`);
-  const chk = g2.check(pinkProgram({ out: 0, levelDbfsRms: below, durationS: 2 }), CTX);
+  const chk = check(g2, pinkProgram({ out: 0, levelDbfsRms: below, durationS: 2 }));
   assert.ok(chk.expectedPeak <= Math.pow(10, OUTPUT_PEAK_CEILING_DBFS / 20) + 1e-12, 'the gate\'s own ceiling stays −3 dBFS');
   assert.deepEqual(chk.overrides.map((o) => [o.rule, o.value]), [['level-cap', -1]]); assert.equal(chk.capDbfsRms, -1);
   // SAFE-2: a confirmed driver keeps its power limit under level-cap
@@ -140,6 +142,6 @@ test('D-064 level-cap −15 in the sim: the ladder confirms above −20; the mea
     assert.deepEqual(m.analysis.overrides.map((o) => [o.rule, o.kind, o.value]), [['level-cap', 'raise-to', -15]]);
     assert.equal(m.analysis.stimulus.capDbfsRms, -15, 'the measurement records the effective cap');
     const higher = buildPlan({ channels: [{ out: 0, kind: 'main' }], blocks: 1, levelDbfsRms: Math.min(-15, conf + 0.5) }, { capDbfsRms: -15 });
-    await assert.rejects(runMeasurement({ adapter: a, client, plan: higher, ladder: r.handle, interim: false }), (e) => e.code === 'level-above-confirmed');
+    await assert.rejects(runMeasurement({ adapter: a, client, plan: higher, ladder: r.handle, interim: false }), (e) => { assert.equal(e.code, 'level-above-confirmed', `${e.code}: ${e.message}`); return true; });
   } finally { await a.close(); }
 });
