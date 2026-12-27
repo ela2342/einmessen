@@ -255,7 +255,10 @@ export function createSimAdapter(opts = {}) {
    * cfg.insertions (atS relative to F0) + white room noise at cfg.noise.rmsDbfs. One acoustic render per chunk, cached
    * and redone when its gain schedule changes (continuation, STOP).
    */
-  function audioClockLivePort() {
+  /** BUG-137: the sim's one mic clock — the drift of a playback counts from its chain's first sample. */
+  const driftOrigin = (pb) => pb.chain?.pbs?.[0]?.startFrame ?? pb.startFrame;
+
+  function audioClockLivePort() {   // (the drift origin: driftOrigin(pb), shared with capture())
     const { port1, port2 } = new MessageChannel();
     const F0 = nowFrame(), CH = CAPTURE_CHUNK_FRAMES, eps = (cfg.driftPpm ?? 0) * 1e-6, kernel = kernelForRate(fs);
     const ins = [...(cfg.insertions ?? [])].sort((a, b) => a.atS - b.atS).map((x) => ({ at: F0 + Math.round(x.atS * fs), samples: x.samples }));
@@ -312,15 +315,14 @@ export function createSimAdapter(opts = {}) {
       const deadline = (globalThis.performance?.now?.() ?? Date.now()) + 8;
       chunks: while (next + CH <= nowFrame()) {
         // make every needed acoustic sample final first (budgeted); resume next tick if the budget runs out
-        const tEnd = F0 + (next + CH - F0) / (1 + eps) + 2;
-        for (const pb of pbs) { const c = entry(pb); if (!ready(c, Math.ceil(tEnd - pb.startFrame) + HW, deadline)) break chunks; }
+        for (const pb of pbs) { const O = driftOrigin(pb), tEnd = O + (next + CH - O) / (1 + eps) + 2, c = entry(pb); if (!ready(c, Math.ceil(tEnd - pb.startFrame) + HW, deadline)) break chunks; }
         const d = new Float32Array(CH);
         for (let j = 0; j < CH; j++) {
           const r = next + j;
           let shift = 0; for (const x of ins) if (r >= x.at) shift += x.samples;
-          const t = F0 + (r - shift - F0) / (1 + eps);
           let v = nz * rnd();
           for (const pb of pbs) {
+            const O = driftOrigin(pb), t = O + (r - shift - O) / (1 + eps);   // BUG-137: the capture's drift origin (the chain's start)
             const a = cache.get(pb).acc, u = t - pb.startFrame;
             if (u < -64 || u > a.length + 64) continue;
             v += eps === 0 && Number.isInteger(u) ? (u >= 0 && u < a.length ? a[u] : 0) : interpAt(a, u, kernel);
@@ -566,7 +568,10 @@ export function createSimAdapter(opts = {}) {
           }
           if (!stream) {
             pbsAtRender = mine();
-            const parts = pbsAtRender.length ? pbsAtRender.map((pb, i) => ({ buffers: pb.program.buffers, r0: startFrame - pb.startFrame, gainAt: (k) => pathGainAt(pb, k) }))
+            // BUG-137 (the page: live − stored = +0.349 ms): ONE mic clock. The drift counts from the playback CHAIN's first
+            // sample — for the capture here and for the live stream (audioClockLivePort) alike; a continuation sits at its
+            // offset inside the chain (before, each capture counted from its own playback, the live stream from the port's creation)
+            const parts = pbsAtRender.length ? pbsAtRender.map((pb, i) => { const O = driftOrigin(pb); return { buffers: pb.program.buffers, r0: startFrame - O, off: pb.startFrame - O, gainAt: (k) => pathGainAt(pb, k) }; })
                                               : [{ buffers: new Map(), r0: 0, gainAt: () => 0 }];
             stream = new MicStream(room, parts, nFrames);
           }
