@@ -69,7 +69,7 @@ class Codec(unittest.TestCase):
         with self.assertRaises(ValueError):
             ed.run_design({"op": "nope"}, [])
         with self.assertRaises(KeyError):
-            ed.run_design({"op": "run", "sessionKey": "missing", "params": c.reference_preset("dj")}, [])
+            ed.run_design({"op": "run", "sessionKey": "missing", "params": c.neutral_preset("dj")}, [])
 
     def test_version(self):
         r, _ = rpc({"op": "version"})

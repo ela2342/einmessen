@@ -29,17 +29,33 @@ class NoRigInPresets(unittest.TestCase):
                 self.assertNotIn(k, p["phaseCorrection"], name)                 # F-30a derived
         with open(os.path.join(c.REPO, "src", "design", "presets.json"), encoding="utf-8") as fh:
             raw = fh.read()
-        for rig in ('"fcHz": 200', '"fcHz": 22', '"role": "Sub"', '"rolloffTopHz": 38', '"fitLoHz": 27'):
-            self.assertNotIn(rig, raw)
+        self.assertNotIn('"role": "Sub"', raw)
+        # the A8 parameter set's own values (private, git-ignored): none of them in the presets. No literal here, since a
+        # public list of the owner's values would itself be the leak (BUG-079, AD 2026-12-27)
+        if os.path.exists(c.REFERENCE_PARAMS):
+            with open(c.REFERENCE_PARAMS, encoding="utf-8") as fh:
+                ref = json.load(fh)
+            for key, v in (("fcHz", ref["crossover"]["fcHz"]), ("fcHz", ref["subHighpass"]["fcHz"]),
+                           ("rolloffTopHz", ref["phaseCorrection"].get("rolloffTopHz")),
+                           ("fitLoHz", ref["phaseCorrection"].get("fitLoHz"))):
+                if v is not None:
+                    self.assertNotIn(f'"{key}": {v}', raw)
 
     def test_src_never_references_the_rig_fixture(self):
-        """The rig values of the A8 / REW regression live only in tests/py/unit/rew_reference_params.json (team-lead
-        ruling 2026-12-24): nothing under src/ may name (and so load) the fixture; the presets must not contain its
-        rig values (test_presets_have_no_rig_values)."""
-        fixture = os.path.join(c.HERE, "rew_reference_params.json")
-        with open(fixture, encoding="utf-8") as fh:
-            ref = json.load(fh)
-        self.assertEqual((ref["crossover"]["fcHz"], ref["subHighpass"]["fcHz"]), (200, 22))   # A8 needs exactly these
+        """The rig values of the A8 / REW regression live only in the private tests/fixtures/private/rew_reference_params.json
+        (team-lead rulings 2026-12-24 and 2026-12-27): nothing under src/ may name (and so load) the fixture; the presets
+        must not contain its rig values (test_presets_have_no_rig_values). The src scan runs everywhere; the fixture's
+        own values are checked only where the private copy exists."""
+        topo_path = os.path.join(c.PRIVATE, "rew-reference-topology.json")
+        if os.path.exists(c.REFERENCE_PARAMS) and os.path.exists(topo_path):
+            # A8 needs the two private files to describe the same rig: the parameter set's crossover and sub HP corners
+            # equal the topology's crossover and protect-hp edges (no numbers here: they're private)
+            with open(c.REFERENCE_PARAMS, encoding="utf-8") as fh:
+                ref = json.load(fh)
+            with open(topo_path, encoding="utf-8") as fh:
+                topo = json.load(fh)
+            edges = {e["kind"]: e["fcHz"] for e in topo["edges"]}
+            self.assertEqual((ref["crossover"]["fcHz"], ref["subHighpass"]["fcHz"]), (edges["crossover"], edges["protect-hp"]))
         hits = []
         for root, dirs, files in os.walk(os.path.join(c.REPO, "src")):
             dirs[:] = [d for d in dirs if d != "__pycache__"]

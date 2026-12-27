@@ -13,7 +13,7 @@ const client = createEngineClient({ mode: 'inline' });
 
 test('H-1 simSetPosition: a new position changes the measured path in the same session; refused while playing', async () => {
   const room = structuredClone(quietRoom(SIM_ROOMS.default));
-  const governor = new SafetyGovernor({ policy: STRICT_POLICY, attestationFetch: async () => null });
+  const governor = new SafetyGovernor({ policy: STRICT_POLICY });
   const a = createSimAdapter({ room, speed: 50, governor });
   try {
     await a.open(); armQe(governor, a.deviceKey());

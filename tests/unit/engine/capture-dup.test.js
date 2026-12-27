@@ -60,7 +60,7 @@ test('end to end (sim hook replayQuantum: every chunk re-delivers its predecesso
   const { armQe } = await import('../../lib/topology.js');
   const { quietRoom } = await import('./_ladder.js');
   const client = createEngineClient({ mode: 'inline' });
-  const governor = new SafetyGovernor({ policy: STRICT_POLICY, attestationFetch: async () => null });
+  const governor = new SafetyGovernor({ policy: STRICT_POLICY });
   const a = createSimAdapter({ room: quietRoom(SIM_ROOMS.default), speed: 50, governor, replayQuantum: true });
   try {
     await a.open(); armQe(governor, a.deviceKey());

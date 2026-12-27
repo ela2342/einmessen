@@ -16,7 +16,7 @@ import { quietRoom } from './_ladder.js';
 const client = createEngineClient({ mode: 'inline' });
 const CH = [{ out: 0, kind: 'main' }, { out: 1, kind: 'main' }];
 async function rig(speed = 20) {
-  const governor = new SafetyGovernor({ policy: STRICT_POLICY, attestationFetch: async () => null });
+  const governor = new SafetyGovernor({ policy: STRICT_POLICY });
   const a = createSimAdapter({ room: quietRoom(SIM_ROOMS.default), speed, governor });
   await a.open(); armQe(governor, a.deviceKey());
   return { a, governor };
@@ -139,7 +139,7 @@ test("BUG-102 (double start): a second runLevelLadder on the same adapter while 
 });
 
 test('AD (HOLD-1): the stream going silent during the early-stop hold → stopped (checks-stalled), never held to its scheduled end or hung', async () => {
-  const governor = new SafetyGovernor({ policy: STRICT_POLICY, attestationFetch: async () => null });
+  const governor = new SafetyGovernor({ policy: STRICT_POLICY });
   const a = createSimAdapter({ room: SIM_ROOMS.default, speed: 2, governor });   // a loud room: the ladder stops early (HOLD-1)
   await a.open(); armQe(governor, a.deviceKey());
   a.pace = () => () => {};

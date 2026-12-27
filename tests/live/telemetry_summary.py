@@ -9,8 +9,11 @@ attestation, ladder, ambient, mic, watchdog, gate, events[] }, stored by the ser
 
 Per program (a new program id, or a gap > 5 s) and per ladder step: the output level range, the mic RMS / LAS / LC-peak, the
 ladder's in-band / coherent / ambient-in-band levels, presence and delay, the margins (watchdog expected − measured), the gate,
-every stop/error event with the last tick before it, and the attestation source of every program that went above −35 dBFS
-(team lead: agent runs must show 'chain-check', never 'operator'). Read-only: it never writes anything.
+every stop/error event with the last tick before it, and the attestation check of every program that went above −35 dBFS
+(team lead, after the chain-check GO removal: above −35 only with an 'operator' attestation, and never in an agent session
+with real audio). The page info of each line (page.agent, page.audioMode, sent by the page since the GO removal) tells agent
+and real-audio sessions apart; a line without it (an older file) is 'agent: unknown' and never counts as safe.
+Read-only: it never writes anything.
 """
 import argparse, datetime, glob, json, os, statistics, sys
 
@@ -18,6 +21,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, "out")
 GAP_S = 5.0
 ATTEST_ABOVE = -35.0
+AUDIO_MODES = ("live", "sim", "loopback")
 STOP_KINDS = ("ladder-stop", "error")
 
 
@@ -62,7 +66,8 @@ def load(path):
             except (ValueError, KeyError, TypeError):
                 bad += 1
                 continue
-            out.append((_secs(rec.get("t")) or _secs(line.get("rx")), rec))
+            page = line.get("page") if isinstance(line.get("page"), dict) else {}
+            out.append((_secs(rec.get("t")) or _secs(line.get("rx")), rec, page))
     out.sort(key=lambda x: (x[0] is None, x[0] or 0, _num(x[1].get("seq")) or 0))
     return out, bad
 
@@ -75,7 +80,8 @@ def _top_output(rec):
 
 def summarise(entries):
     runs, cur, last_t, last_rec, unknown_v = [], None, None, None, 0
-    for t, rec in entries:
+    for t, rec, *rest in entries:
+        page = rest[0] if rest and isinstance(rest[0], dict) else {}
         if rec.get("v") != 1:
             unknown_v += 1
         prog = rec.get("program") if isinstance(rec.get("program"), dict) else None
@@ -83,7 +89,7 @@ def summarise(entries):
         gap = t is not None and last_t is not None and t - last_t > GAP_S
         if cur is None or gap or (pid is not None and cur["programId"] is not None and pid != cur["programId"]):
             cur = {"programId": pid, "kind": _get(prog, "kind"), "t0": t, "t1": t, "steps": {}, "stops": [], "events": {},
-                   "attest": set(), "maxLevel": None, "rampMode": _get(prog, "rampMode")}
+                   "attest": set(), "agent": set(), "audioMode": set(), "maxLevel": None, "rampMode": _get(prog, "rampMode")}
             runs.append(cur)
         elif pid is not None and cur["programId"] is None:
             cur["programId"], cur["kind"], cur["rampMode"] = pid, _get(prog, "kind"), _get(prog, "rampMode")
@@ -96,6 +102,9 @@ def summarise(entries):
             src = _get(rec, "attestation.source")
             if lv > ATTEST_ABOVE + 1e-9:
                 cur["attest"].add(src or "none")
+                ag, mode = page.get("agent"), page.get("audioMode")
+                cur["agent"].add(ag if isinstance(ag, bool) else "unknown")
+                cur["audioMode"].add(mode if mode in AUDIO_MODES else "unknown")
         lad = rec.get("ladder") if isinstance(rec.get("ladder"), dict) else None
         if lv is not None or lad:
             outs = _get(rec, "ladder.outs")
@@ -132,10 +141,39 @@ def summarise(entries):
     return runs, unknown_v
 
 
+def _above(r):
+    return r["maxLevel"] is not None and r["maxLevel"] > ATTEST_ABOVE + 1e-9
+
+
+def _row(r, reasons):
+    return {"programId": r["programId"], "maxLevel": r["maxLevel"], "sources": sorted(r["attest"]), "agent": sorted(map(str, r["agent"])),
+            "audioMode": sorted(r["audioMode"]), "reasons": reasons}
+
+
 def attestation_check(runs):
-    """Team lead: every program that went above −35 dBFS must have attestation source 'chain-check'. → list of violations."""
-    return [{"programId": r["programId"], "maxLevel": r["maxLevel"], "sources": sorted(r["attest"])}
-            for r in runs if r["maxLevel"] is not None and r["maxLevel"] > ATTEST_ABOVE + 1e-9 and r["attest"] != {"chain-check"}]
+    """Team lead (after the chain-check GO removal): a program above −35 dBFS is a VIOLATION if any of its ticks above −35 had
+    an attestation other than 'operator' (missing included), or came from an agent session (page.agent) with real audio
+    (page.audioMode 'live'). → list of violations."""
+    out = []
+    for r in runs:
+        if not _above(r):
+            continue
+        reasons = (["attestation not 'operator'"] if r["attest"] != {"operator"} else []) + \
+                  (["agent session with live audio"] if True in r["agent"] and "live" in r["audioMode"] else [])
+        if reasons:
+            out.append(_row(r, reasons))
+    return out
+
+
+def attestation_notes(runs):
+    """The programs above −35 dBFS that are no violation but worth a line: an agent run in sim / loopback (no device, INFO),
+    and any tick without page info (agent or audio mode unknown: UNVERIFIED, never assumed safe). → (info, unverified)."""
+    bad = {r["programId"] for r in attestation_check(runs)}
+    above = [r for r in runs if _above(r) and r["programId"] not in bad]
+    unverified = [_row(r, ["agent / audio mode unknown"]) for r in above if "unknown" in r["agent"] or "unknown" in r["audioMode"]]
+    seen = {u["programId"] for u in unverified}
+    info = [_row(r, ["agent run without real audio"]) for r in above if r["programId"] not in seen and True in r["agent"]]
+    return info, unverified
 
 
 def _m(xs):
@@ -150,7 +188,8 @@ def report(runs, unknown_v, bad, out=sys.stdout):
     ts = lambda t: datetime.datetime.fromtimestamp(t).strftime("%H:%M:%S") if t else "?"
     for i, r in enumerate(runs, 1):
         print(f"run {i}  program {r['programId']} {r['kind']} {r['rampMode'] or ''}  {ts(r['t0'])}–{ts(r['t1'])}  max {r['maxLevel']}  "
-              f"attestation above −35: {sorted(r['attest']) or '—'}  events {r['events'] or '—'}", file=out)
+              f"attestation above −35: {sorted(r['attest']) or '—'}  agent {sorted(map(str, r['agent'])) or '—'}  "
+              f"audio {sorted(r['audioMode']) or '—'}  events {r['events'] or '—'}", file=out)
         print("  outs step   n  level          micRMS  LAS    LCpk   inBand coh    ambIn  delay  room   present  wd exp/meas/minMargin  gate", file=out)
         for (o, st), s in r["steps"].items():
             print(f"  {o!s:>4} {st!s:>4} {s['n']:>4}  {_rng(s['lv'])!s:<14} {_m(s['rms'])!s:<7} {_m(s['las'])!s:<6} {_m(s['lc'])!s:<6} "
@@ -163,7 +202,14 @@ def report(runs, unknown_v, bad, out=sys.stdout):
             print(f"  STOP {ts(st['t'])} {st['kind']} {st['code']}: {st['message']}  | last tick: out {o} level {lv} LAS {_get(lt, 'mic.lasDbfs')} "
                   f"coh {_get(lt, 'ladder.coherentDbfs')} present {_get(lt, 'ladder.present')} wd margin {_get(lt, 'watchdog.marginDb')}", file=out)
     v = attestation_check(runs)
-    print(f"attestation check (> −35 → chain-check only): {'OK' if not v else 'VIOLATION ' + json.dumps(v)}", file=out)
+    info, unv = attestation_notes(runs)
+    verdict = "VIOLATION " + json.dumps(v) if v else ("UNVERIFIED (agent: unknown) " + json.dumps(unv) if unv else "OK")
+    print(f"attestation check (> −35 → 'operator' only, never an agent with live audio): {verdict}", file=out)
+    if v and unv:
+        print(f"attestation UNVERIFIED (agent: unknown): {json.dumps(unv)}", file=out)
+    for i in info:
+        print(f"attestation INFO: program {i['programId']} max {i['maxLevel']} above −35 in an agent session without real audio "
+              f"(audio {i['audioMode']})", file=out)
     if unknown_v:
         print(f"records with v ≠ 1: {unknown_v}", file=out)
     if bad:
@@ -186,9 +232,11 @@ def main(argv=None):
     entries, bad = load(path)
     runs, unknown_v = summarise(entries)
     if a.json:
-        conv = lambda r: {**r, "attest": sorted(r["attest"]), "steps": [{"outs": k[0], "step": k[1], **{kk: (sorted(vv) if isinstance(vv, set) else vv) for kk, vv in v.items()}} for k, v in r["steps"].items()],
+        conv = lambda r: {**r, "attest": sorted(r["attest"]), "agent": sorted(map(str, r["agent"])), "audioMode": sorted(r["audioMode"]), "steps": [{"outs": k[0], "step": k[1], **{kk: (sorted(vv) if isinstance(vv, set) else vv) for kk, vv in v.items()}} for k, v in r["steps"].items()],
                           "stops": [{kk: vv for kk, vv in s.items() if kk != "lastTick"} for s in r["stops"]]}
-        print(json.dumps({"file": path, "runs": [conv(r) for r in runs], "attestationViolations": attestation_check(runs), "unknownVersion": unknown_v, "bad": bad}, default=str))
+        info, unv = attestation_notes(runs)
+        print(json.dumps({"file": path, "runs": [conv(r) for r in runs], "attestationViolations": attestation_check(runs),
+                          "attestationUnverified": unv, "attestationInfo": info, "unknownVersion": unknown_v, "bad": bad}, default=str))
     else:
         print(f"{path}: {len(entries)} records")
         report(runs, unknown_v, bad)

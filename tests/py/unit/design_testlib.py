@@ -33,6 +33,18 @@ def require(*paths):
             raise unittest.SkipTest(f"input missing: {p}")
 
 
+# The A8 / REW regression inputs carry the owner's rig values (her crossover, sub HP, bands, topology): they live only in
+# the git-ignored tests/fixtures/private/ (team lead 2026-12-27), never in the public tree. A8 is local-only; CI skips it.
+PRIVATE = os.path.join(REPO, "tests", "fixtures", "private")
+
+
+def require_private(*paths):
+    for p in paths:
+        if not os.path.exists(p):
+            raise unittest.SkipTest(f"private A8 fixture missing (git-ignored, local only; CI skips it): "
+                                    f"{os.path.relpath(p, REPO)}")
+
+
 def read_wav_f32(path):
     """Minimal RIFF reader for IEEE float32 WAVs → (sr, array[n, ch])."""
     with open(path, "rb") as fh:
@@ -67,7 +79,7 @@ def cal():
 CAL_ID = "umik1-7161942"
 
 
-REFERENCE_PARAMS = os.path.join(HERE, "rew_reference_params.json")
+REFERENCE_PARAMS = os.path.join(PRIVATE, "rew_reference_params.json")
 
 
 def _merge(base, over):
@@ -80,13 +92,49 @@ def _merge(base, over):
 
 
 def reference_preset(name):
-    """A preset with the rew-api reference parameter set overlaid (tests/py/unit/rew_reference_params.json): rig values live only in this test
-    fixture, never in src/design/presets.json (CLAUDE.md, BUG-079 class)."""
+    """A preset with the rew-api reference parameter set overlaid (tests/fixtures/private/rew_reference_params.json): rig
+    values live only in this private test fixture, never in src/design/presets.json (CLAUDE.md, BUG-079 class). SKIP
+    when it's absent."""
     import copy, json
     import einmessen_design as ed
+    require_private(REFERENCE_PARAMS)
     with open(REFERENCE_PARAMS, encoding="utf-8") as fh:
         prof = json.load(fh)
     return copy.deepcopy(_merge(ed.preset(name), prof))
+
+
+NEUTRAL_PARAMS = os.path.join(HERE, "neutral_params.json")
+NEUTRAL_TOPOLOGY = os.path.join(REPO, "src", "contracts", "golden", "topology-example.json")
+
+
+def neutral_preset(name):
+    """A preset with the NEUTRAL public parameter set overlaid (tests/py/unit/neutral_params.json: the generic example's
+    120 Hz crossover / 30 Hz sub HP and generic bands). For the synthetic tests that need no measurement, so they run in
+    CI; the owner's values (reference_preset) are only for the A8 / REW reproduction (BUG-079, team lead 2026-12-27)."""
+    import copy, json
+    import einmessen_design as ed
+    with open(NEUTRAL_PARAMS, encoding="utf-8") as fh:
+        prof = json.load(fh)
+    return copy.deepcopy(_merge(ed.preset(name), prof))
+
+
+def neutral_topology():
+    """The contracts' generic example topology (drv-1/2/3, xo-1 at 120 Hz, hp-1 at 30 Hz): the topology form of
+    neutral_preset's legacy channels (in-L/in-R → their mains, both → the shared sub)."""
+    import copy, json
+    with open(NEUTRAL_TOPOLOGY, encoding="utf-8") as fh:
+        return copy.deepcopy(json.load(fh))
+
+
+def neutral_bands(topo=None):
+    """{'correction'|'level': {driverId: band}} for a topology: each driver gets neutral_params' band for its kind (sub
+    for way 'sub', else main), the per-driver form of the legacy per-kind bands (so topology ≡ legacy)."""
+    import json
+    with open(NEUTRAL_PARAMS, encoding="utf-8") as fh:
+        prof = json.load(fh)
+    t = topo or neutral_topology()
+    return {w: {d["id"]: list(prof[w]["bandsHz"]["sub" if d.get("way") == "sub" else "main"]) for d in t["drivers"]}
+            for w in ("correction", "level")}
 
 
 def with_cal_params(p, with_cal=True):
