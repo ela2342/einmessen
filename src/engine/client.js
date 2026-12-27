@@ -66,6 +66,8 @@ export function createEngineClient({ mode = 'worker' } = {}) {
     pinkUnits(params, opts = {}) { return call('pinkUnits', { params }, [], opts).promise; },
     /** BUG-095: E-12a shape verdicts of the ladder's pink units, computed in the engine worker. */
     shapeChecks(params, opts = {}) { return call('shapeChecks', { params }, [], opts).promise; },
+    /** BUG-095: the continuous sequence (copies) and its shape verdicts, built in the engine worker (cont/prepare.js prepareContinuous). */
+    contPrepare(args, opts = {}) { return call('contPrepare', args, [], opts).promise; },
     /** BUG-095: FFT plan tables of the given sizes, built in the engine worker (copies; install with fft.js primeFftPlan). */
     fftPlans(sizes, opts = {}) { return call('fftPlans', { sizes }, [], opts).promise; },
     /** BUG-095: the plan's 1/3-octave stimulus spectrum (interim.js stimulusSpectrum), computed in the engine worker. */

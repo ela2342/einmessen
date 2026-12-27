@@ -56,3 +56,4 @@ export { createTelemetry, TELEMETRY_VERSION } from './telemetry.js';   // D-059:
 export { buildContPlan, contSizes, CONT_AVERAGING, CONT_DEFAULT_AVERAGING } from './cont/stimulus.js';
 export { startContinuous, contPlanFromLadder, CONT_CONTINUE_LEAD_S } from './cont/session.js';
 export { measurementPlanOfCont } from './cont/take.js';
+export { prepareContinuous, CONT_PREPARE_BOUND_MS } from './cont/prepare.js';   // BUG-095: await before startContinuous (the sequence off the main thread)

@@ -3,6 +3,7 @@
 
 import { analyse as analyseHadamard, AnalysisError } from './analysis.js';
 import { analyseCont } from './cont/take.js';
+import { contPrepareWork } from './cont/prepare.js';
 // §3.3a: the plan's method picks the analysis (absent ⇒ 'hadamard'); both return the same internal result shape
 const analyse = (rec, plan, opts) => (plan?.method === 'cont' ? analyseCont(rec, plan, opts) : analyseHadamard(rec, plan, opts));
 import { toMeasurement } from './result.js';
@@ -45,6 +46,8 @@ export function createEngineCore() {
     pinkUnits(_id, { params }) { return ladderPinkUnits(params); },
     /** BUG-095: the governor's E-12a shape check of the ladder's pink units, run here (ladder-dsp.js ladderShapeChecks). */
     shapeChecks(_id, { params }) { return ladderShapeChecks(params); },
+    /** BUG-095 (the Continuous start click at ×4): the continuous sequence and its shape verdicts, built here (cont/prepare.js). */
+    contPrepare(_id, args) { return contPrepareWork(args); },
     /** BUG-095: FFT plan tables built here and handed to the main thread (fft.js primeFftPlan), so it builds none at the ladder start. */
     fftPlans(_id, { sizes }) { return fftPlans(sizes); },
     /** BUG-095 (worker-live, 974c842: ≈ 50 ms unthrottled at the measurement start): the interim display's stimulus spectrum. */

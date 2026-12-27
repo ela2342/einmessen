@@ -36,7 +36,7 @@ export function createContService({ store, audio, getEngine, getLadder, getLive,
    * together (confirmedFromSummary: own level and every joint set, BUG-125). The governor checks it again and refuses
    * anything above; nothing here raises a level.
    */
-  function planFor(eng, outs) {
+  async function planFor(eng, outs) {
     const lad = getLadder(), setup = get().session.setup;
     const conf = confirmedFromSummary(lad.summary || (eng.ladderSummary ? eng.ladderSummary(lad.handle) : null));
     const channels = setup.channels.filter((c) => outs.includes(c.out)).map((c) => {
@@ -44,24 +44,34 @@ export function createContService({ store, audio, getEngine, getLadder, getLive,
       const top = conf && Number.isFinite(conf.confirmed?.[c.out]) ? conf.confirmed[c.out] : null;
       return { out: c.out, kind: c.kind, levelDbfsRms: top === null ? eff : Math.min(eff, top), stimulusHpHz: c.stimulusHpHz ?? null, ...(c.driverId ? { driverId: c.driverId } : {}) };
     });
-    return eng.buildContPlan({ channels, sampleRate: audio.adapter.raw.openInfo?.sampleRate || 48000 });
+    const sampleRate = audio.adapter.raw.openInfo?.sampleRate || 48000;
+    // BUG-095 (×4: a 265 ms start-click task): the sequence and its shape checks are built in the engine worker first; the
+    // same plan as buildContPlan (bounded, falls back to the main thread); the click's synchronous start then does no FFT
+    return typeof eng.prepareContinuous === 'function' ? eng.prepareContinuous({ client: await getClient(), channels, sampleRate }) : eng.buildContPlan({ channels, sampleRate });
   }
 
   async function start(positionId) {
     const outs = outsOf();
     const why = blockReason(outs);
     if (why) return { ok: false, reason: why };
+    if (sess) return { ok: false, reason: '✕ Not started: a continuous take is already running. Finish it, or press STOP to end it.' };
+    const gen = audio.stopGeneration;   // a STOP while the start is being prepared cancels it (the existing rule, as the live TF)
     const pend = get().measure?.phase === 'review' ? get().measure.pendingResult : null;
     if (pend && measure && measure.keep) await measure.keep({ pendingHint: true });   // v1.192: a pending take never blocks
     const eng = await getEngine();
     if (!eng || typeof eng.startContinuous !== 'function' || typeof eng.buildContPlan !== 'function') return { ok: false, reason: ENGINE_MISSING };
     let plan;
-    try { plan = planFor(eng, outs); } catch (e) { return { ok: false, reason: safetyCodeText(e.code, e) || e.message, code: e.code }; }
+    try { plan = await planFor(eng, outs); } catch (e) { return { ok: false, reason: safetyCodeText(e.code, e) || e.message, code: e.code }; }
     if (!plan) return { ok: false, reason: ENGINE_MISSING };
-    const setup = get().session.setup;
+    const setup = get().session.setup;   // the last await (the client) comes before the re-checks below
     const record = { client: await getClient(), roles: Object.fromEntries(setup.channels.filter((c) => outs.includes(c.out)).map((c) => [c.out, c.role])),
       timingRefOut: setup.timingRefOut ?? setup.channels.find((c) => c.kind === 'main')?.out ?? outs[0],
       driverIds: Object.fromEntries(setup.channels.filter((c) => outs.includes(c.out) && c.driverId).map((c) => [c.out, c.driverId])) };
+    // from here to startContinuous nothing awaits (AD): the re-checks hold when the take starts
+    if (gen !== undefined && gen !== audio.stopGeneration) return { ok: false, reason: 'Stopped before it started.' };
+    const again = blockReason(outs);   // the same start rules, re-checked after the asynchronous preparation
+    if (again) return { ok: false, reason: again };
+    if (sess) return { ok: false, reason: '✕ Not started: a continuous take is already running. Finish it, or press STOP to end it.' };
     try { sess = eng.startContinuous({ adapter: audio.adapter.raw, ladder: getLadder().handle, plan, durationS: CONT_FIRST_CHUNK_S, record }); }
     catch (e) { sess = null; return { ok: false, reason: safetyCodeText(e.code, e) || e.message, code: e.code }; }
     const my = sess, names = new Map(get().session.setup.channels.map((c) => [c.out, c.name]));
