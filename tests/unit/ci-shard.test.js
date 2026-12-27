@@ -70,8 +70,13 @@ test('BUG-142 ci-shard: all files ok → exit 0, one ▶ and one ■ line per fi
 test('BUG-142 ci-shard: a file whose tests finished but whose process blocks in a native call on exit: named as such, blocked outside JS, still a failure, nothing survives', { timeout: 60000 }, async () => {
   const d = mkdtempSync(join(tmpdir(), 'ci-shard-test-')); mkdirSync(join(d, 'u'));
   // after the runner's summary, --test-force-exit's exit runs this handler: a synchronous native wait (no JS, no event loop)
-  writeFileSync(join(d, 'u', 'e-exit-block.test.js'), "import test from 'node:test'; import { spawnSync } from 'node:child_process';\n" +
-    "test('ok', () => {});\nprocess.on('exit', () => { spawnSync('sleep', ['30']); });\n");
+  // AD: plus a Node child in the same process group that stays alive with a running event loop: it answers SIGUSR2 with its
+  // own report, which must not make the blocked file read as idle
+  writeFileSync(join(d, 'u', 'idle-child.cjs'), "setInterval(() => {}, 1000);\n");
+  writeFileSync(join(d, 'u', 'e-exit-block.test.js'), "import test from 'node:test'; import { spawnSync, spawn } from 'node:child_process';\n" +
+    "const kid = spawn(process.execPath, ['--report-on-signal', '--report-signal=SIGUSR2', `--report-directory=${process.report.directory}`, new URL('./idle-child.cjs', import.meta.url).pathname], { stdio: 'ignore' });\n" +
+    "console.log(`child pid ${kid.pid}`);\n" +
+    "test('ok', () => new Promise((r) => setTimeout(r, 300)));\nprocess.on('exit', () => { spawnSync('sleep', ['30']); });\n");
   // idle: a listening server keeps it alive, no JS runs (the inspector's pause gets nothing), but the event loop writes the report
   writeFileSync(join(d, 'u', 'f-idle.test.js'), "import test from 'node:test'; import { createServer } from 'node:net';\n" +
     "createServer().listen(0, '127.0.0.1'); test('waits', () => new Promise(() => {}));\n");
@@ -81,10 +86,13 @@ test('BUG-142 ci-shard: a file whose tests finished but whose process blocks in 
     const code = await main(['--concurrency=2', '--file-timeout-s=3', '--test-timeout-ms=60000', 'u/*.test.js'], { cwd: d, log: (s) => { out += s; for (const m of s.matchAll(/^▶ .*pid (\d+)\)$/gm)) pids.push(+m[1]); } });
     assert.equal(code, 1, 'a timeout is a failure, never a pass');
     assert.match(out, /✖ TIMED OUT: u\/e-exit-block\.test\.js: its tests finished \(tests 1, pass 1, fail 0\), but the process did not exit within 3 s/);
-    assert.match(out, /neither the inspector's pause nor the diagnostic report answered: the main thread was blocked outside JS/);
+    const filePid = Number(/^▶ u\/e-exit-block\.test\.js .*pid (\d+)\)$/m.exec(out)?.[1]), kidPid = Number(/child pid (\d+)/.exec(out)?.[1]);
+    assert.ok(filePid > 0 && kidPid > 0, 'both pids are known');
+    assert.match(out, new RegExp(`neither the inspector's pause nor its own diagnostic report answered: the main thread of process ${filePid} was blocked outside JS[^\\n]*; the reports below are from its child processes`));
+    assert.match(out, new RegExp(`\\n {2}process ${kidPid} \\(`), 'the child\'s report is listed under its own pid');
     const block = /✖ TIMED OUT: u\/e-exit-block[\s\S]*?\n■ /.exec(out)?.[0] ?? '';
     assert.doesNotMatch(block, /idle: waiting/, 'no idle text when nothing answered');
-    assert.match(out, /✖ TIMED OUT: u\/f-idle\.test\.js did not finish within 3 s, before its test summary[^\n]*\n {2}no JS was running, and the event loop wrote its diagnostic report \(idle/, 'idle only when the report answered');
+    assert.match(out, /✖ TIMED OUT: u\/f-idle\.test\.js did not finish within 3 s, before its test summary[^\n]*\n {2}no JS was running, and its event loop wrote its diagnostic report \(idle/, 'idle only when its own report answered');
     assert.match(out, /■ u\/f-idle\.test\.js: TIMED OUT in /);
     assert.match(out, /■ u\/e-exit-block\.test\.js: TIMED OUT \(tests finished, the process did not exit\)/);
     assert.match(out, /FAILED: .*u\/e-exit-block\.test\.js \(timed out after its tests finished\)/);
@@ -95,7 +103,7 @@ test('BUG-142 ci-shard: a file whose tests finished but whose process blocks in 
     } else assert.match(out, /thread states: not available/);
     assert.equal(pids.length, 2);
     await new Promise((r) => setTimeout(r, 500));
-    for (const pid of pids) assert.equal(alive(pid), false, `process ${pid} is gone`);
+    for (const pid of [...pids, kidPid]) assert.equal(alive(pid), false, `process ${pid} is gone`);
   } finally { rmSync(d, { recursive: true, force: true }); }
 });
 

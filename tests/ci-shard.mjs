@@ -137,17 +137,23 @@ export function runFile(file, { cwd = process.cwd(), fileTimeoutS, testTimeoutMs
     p.on('close', (code, signal) => {
       clearTimeout(timer); clearTimeout(killTimer);
       const output = Buffer.concat(chunks).toString('utf8').replace(/^(Debugger listening on|For help, see:|Debugger attached|Writing Node\.js report|Node\.js report completed).*\n/gm, '');
-      resolve({ file, ms: Date.now() - t0, code, signal, timedOut, output, stuck, threads, summary: testSummary(output) });
+      resolve({ file, pid: p.pid, ms: Date.now() - t0, code, signal, timedOut, output, stuck, threads, summary: testSummary(output) });
     });
   });
 }
 
-/** The JS stacks from the diagnostic reports in dir (one per stuck process), as text. */
+/**
+ * The JS stacks from the diagnostic reports in dir (SIGUSR2 goes to the whole process group: one report per Node process that
+ * still ran its event loop) → { text, pids } (pids: the processes that wrote one; AD: only the file's OWN report says its
+ * event loop was idle, a child's report says nothing about it).
+ */
 export function reportStacks(dir) {
   let out = '';
+  const pids = new Set();
   for (const f of readdirSync(dir).filter((x) => x.endsWith('.json'))) {
     try {
       const r = JSON.parse(readFileSync(join(dir, f), 'utf8'));
+      if (Number.isInteger(r.header?.processId)) pids.add(r.header.processId);
       out += `  process ${r.header?.processId} (${(r.header?.commandLine ?? []).slice(-1)[0] ?? '?'}):\n`;
       const msg = (r.javascriptStack?.message ?? '').trim(); if (msg) out += `    ${msg}\n`;
       for (const s of r.javascriptStack?.stack ?? []) out += `    ${s.trim()}\n`;
@@ -155,19 +161,19 @@ export function reportStacks(dir) {
       if (handles.length) out += `    active handles: ${[...new Set(handles)].map((t) => `${t}×${handles.filter((x) => x === t).length}`).join(', ')}\n`;
     } catch (e) { out += `  (report ${f} unreadable: ${e.message})\n`; }
   }
-  return out;
+  return { text: out, pids };
 }
 
 /** The timeout's verdict and what answered (BUG-142): which case it is, then the evidence. */
-export function timeoutText(r, fileTimeoutS, reports) {
+export function timeoutText(r, fileTimeoutS, reports = { text: '', pids: new Set() }) {
   const s = r.summary;
   let t = s
     ? `✖ TIMED OUT: ${r.file}: its tests finished (tests ${s.tests}, pass ${s.pass}, fail ${s.fail}${s.cancelled ? `, cancelled ${s.cancelled}` : ''}), but the process did not exit within ${fileTimeoutS} s (BUG-142). At the timeout:\n`
     : `✖ TIMED OUT: ${r.file} did not finish within ${fileTimeoutS} s, before its test summary: a test, a hook or the file's own code was still running (BUG-142). At the timeout:\n`;
   if (r.stuck) t += `  running JS (the inspector's pause):\n${r.stuck}`;
-  else if (reports) t += '  no JS was running, and the event loop wrote its diagnostic report (idle: waiting on a promise, a timer or I/O):\n';
-  else t += '  neither the inspector\'s pause nor the diagnostic report answered: the main thread was blocked outside JS (a native or system call; see the thread states)\n';
-  t += reports;
+  else if (reports.pids.has(r.pid)) t += `  no JS was running, and its event loop wrote its diagnostic report (idle: waiting on a promise, a timer or I/O):\n`;
+  else t += `  neither the inspector's pause nor its own diagnostic report answered: the main thread of process ${r.pid} was blocked outside JS (a native or system call; see the thread states)${reports.pids.size ? '; the reports below are from its child processes' : ''}\n`;
+  t += reports.text;
   t += r.threads ? `  thread states (/proc, taken before any signal):\n${r.threads}` : '  thread states: not available (no /proc for the process on this system)\n';
   return t;
 }
