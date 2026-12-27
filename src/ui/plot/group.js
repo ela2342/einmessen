@@ -237,7 +237,7 @@ export class PlotGroup {
       if (p2) { this._rebuild(p2); }
       if (this._buildQ.length) { this._buildPending = true; raf(step); }
     };
-    raf(step);
+    raf(() => raf(step));   // the first build waits one more frame, so the new DOM's own layout and paint get theirs (×4 trace)
   }
 
   _resize() {
