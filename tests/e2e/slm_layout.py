@@ -96,7 +96,8 @@ def zband_sweep(page):
                     good = pressed and "(Z)" in unit and "Z wide" not in unit and "LZw" not in txt and "Z (IEC 61672): 10 Hz–20 kHz" in txt
                 R.check(f"US-031 {tag}: {b} pressed, unit, labels and band line", good,
                         f"pressed={pressed} unit={unit!r} LZw={'LZw' in txt} band={[t for t in ('Z wide: ≈ 2 Hz–20 kHz', 'Z (IEC 61672): 10 Hz–20 kHz') if t in txt]}")
-                btn.hover(); page.wait_for_timeout(900)
+                # the click put the mouse on the button and closed its tooltip: leave first, so the hover is a fresh enter
+                G.park_mouse(page, w, h); btn.hover(); page.wait_for_timeout(900)
                 tip = page.evaluate("() => { const t = document.getElementById('tooltip'); return t && !t.hidden ? t.innerText : ''; }")
                 R.check(f"US-031 {tag}: the {b} button's tooltip opens (Z variant)", "Z variant" in tip or "Z wide" in tip, repr(tip[:160]))
                 G.park_mouse(page, w, h)
