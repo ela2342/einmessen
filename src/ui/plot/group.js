@@ -13,6 +13,7 @@ import uPlot from 'uplot';
 import { readTheme, styleFor, traceLabel, groupKey, withAlpha, swatchCss, channelColour, channelName } from './styles.js';
 import { reduceMinMax, align, snrOpacity, coherenceOpacity, breakWraps, logTicks, linTicks, nearestIndex, fitMagnitude, zoomRange, AXES, spreadLabels, stackHeights, thinStep, fitStack, panelMinPx, freqLabelTicks } from './data.js';
 import { freq as fmtFreq, freqTick, num, ms as fmtMs } from '../format.js';
+import { finishDeferredInit } from './deferred-init.js';
 
 /** uPlot's pxRatioFont matches /(\d+)px/ — a fractional size like 10.5px becomes "10.10px" at dpr 2 (≈5 css px).
  *  Axis fonts therefore get an integer px size. */
@@ -372,7 +373,7 @@ export class PlotGroup {
       p.initPending = true;
       p.u = new uPlot(opts, p.data, (u, init) => {
         p.el.appendChild(u.root);
-        raf(() => { if (p.u !== u || !p.initPending) return; p.initPending = false; init(); this._setData(p); });
+        raf(() => finishDeferredInit(p, u, init, (q) => this._syncSeries(q)));   // replays series, visibility and data (AD)
       });
     } else p.u = new uPlot(opts, p.data, p.el);
     p.u.over.addEventListener('wheel', (e) => this._wheel(p, e), { passive: false });

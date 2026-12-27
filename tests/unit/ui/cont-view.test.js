@@ -128,3 +128,21 @@ test('BUG-141 (×4: 135 ms plot build in the start click): the continuous plot b
   const v = fs.readFileSync(new URL('../../../src/ui/components/cont-view.js', import.meta.url), 'utf8');
   assert.match(v, /staggerBuild=\$\{true\}/);
 });
+
+test('BUG-141 (AD): the deferred first draw replays what changed while it waited (series, legend visibility, data)', async () => {
+  const { finishDeferredInit } = await import('../../../src/ui/plot/deferred-init.js');
+  const order = [];
+  const u = {}, p = { u, initPending: true, hidden: new Set() };
+  // a legend toggle arrives between the build and the init frame: the group only records it (setSeries is skipped)
+  p.hidden.add('cont:1');
+  const ran = finishDeferredInit(p, u, () => order.push('init'), (q) => order.push(['sync', [...q.hidden]]));
+  assert.equal(ran, true); assert.equal(p.initPending, false);
+  assert.deepEqual(order, ['init', ['sync', ['cont:1']]], 'init first, then the sync that applies series, visibility and data');
+  // rebuilt or destroyed meanwhile: the stale init does nothing
+  const p2 = { u: {}, initPending: true };
+  assert.equal(finishDeferredInit(p2, {}, () => { throw new Error('must not run'); }, () => { throw new Error('must not run'); }), false);
+  const fs = await import('node:fs');
+  const g = fs.readFileSync(new URL('../../../src/ui/plot/group.js', import.meta.url), 'utf8');
+  assert.match(g, /raf\(\(\) => finishDeferredInit\(p, u, init, \(q\) => this\._syncSeries\(q\)\)\)/, 'group.js replays through _syncSeries');
+  assert.match(g, /_syncSeries\(p\) \{\n\s+if \(p\.initPending\) return;/, 'skipped while pending, so the replay is the one place');
+});
