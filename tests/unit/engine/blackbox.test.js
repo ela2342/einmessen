@@ -14,7 +14,7 @@ import { quietRoom } from './_ladder.js';
 
 const client = createEngineClient({ mode: 'inline' });
 const open = async (room) => {
-  const governor = new SafetyGovernor({ policy: STRICT_POLICY, attestationFetch: async () => null });
+  const governor = new SafetyGovernor({ policy: STRICT_POLICY });
   const a = createSimAdapter({ room, speed: 50, governor });
   await a.open();
   return { a, governor };
