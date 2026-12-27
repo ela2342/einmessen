@@ -56,22 +56,36 @@ test('E-104: the lag model — one ε over every segment (each segment\'s lags o
   assert.deepEqual(m0.bounds, []); assert.deepEqual(m0.offsets, [0]);
 });
 
-test('E-104 (the AD): two slips about one period apart — the segment between them has no slip-free period, so the step is measured ACROSS it (both slips once); arrivals as without the slips. A slip before the first complete loop: its step is unmeasured, recorded (cont.slipStepUnmeasured, the step null), never a block', { timeout: 300000 }, async () => {
+test('E-104 (the AD): two slips about one period apart (the lag track places the second wrongly: it needs 10 fresh lags after a repair) — the scan finds both, a whole sample each, and the arrivals are as without the slips', { timeout: 300000 }, async () => {
   const clean = await take({ ...ROOMS.slip, insertions: [] });
   const two = await take({ ...ROOMS.slip, insertions: [{ atS: 15, samples: -1 }, { atS: 18, samples: -1 }] });
   assert.equal(two.status, 'ok', JSON.stringify(two.analysis?.errors));
-  assert.ok(two.analysis.cont.slipsRepaired >= 1, `repaired (${two.analysis.cont.slipsRepaired}: two slips closer than a window are one step)`);
-  assert.equal(two.analysis.cont.slipStepsSamples.reduce((x, y) => x + y, 0), -2, `both slips counted once: ${two.analysis.cont.slipStepsSamples}`);
+  assert.deepEqual(two.analysis.cont.slipStepsSamples, [-1, -1], `both slips found, each a whole sample: ${two.analysis.cont.slipStepsSamples}`);
   assert.equal(two.analysis.cont.slipStepUnmeasured, false, 'segment 0 has periods: every later segment is tied to r = 0');
   for (const ca of clean.channels) {
     const cb = two.channels.find((c) => c.out === ca.out);
     assert.ok(Math.abs(cb.tPeakS - ca.tPeakS) <= 1e-5, `out ${ca.out}: tPeakS ${cb.tPeakS} vs ${ca.tPeakS} (≤ 0.01 ms: −2 samples in total, none guessed as 0)`);
   }
-  const early = await take({ ...ROOMS.slip, insertions: [{ atS: 1.5, samples: -1 }] });
-  assert.equal(early.status, 'ok', JSON.stringify(early.analysis?.errors));
-  if (early.analysis.cont.slipsRepaired >= 1) {
-    assert.equal(early.analysis.cont.slipStepUnmeasured, true, 'a slip before the first complete loop: unmeasured, said so');
-    assert.equal(early.analysis.cont.slipStepsSamples[0], null, 'the step is null, never a guessed 0');
-    assert.ok(early.analysis.cont.periods >= 2, 'the take after it is used');
-  }
+});
+
+test('E-104 (the AD): slipScan on a slip inside the take\'s first period — no clean first window, so the step can\'t be tied to r = 0: unmeasured (said so, never a guessed 0); a clean take: no slip, measured', { timeout: 300000 }, async () => {
+  const { slipScan } = await import('../../../src/engine/cont/take.js');
+  const { ContEstimator } = await import('../../../src/engine/cont/estimator.js');
+  const { resampleDrift, kernelForRate } = await import('../../../src/engine/dsp/resample.js');
+  const cp = buildContPlan({ channels: [{ out: 0, kind: 'main', levelDbfsRms: -35 }, { out: 1, kind: 'main', levelDbfsRms: -35 }] });
+  const P0 = Math.round(0.5 * fs), N = 12 * fs, F = Math.round(0.05 * fs);
+  const prog = new Map([...contLayouts(cp, N)].map(([o, l]) => [o, renderLayout(l)]));
+  const scan = (insertions) => {
+    const y = Float32Array.from(new SimRoom({ driftPpm: 8, insertions, channels: { 0: { delayMs: 10 }, 1: { delayMs: 12.5 } }, noise: { rmsDbfs: -90, color: 'pink', seed: 5 } })
+      .render(prog, -P0, P0 + N + Math.round(0.2 * fs), (i) => (i < F ? i / F : i >= N - F ? (N - 1 - i) / F : 1)));
+    const est = new ContEstimator({ plan: cp, startFrame: P0, averaging: 'inf', hop: 4096, lagOnly: true, storedTake: true });
+    for (let o = 0; o < y.length; o += 32768) est.push(o, y.subarray(o, Math.min(y.length, o + 32768)));
+    const e = new ContEstimator({ plan: cp, startFrame: P0, averaging: 'inf' }); e.dShift = est.dShift; e.arrivals = est.arrivals;
+    const first = P0 + F + Math.max(...est.arrivals.filter((a) => a.valid).map((a) => a.lagSamples)) + cp.delta;
+    return slipScan(resampleDrift(y, 8e-6, P0, kernelForRate(fs)), e, first, y.length - F, cp.L);
+  };
+  const clean = scan([]);
+  assert.deepEqual([clean.bounds.length, clean.unmeasured], [0, false]);
+  const early = scan([{ atS: 1.6, samples: -1 }]);                      // inside [first, first + L)
+  assert.equal(early.unmeasured, true, 'the first period isn\'t clean: unmeasured');
 });
